@@ -166,6 +166,7 @@ if GFX_QUEUE:
     GFX_CFLAGS.append('-DGFX_QUEUE')
 if sys.platform == 'darwin' and not VK_ON_MAC:
     GFX_SOURCES = ['runtime/portable/gfx/gfx_fx.c', 'runtime/portable/gfx/gfx_scene.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',
+                   'runtime/portable/gfx/gfx_pbr_pack.c',
                    'runtime/portable/gfx/gfx_upscale.c',
                    'runtime/portable/gfx/gfx_metal.m']
     GFX_LIBS = ['-framework', 'Metal', '-framework', 'QuartzCore', '-framework', 'Foundation',
@@ -177,6 +178,7 @@ if sys.platform == 'darwin' and not VK_ON_MAC:
 else:
     # Vulkan 1.3 (gfx_vulkan.c), its shaders compiled with glslang, memory through VMA (third_party/vma)
     GFX_SOURCES = ['runtime/portable/gfx/gfx_fx.c', 'runtime/portable/gfx/gfx_scene.c', 'runtime/portable/gfx/gfx_msl.c', 'runtime/portable/gfx/gfx_msl_shaders.c',
+                   'runtime/portable/gfx/gfx_pbr_pack.c',
                    'runtime/portable/gfx/gfx_vulkan.c', 'runtime/portable/gfx/gfx_vma.cpp', 'third_party/volk/volk.c']
     if GFX_QUEUE:
         GFX_SOURCES.append('runtime/portable/gfx/gfx_queue.c')

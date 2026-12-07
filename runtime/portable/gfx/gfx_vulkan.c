@@ -86,6 +86,7 @@
 #include "gfx_fx.h"
 #include "gfx_key.h"
 #include "gfx_msl.h"
+#include "gfx_pbr_pack.h"
 #include "gfx_scene.h"
 
 #pragma clang diagnostic push
@@ -210,6 +211,7 @@ struct GfxTex {
 	uint32_t bindless; /* 1-based Set 1 bindless slot, 0 unassigned */
 	uint64_t pbr_hash;
 	uint32_t pbr_flags;
+	uint32_t pbr_cache_idx, pbr_cache_gen, pbr_cache_epoch;
 	float pbr_nrm, pbr_rough, pbr_metal, pbr_spec, pbr_pom, pbr_wet;
 	struct GfxTex *pbr_albedo, *pbr_normal, *pbr_orm;
 	uint8_t pbr_checked, pbr_dumped;
@@ -2334,20 +2336,25 @@ static void pbr_hash_upload(GfxTex *t, const uint8_t *data, uint32_t row_bytes,
 			    uint32_t rows);
 static void pbr_note_draw(const GfxTex *t, int kind, uint32_t tris);
 static void pbr_resolve(GfxTex *t);
+static void pbr_stream_pump(void);
 static void pbr_flush_manifest(void);
 static void pbr_init(void);
 
 enum {
-	PBR_ON = 1,
-	PBR_DELIT = 2,
-	PBR_WATER = 4,
-	PBR_KEEP_ALPHA = 8,
-	PBR_HAS_ALBEDO = 16,
-	PBR_POM = 32,
-	PBR_WET_ZONE = 64,
-	PBR_PROP = 128,
-	PBR_ANTITILE = 256,
-	PBR_UNTEX = 512,
+	PBR_MAT_EMPTY = 0,
+	PBR_MAT_PENDING = 1,
+	PBR_MAT_READY = 2,
+	PBR_MAT_FAILED = 3,
+};
+
+struct pbr_gpu_mat {
+	uint64_t hash;
+	uint32_t state;
+	uint32_t gen;
+	GfxTex *albedo, *normal, *orm;
+	struct GfxPbrMatParams params;
+	size_t vram_bytes;
+	uint64_t last_used;
 };
 
 struct pbr_entry {
@@ -2378,15 +2385,23 @@ struct pbr_prop {
 };
 
 static struct {
-	int on, dumping, global;
+	int on, dumping, global, sync;
 	char dir[512];
 	char dump[512];
 	struct pbr_entry *entries;
 	uint32_t nentries, capentries;
-	uint32_t loaded;
+	struct pbr_gpu_mat *mats;
+	uint32_t mat_cap, mat_used, cache_epoch;
+	size_t vram_used, vram_budget;
+	uint64_t pump_serial;
+	uint32_t loaded, evicted;
+	uint32_t dds_loaded, png_loaded;
 	uint64_t last_flush;
 	float water_y;
 	int has_water_y;
+	float zone_water_y;
+	int zone_water_has;
+	uint32_t zone_cfg_id;
 	float auto_water_y;
 	int auto_water_has;
 	float sun_col[3];
@@ -2432,24 +2447,10 @@ void gfx_tex_destroy(GfxTex *t)
 {
 	if (!t)
 		return;
-	if (t->pbr_albedo) {
-		GfxTex *p = t->pbr_albedo;
-
-		t->pbr_albedo = NULL;
-		gfx_tex_destroy(p);
-	}
-	if (t->pbr_normal) {
-		GfxTex *p = t->pbr_normal;
-
-		t->pbr_normal = NULL;
-		gfx_tex_destroy(p);
-	}
-	if (t->pbr_orm) {
-		GfxTex *p = t->pbr_orm;
-
-		t->pbr_orm = NULL;
-		gfx_tex_destroy(p);
-	}
+	/* PBR maps are owned by g_pbr.mats and freed on LRU eviction. */
+	t->pbr_albedo = NULL;
+	t->pbr_normal = NULL;
+	t->pbr_orm = NULL;
 	if (g_rt == t) {
 		end_pass();
 		g_rt = NULL;
@@ -2711,17 +2712,29 @@ static void mesh_parse_props(void)
 
 static void pbr_init(void)
 {
+	const char *packs = getenv("FFXI_PBR_PACKS");
 	const char *dir = getenv("FFXI_PBR_DIR");
 	const char *dump = getenv("FFXI_PBR_DUMP");
 	const char *wy = getenv("FFXI_PBR_WATER_Y");
 	const char *glob = getenv("FFXI_PBR_GLOBAL");
+	const char *sync = getenv("FFXI_PBR_SYNC");
+	const char *vram = getenv("FFXI_PBR_VRAM_MB");
+	const char *src = (packs && packs[0]) ? packs : dir;
 
-	if (dir && dir[0]) {
-		snprintf(g_pbr.dir, sizeof(g_pbr.dir), "%s", dir);
+	g_pbr.vram_budget = 512u * 1024u * 1024u;
+	if (vram && vram[0]) {
+		int mb = atoi(vram);
+
+		g_pbr.vram_budget = mb > 0 ? (size_t)mb * 1024u * 1024u : 0u;
+	}
+	if (sync && sync[0] && sync[0] != '0')
+		g_pbr.sync = 1;
+	if (src && src[0]) {
+		snprintf(g_pbr.dir, sizeof(g_pbr.dir), "%s", src);
+		if (gfx_pbr_pack_init(src, g_pbr.sync) > 0)
+			atexit(gfx_pbr_pack_shutdown);
 		g_pbr.on = 1;
 		g_pbr.global = 1;
-		fprintf(stderr, "[recomp] gfx: PBR overrides from %s\n",
-			g_pbr.dir);
 	}
 	if (glob && glob[0]) {
 		g_pbr.global = glob[0] != '0';
@@ -2753,25 +2766,13 @@ static void pbr_hash_upload(GfxTex *t, const uint8_t *data, uint32_t row_bytes,
 	if (!h)
 		h = 1;
 	if (t->pbr_hash != h) {
-		if (t->pbr_albedo) {
-			GfxTex *p = t->pbr_albedo;
-
-			t->pbr_albedo = NULL;
-			gfx_tex_destroy(p);
-		}
-		if (t->pbr_normal) {
-			GfxTex *p = t->pbr_normal;
-
-			t->pbr_normal = NULL;
-			gfx_tex_destroy(p);
-		}
-		if (t->pbr_orm) {
-			GfxTex *p = t->pbr_orm;
-
-			t->pbr_orm = NULL;
-			gfx_tex_destroy(p);
-		}
+		t->pbr_albedo = NULL;
+		t->pbr_normal = NULL;
+		t->pbr_orm = NULL;
 		t->pbr_hash = h;
+		t->pbr_cache_idx = 0;
+		t->pbr_cache_gen = 0;
+		t->pbr_cache_epoch = 0;
 		t->pbr_checked = 0;
 		t->pbr_dumped = 0;
 		t->pbr_flags = 0;
@@ -2974,150 +2975,451 @@ static GfxTex *pbr_upload_rgba(const unsigned char *px, uint32_t uw,
 	return t;
 }
 
-static GfxTex *pbr_load_png(const char *path)
+static int pbr_vk_fmt(enum GfxPbrFmt fmt, uint32_t *base_fmt, VkFormat *vf,
+		      uint32_t *block)
 {
-	int w = 0, h = 0, ch = 0;
-	unsigned char *px = stbi_load(path, &w, &h, &ch, 4);
-
-	if (!px || w <= 0 || h <= 0) {
-		if (px)
-			stbi_image_free(px);
-		return NULL;
+	switch (fmt) {
+	case GFX_PBR_FMT_RGBA8:
+		*base_fmt = F_A8R8G8B8;
+		*vf = VK_FORMAT_R8G8B8A8_UNORM;
+		*block = 0;
+		return 1;
+	case GFX_PBR_FMT_BC1:
+		*base_fmt = FOURCC('D', 'X', 'T', '1');
+		*vf = VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+		*block = 8;
+		return 1;
+	case GFX_PBR_FMT_BC3:
+		*base_fmt = FOURCC('D', 'X', 'T', '5');
+		*vf = VK_FORMAT_BC3_UNORM_BLOCK;
+		*block = 16;
+		return 1;
+	case GFX_PBR_FMT_BC4:
+		*base_fmt = FOURCC('D', 'X', 'T', '1');
+		*vf = VK_FORMAT_BC4_UNORM_BLOCK;
+		*block = 8;
+		return 1;
+	case GFX_PBR_FMT_BC5:
+		*base_fmt = FOURCC('D', 'X', 'T', '5');
+		*vf = VK_FORMAT_BC5_UNORM_BLOCK;
+		*block = 16;
+		return 1;
+	case GFX_PBR_FMT_BC7:
+		*base_fmt = FOURCC('D', 'X', 'T', '5');
+		*vf = VK_FORMAT_BC7_UNORM_BLOCK;
+		*block = 16;
+		return 1;
+	default:
+		return 0;
 	}
-	GfxTex *t = pbr_upload_rgba(px, (uint32_t)w, (uint32_t)h);
+}
 
-	stbi_image_free(px);
+static GfxTex *pbr_upload_image(const struct GfxPbrImage *img)
+{
+	uint32_t base_fmt = 0, block = 0;
+	VkFormat vf = VK_FORMAT_UNDEFINED;
+	size_t align, total = 0;
+	size_t mip_off[GFX_PBR_MAX_MIPS];
+	VkBufferImageCopy regions[GFX_PBR_MAX_MIPS];
+	VkBuffer buf;
+	VkDeviceSize off;
+	uint8_t *dst;
+	VkCommandBuffer cb;
+	GfxTex *t;
+
+	if (!img || !img->data || !img->w || !img->h || !img->levels ||
+	    img->levels > GFX_PBR_MAX_MIPS)
+		return NULL;
+	if (!pbr_vk_fmt(img->fmt, &base_fmt, &vf, &block))
+		return NULL;
+	if (block && !g_has_bc)
+		return NULL;
+	if (img->fmt == GFX_PBR_FMT_RGBA8 && img->levels == 1u) {
+		g_pbr.png_loaded++;
+		return pbr_upload_rgba(img->data, img->w, img->h);
+	}
+	t = tex_make(GFX_TEX_2D, base_fmt, img->w, img->h, img->levels,
+		     GFX_USE_SAMPLE, vf, 1, 0, 0);
+	if (!t)
+		return NULL;
+	align = (size_t)g_props.limits.optimalBufferCopyOffsetAlignment;
+	if (align < 16u)
+		align = 16u;
+	for (uint32_t l = 0; l < img->levels; ++l) {
+		total = (total + align - 1u) & ~(align - 1u);
+		mip_off[l] = total;
+		total += img->mips[l].size;
+	}
+	dst = (uint8_t *)ring(total, align, &buf, &off);
+	memset(regions, 0, sizeof(regions));
+	for (uint32_t l = 0; l < img->levels; ++l) {
+		memcpy(dst + mip_off[l], img->data + img->mips[l].offset,
+		       img->mips[l].size);
+		regions[l].bufferOffset = off + mip_off[l];
+		regions[l].imageSubresource.aspectMask =
+			VK_IMAGE_ASPECT_COLOR_BIT;
+		regions[l].imageSubresource.mipLevel = l;
+		regions[l].imageSubresource.layerCount = 1;
+		regions[l].imageExtent.width = img->mips[l].w;
+		regions[l].imageExtent.height = img->mips[l].h;
+		regions[l].imageExtent.depth = 1;
+	}
+	cb = upcmd();
+	tex_transition_range(cb, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			     t->last_stage, 0, VK_PIPELINE_STAGE_2_COPY_BIT,
+			     VK_ACCESS_2_TRANSFER_WRITE_BIT, 0, img->levels);
+	vkCmdCopyBufferToImage(cb, buf, t->img,
+			       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			       img->levels, regions);
+	tex_transition_range(cb, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			     VK_PIPELINE_STAGE_2_COPY_BIT,
+			     VK_ACCESS_2_TRANSFER_WRITE_BIT,
+			     VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+				     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+				     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+			     VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, 0,
+			     img->levels);
+	t->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	t->last_stage = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+			VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+	t->last_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+	t->filled = img->levels < 32 ? (1u << img->levels) - 1u : ~0u;
+	t->used = g_serial;
+	g_pbr.dds_loaded++;
 	return t;
 }
 
-static void pbr_parse_mat(const char *path, float *nrm, float *rough,
-			  float *metal, float *spec, float *pom, float *wet,
-			  uint32_t *flags)
+static GfxTex *pbr_load_tex_file(const char *path)
 {
-	FILE *f = fopen(path, "rb");
-	char line[128];
+	struct GfxPbrImage img;
+	GfxTex *t;
 
-	if (!f)
-		return;
-	while (fgets(line, sizeof(line), f)) {
-		char *eq = strchr(line, '=');
+	if (!gfx_pbr_load_image_file(path, &img))
+		return NULL;
+	t = pbr_upload_image(&img);
+	gfx_pbr_image_free(&img);
+	return t;
+}
 
-		if (!eq)
+static uint32_t pbr_mat_slot(uint64_t h, uint32_t cap)
+{
+	h ^= h >> 33;
+	h *= 0xff51afd7ed558ccdull;
+	h ^= h >> 33;
+	return (uint32_t)(h & (cap - 1u));
+}
+
+static int pbr_cache_grow(uint32_t new_cap)
+{
+	struct pbr_gpu_mat *nm;
+
+	nm = (struct pbr_gpu_mat *)calloc(new_cap, sizeof(*nm));
+	if (!nm)
+		return 0;
+	for (uint32_t i = 0; i < g_pbr.mat_cap; ++i) {
+		uint32_t s;
+
+		if (!g_pbr.mats[i].hash)
 			continue;
-		*eq++ = '\0';
-		float v = (float)atof(eq);
+		s = pbr_mat_slot(g_pbr.mats[i].hash, new_cap);
+		while (nm[s].hash)
+			s = (s + 1u) & (new_cap - 1u);
+		nm[s] = g_pbr.mats[i];
+	}
+	free(g_pbr.mats);
+	g_pbr.mats = nm;
+	g_pbr.mat_cap = new_cap;
+	g_pbr.cache_epoch++;
+	return 1;
+}
 
-		if (!strcmp(line, "normal_scale"))
-			*nrm = v;
-		else if (!strcmp(line, "roughness_scale"))
-			*rough = v;
-		else if (!strcmp(line, "metallic_scale"))
-			*metal = v;
-		else if (!strcmp(line, "spec_boost"))
-			*spec = v;
-		else if (!strcmp(line, "pom_scale")) {
-			*pom = v;
-			if (v > 0.001f)
-				*flags |= PBR_POM;
+static uint32_t pbr_cache_find(uint64_t h, int create)
+{
+	uint32_t s;
+
+	if (!h)
+		return ~0u;
+	if (!g_pbr.mat_cap) {
+		if (!create || !pbr_cache_grow(1024u))
+			return ~0u;
+	} else if (create &&
+		   (g_pbr.mat_used + 1u) * 10u >= g_pbr.mat_cap * 7u) {
+		if (!pbr_cache_grow(g_pbr.mat_cap * 2u))
+			return ~0u;
+	}
+	s = pbr_mat_slot(h, g_pbr.mat_cap);
+	while (g_pbr.mats[s].hash) {
+		if (g_pbr.mats[s].hash == h)
+			return s;
+		s = (s + 1u) & (g_pbr.mat_cap - 1u);
+	}
+	if (!create)
+		return ~0u;
+	g_pbr.mats[s].hash = h;
+	g_pbr.mats[s].state = PBR_MAT_EMPTY;
+	g_pbr.mats[s].gen = 1u;
+	g_pbr.mat_used++;
+	return s;
+}
+
+static void pbr_vram_evict(size_t target)
+{
+	uint32_t dropped = 0;
+
+	if (!g_pbr.vram_budget || !g_pbr.mats)
+		return;
+	while (g_pbr.vram_used > target) {
+		uint32_t best = ~0u;
+		uint64_t oldest = ~0ull;
+
+		for (uint32_t i = 0; i < g_pbr.mat_cap; ++i) {
+			struct pbr_gpu_mat *m = &g_pbr.mats[i];
+
+			if (m->state != PBR_MAT_READY || !m->vram_bytes)
+				continue;
+			if (m->last_used + FRAMES + 2u >= g_serial)
+				continue;
+			if (m->last_used < oldest) {
+				oldest = m->last_used;
+				best = i;
+			}
+		}
+		if (best == ~0u)
+			break;
+		{
+			struct pbr_gpu_mat *m = &g_pbr.mats[best];
+
+			if (m->albedo) {
+				gfx_tex_destroy(m->albedo);
+				m->albedo = NULL;
+			}
+			if (m->normal) {
+				gfx_tex_destroy(m->normal);
+				m->normal = NULL;
+			}
+			if (m->orm) {
+				gfx_tex_destroy(m->orm);
+				m->orm = NULL;
+			}
+			if (g_pbr.vram_used >= m->vram_bytes)
+				g_pbr.vram_used -= m->vram_bytes;
 			else
-				*flags &= ~(uint32_t)PBR_POM;
-		} else if (!strcmp(line, "wet_zone")) {
-			*wet = v;
-			if (v > 0.01f)
-				*flags |= PBR_WET_ZONE;
-			else
-				*flags &= ~(uint32_t)PBR_WET_ZONE;
-		} else if (!strcmp(line, "delit")) {
-			if (v > 0.5f)
-				*flags |= PBR_DELIT;
-			else
-				*flags &= ~(uint32_t)PBR_DELIT;
-		} else if (!strcmp(line, "water")) {
-			if (v > 0.5f)
-				*flags |= PBR_WATER;
-			else
-				*flags &= ~(uint32_t)PBR_WATER;
-		} else if (!strcmp(line, "keep_alpha")) {
-			if (v > 0.5f)
-				*flags |= PBR_KEEP_ALPHA;
-			else
-				*flags &= ~(uint32_t)PBR_KEEP_ALPHA;
-		} else if (!strcmp(line, "antitile")) {
-			if (v > 0.5f)
-				*flags |= PBR_ANTITILE;
-			else
-				*flags &= ~(uint32_t)PBR_ANTITILE;
+				g_pbr.vram_used = 0;
+			m->vram_bytes = 0;
+			m->state = PBR_MAT_EMPTY;
+			m->gen++;
+			g_pbr.evicted++;
+			dropped++;
 		}
 	}
-	fclose(f);
+	if (dropped) {
+		fprintf(stderr,
+			"[recomp] gfx: PBR evicted %u material(s), vram=%.1f/%.1f MB\n",
+			dropped, (double)g_pbr.vram_used / (1024.0 * 1024.0),
+			(double)g_pbr.vram_budget / (1024.0 * 1024.0));
+	}
+}
+
+static size_t pbr_commit_loaded(struct GfxPbrLoadedMat *lm)
+{
+	uint32_t idx = pbr_cache_find(lm->hash, 1);
+	struct pbr_gpu_mat *m;
+	size_t bytes = 0;
+
+	if (idx == ~0u)
+		return 0;
+	m = &g_pbr.mats[idx];
+	if (m->state == PBR_MAT_READY)
+		return 0;
+	if (!lm->ok) {
+		m->state = PBR_MAT_FAILED;
+		m->gen++;
+		return 0;
+	}
+	m->params = lm->params;
+	if (lm->albedo.data) {
+		m->albedo = pbr_upload_image(&lm->albedo);
+		if (m->albedo) {
+			bindless_tex_fast(m->albedo);
+			bytes += lm->albedo.vram_bytes;
+		} else {
+			m->params.flags &= ~(uint32_t)PBR_HAS_ALBEDO;
+		}
+	}
+	if (lm->normal.data) {
+		m->normal = pbr_upload_image(&lm->normal);
+		if (m->normal) {
+			bindless_tex_fast(m->normal);
+			bytes += lm->normal.vram_bytes;
+		}
+	}
+	if (lm->orm.data) {
+		m->orm = pbr_upload_image(&lm->orm);
+		if (m->orm) {
+			bindless_tex_fast(m->orm);
+			bytes += lm->orm.vram_bytes;
+		}
+	}
+	m->vram_bytes = bytes;
+	m->last_used = g_serial;
+	m->state = PBR_MAT_READY;
+	m->gen++;
+	g_pbr.vram_used += bytes;
+	g_pbr.loaded++;
+	return bytes;
+}
+
+static void pbr_stream_pump(void)
+{
+	struct GfxPbrLoadedMat lm;
+	uint32_t count = 0;
+	size_t bytes = 0;
+
+	if (!g_pbr.on || !gfx_pbr_pack_active())
+		return;
+	if (g_pbr.pump_serial == g_serial)
+		return;
+	g_pbr.pump_serial = g_serial;
+	while ((g_pbr.sync || (count < 4u && bytes < 16u * 1024u * 1024u)) &&
+	       gfx_pbr_pack_poll(&lm)) {
+		bytes += pbr_commit_loaded(&lm);
+		gfx_pbr_loaded_free(&lm);
+		count++;
+	}
+	if (g_pbr.vram_budget && g_pbr.vram_used > g_pbr.vram_budget)
+		pbr_vram_evict(g_pbr.vram_budget);
+}
+
+static void pbr_apply_mat_to_tex(GfxTex *t, struct pbr_gpu_mat *m, uint32_t idx)
+{
+	t->pbr_albedo = m->albedo;
+	t->pbr_normal = m->normal;
+	t->pbr_orm = m->orm;
+	t->pbr_nrm = m->params.nrm;
+	t->pbr_rough = m->params.rough;
+	t->pbr_metal = m->params.metal;
+	t->pbr_spec = m->params.spec;
+	t->pbr_pom = m->params.pom;
+	t->pbr_wet = m->params.wet;
+	t->pbr_flags = m->params.flags;
+	t->pbr_cache_idx = idx;
+	t->pbr_cache_gen = m->gen;
+	t->pbr_cache_epoch = g_pbr.cache_epoch;
+	m->last_used = g_serial;
 }
 
 static void pbr_resolve(GfxTex *t)
 {
-	if (!g_pbr.on || !t || !t->pbr_hash || t->pbr_checked)
+	uint32_t idx;
+	struct pbr_gpu_mat *m;
+
+	if (!g_pbr.on || !t || !t->pbr_hash)
 		return;
-	t->pbr_checked = 1;
-	t->pbr_nrm = 1.0f;
-	t->pbr_rough = 1.0f;
-	t->pbr_metal = 1.0f;
-	t->pbr_spec = 1.0f;
-	t->pbr_pom = 0.0f;
-	t->pbr_wet = 0.0f;
-	char pa[640], pn[640], po[640], pm[640];
-	unsigned long long h = (unsigned long long)t->pbr_hash;
-
-	snprintf(pa, sizeof(pa), "%s/%016llx_albedo.png", g_pbr.dir, h);
-	snprintf(pn, sizeof(pn), "%s/%016llx_normal.png", g_pbr.dir, h);
-	snprintf(po, sizeof(po), "%s/%016llx_orm.png", g_pbr.dir, h);
-	snprintf(pm, sizeof(pm), "%s/%016llx.mat", g_pbr.dir, h);
-	int ha = access(pa, R_OK) == 0;
-	int hn = access(pn, R_OK) == 0;
-	int ho = access(po, R_OK) == 0;
-	int hm = access(pm, R_OK) == 0;
-
-	if (!ha && !hn && !ho && !hm)
+	if (!gfx_pbr_pack_active()) {
+		t->pbr_checked = 1;
 		return;
-	uint32_t flags = PBR_ON | PBR_KEEP_ALPHA;
-
-	if (ha) {
-		t->pbr_albedo = pbr_load_png(pa);
-		if (t->pbr_albedo)
-			flags |= PBR_HAS_ALBEDO;
 	}
-	if (hn)
-		t->pbr_normal = pbr_load_png(pn);
-	if (ho)
-		t->pbr_orm = pbr_load_png(po);
-	if (hm)
-		pbr_parse_mat(pm, &t->pbr_nrm, &t->pbr_rough, &t->pbr_metal,
-			      &t->pbr_spec, &t->pbr_pom, &t->pbr_wet, &flags);
-	t->pbr_flags = flags;
-	if (t->pbr_albedo)
-		bindless_tex_fast(t->pbr_albedo);
-	if (t->pbr_normal)
-		bindless_tex_fast(t->pbr_normal);
-	if (t->pbr_orm)
-		bindless_tex_fast(t->pbr_orm);
-	g_pbr.loaded++;
+	/* Fast path: cached slot still valid and resident. */
+	if (t->pbr_cache_gen && t->pbr_cache_epoch == g_pbr.cache_epoch &&
+	    t->pbr_cache_idx < g_pbr.mat_cap) {
+		m = &g_pbr.mats[t->pbr_cache_idx];
+		if (m->hash == t->pbr_hash && m->gen == t->pbr_cache_gen &&
+		    m->state == PBR_MAT_READY) {
+			m->last_used = g_serial;
+			return;
+		}
+	}
+	/* Clear stale pointers before re-binding or requesting. */
+	if (t->pbr_flags) {
+		t->pbr_albedo = NULL;
+		t->pbr_normal = NULL;
+		t->pbr_orm = NULL;
+		t->pbr_flags = 0;
+		t->pbr_cache_gen = 0;
+	}
+	if (t->pbr_checked)
+		return;
+	if (!gfx_pbr_pack_has(t->pbr_hash)) {
+		t->pbr_checked = 1;
+		return;
+	}
+	idx = pbr_cache_find(t->pbr_hash, 1);
+	if (idx == ~0u)
+		return;
+	m = &g_pbr.mats[idx];
+	if (m->state == PBR_MAT_READY) {
+		pbr_apply_mat_to_tex(t, m, idx);
+		return;
+	}
+	if (m->state == PBR_MAT_FAILED) {
+		t->pbr_checked = 1;
+		return;
+	}
+	if (m->state == PBR_MAT_PENDING)
+		return;
+	if (g_pbr.sync) {
+		struct GfxPbrLoadedMat lm;
+
+		if (gfx_pbr_pack_load_sync(t->pbr_hash, &lm)) {
+			pbr_commit_loaded(&lm);
+			gfx_pbr_loaded_free(&lm);
+			idx = pbr_cache_find(t->pbr_hash, 0);
+			if (idx != ~0u &&
+			    g_pbr.mats[idx].state == PBR_MAT_READY)
+				pbr_apply_mat_to_tex(t, &g_pbr.mats[idx], idx);
+		} else {
+			m->state = PBR_MAT_FAILED;
+			t->pbr_checked = 1;
+		}
+		return;
+	}
+	if (gfx_pbr_pack_request(t->pbr_hash))
+		m->state = PBR_MAT_PENDING;
 }
 
-static GfxTex *mesh_find_tex(const char *mat_key, const char *suffix)
+static void pbr_apply_zone_cfg(void)
+{
+	uint32_t zid = gfx_pbr_pack_get_zone();
+	struct GfxPbrZoneCfg zc;
+
+	g_pbr.zone_water_has = 0;
+	g_pbr.zone_water_y = 0.0f;
+	g_pbr.zone_cfg_id = zid;
+	if (!zid || !gfx_pbr_pack_active())
+		return;
+	if (!gfx_pbr_pack_load_zone(zid, &zc))
+		return;
+	if (zc.has_water_y) {
+		g_pbr.zone_water_y = zc.water_y;
+		g_pbr.zone_water_has = 1;
+	}
+	if (zc.nhides && !g_mesh.on) {
+		uint32_t n = zc.nhides < 64u ? zc.nhides : 64u;
+
+		for (uint32_t i = 0; i < n; ++i) {
+			g_mesh.hides[i].hash = zc.hides[i].hash;
+			memcpy(g_mesh.hides[i].mn, zc.hides[i].mn, 12);
+			memcpy(g_mesh.hides[i].mx, zc.hides[i].mx, 12);
+		}
+		g_mesh.nhides = n;
+	}
+	fprintf(stderr,
+		"[recomp] gfx: PBR zone %u config (%s, water_y=%s%.2f, hides=%u)\n",
+		zid, zc.dir, zc.has_water_y ? "" : "auto/",
+		zc.has_water_y ? zc.water_y : 0.0f, zc.nhides);
+}
+
+static GfxTex *mesh_find_tex(const char *mat_key, const char *slot)
 {
 	char path[768];
 
-	if (g_mesh.dir[0]) {
-		snprintf(path, sizeof(path), "%s/%s%s", g_mesh.dir, mat_key,
-			 suffix);
-		if (access(path, R_OK) == 0)
-			return pbr_load_png(path);
-	}
-	if (g_pbr.dir[0]) {
-		snprintf(path, sizeof(path), "%s/%s%s", g_pbr.dir, mat_key,
-			 suffix);
-		if (access(path, R_OK) == 0)
-			return pbr_load_png(path);
-	}
-	return NULL;
+	if (!gfx_pbr_pack_find_prop_tex(g_mesh.dir, mat_key, slot, path,
+					sizeof(path)))
+		return NULL;
+	return pbr_load_tex_file(path);
 }
 
 struct glb_tex_ent {
@@ -3650,9 +3952,9 @@ static void mesh_ensure_loaded(void)
 		p->wet = (p->flags & 8u) ? 1.0f : 0.0f;
 		p->pbr_flags = PBR_ON | PBR_PROP |
 			       ((p->flags & 8u) ? PBR_WET_ZONE : 0u);
-		p->albedo = mesh_find_tex(p->mat_key, "_albedo.png");
-		p->normal = mesh_find_tex(p->mat_key, "_normal.png");
-		p->orm = mesh_find_tex(p->mat_key, "_orm.png");
+		p->albedo = mesh_find_tex(p->mat_key, "albedo");
+		p->normal = mesh_find_tex(p->mat_key, "normal");
+		p->orm = mesh_find_tex(p->mat_key, "orm");
 		if (p->albedo) {
 			p->pbr_flags |= PBR_HAS_ALBEDO;
 			bindless_tex_fast(p->albedo);
@@ -3667,10 +3969,21 @@ static void mesh_ensure_loaded(void)
 		if (access(mp, R_OK) != 0 && g_pbr.dir[0])
 			snprintf(mp, sizeof(mp), "%s/%s.mat", g_pbr.dir,
 				 p->mat_key);
-		if (access(mp, R_OK) == 0)
-			pbr_parse_mat(mp, &p->nrm, &p->rough, &p->metal,
-				      &p->spec, &p->pom, &p->wet,
-				      &p->pbr_flags);
+		if (access(mp, R_OK) == 0) {
+			struct GfxPbrMatParams mp_p = { p->nrm,	     p->rough,
+							p->metal,    p->spec,
+							p->pom,	     p->wet,
+							p->pbr_flags };
+
+			gfx_pbr_parse_mat_file(mp, &mp_p);
+			p->nrm = mp_p.nrm;
+			p->rough = mp_p.rough;
+			p->metal = mp_p.metal;
+			p->spec = mp_p.spec;
+			p->pom = mp_p.pom;
+			p->wet = mp_p.wet;
+			p->pbr_flags = mp_p.flags;
+		}
 		p->pbr_flags |= PBR_ON | PBR_PROP;
 		p->pbr_flags &= ~(uint32_t)PBR_KEEP_ALPHA;
 	}
@@ -10049,9 +10362,10 @@ static const char WORLD_GLSL[] =
 	"  return c1 * w.x + c2 * w.y + c3 * w.z;\n"
 	"}\n"
 	"vec3 pbr_apply_nrm(mat3 tbn, vec3 mapN, float strength) {\n"
-	"  vec3 mn = mapN * 2.0 - 1.0;\n"
-	"  mn.y = -mn.y;\n"
-	"  mn = normalize(vec3(mn.xy * strength, max(mn.z, 0.25)));\n"
+	"  vec2 xy = mapN.xy * 2.0 - 1.0;\n"
+	"  xy.y = -xy.y;\n"
+	"  float z = sqrt(max(1.0 - dot(xy, xy), 0.0));\n"
+	"  vec3 mn = normalize(vec3(xy * strength, max(z, 0.25)));\n"
 	"  return normalize(tbn * mn);\n"
 	"}\n"
 	"float pbr_wh2(vec2 p) {\n"
@@ -10670,9 +10984,10 @@ static const char CHARS_GLSL[] =
 	"  float invmax = max(dot(T, T), dot(B, B));\n"
 	"  if (!(invmax > 1e-12)) return N;\n"
 	"  invmax = inversesqrt(invmax);\n"
-	"  vec3 mn = mapN * 2.0 - 1.0;\n"
-	"  mn.y = -mn.y;\n"
-	"  mn = normalize(vec3(mn.xy * strength, max(mn.z, 0.25)));\n"
+	"  vec2 xy = mapN.xy * 2.0 - 1.0;\n"
+	"  xy.y = -xy.y;\n"
+	"  float z = sqrt(max(1.0 - dot(xy, xy), 0.0));\n"
+	"  vec3 mn = normalize(vec3(xy * strength, max(z, 0.25)));\n"
 	"  return normalize(mat3(T * invmax, B * invmax, N) * mn);\n"
 	"}\n"
 	"#endif\n"
@@ -14534,6 +14849,7 @@ static int world_draw(const GfxWorldFrame *f)
 	{
 		GfxTex *prev = NULL;
 
+		pbr_stream_pump();
 		for (uint32_t i = 0; i < f->nitem; ++i) {
 			GfxTex *t = f->item[i].tex;
 
@@ -14577,12 +14893,15 @@ static int world_draw(const GfxWorldFrame *f)
 		float pbr_cam[4];
 	} fu;
 	float vinv[16];
-	int has_wy = g_pbr.has_water_y || g_pbr.auto_water_has;
+	int has_wy = g_pbr.has_water_y || g_pbr.zone_water_has ||
+		     g_pbr.auto_water_has;
 
 	gfx_mat_mul(fu.vp, f->view, f->proj);
 	fu.params[0] = f->alpha_ref, fu.params[1] = f->pixel[0],
 	fu.params[2] = f->pixel[1], fu.params[3] = 0.0f;
-	fu.pbr_env[0] = g_pbr.has_water_y ? g_pbr.water_y : g_pbr.auto_water_y;
+	fu.pbr_env[0] = g_pbr.has_water_y    ? g_pbr.water_y :
+			g_pbr.zone_water_has ? g_pbr.zone_water_y :
+					       g_pbr.auto_water_y;
 	fu.pbr_env[1] = has_wy ? 1.0f : 0.0f;
 	fu.pbr_env[2] = (float)fmod((double)gfx_now_ns() * 1e-9, 3600.0);
 	fu.pbr_env[3] = g_pbr.on ? 1.0f : 0.0f;
@@ -15119,6 +15438,7 @@ static int chars_draw(const GfxCharFrame *f)
 	{
 		GfxTex *prev = NULL, *prev_e = NULL;
 
+		pbr_stream_pump();
 		for (uint32_t i = 0; i < f->nitem; ++i) {
 			GfxTex *t = f->item[i].tex;
 			GfxTex *et = f->item[i].env ? f->item[i].env_tex : NULL;
@@ -16291,6 +16611,10 @@ void gfx_gi_zone(const GfxGiZone *z)
 	g_gi.cold = 1;
 	g_pbr.auto_water_has = 0;
 	g_pbr.auto_water_y = 0.0f;
+	pbr_apply_zone_cfg();
+	if (g_pbr.vram_budget &&
+	    g_pbr.vram_used > (g_pbr.vram_budget * 3u) / 4u)
+		pbr_vram_evict((g_pbr.vram_budget * 3u) / 4u);
 	gi_warm_start();
 	if (!z || !z->nitem || !gi_init())
 		return;
