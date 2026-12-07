@@ -8,27 +8,39 @@
  */
 #include "gfx_pbr_pack.h"
 
-#include <ctype.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <io.h>
+#else
 #include <dirent.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <unistd.h>
+#endif
+
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
 #endif
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
-#include "stb_image.h"
+#include "../../../third_party/stb/stb_image.h"
 #if defined(__clang__)
 #pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
 #endif
 
 #define PBR_MAX_PACKS 32
@@ -63,6 +75,40 @@ struct pbr_idx_ent {
 	uint8_t rank[SLOT_COUNT];
 };
 
+struct pbr_mutex {
+#ifdef _WIN32
+	CRITICAL_SECTION cs;
+#else
+	pthread_mutex_t mu;
+#endif
+};
+
+struct pbr_cond {
+#ifdef _WIN32
+	CONDITION_VARIABLE cv;
+#else
+	pthread_cond_t cv;
+#endif
+};
+
+struct pbr_thread {
+#ifdef _WIN32
+	HANDLE h;
+#else
+	pthread_t th;
+#endif
+};
+
+struct pbr_dir {
+#ifdef _WIN32
+	HANDLE h;
+	WIN32_FIND_DATAA data;
+	int first;
+#else
+	void *d;
+#endif
+};
+
 static struct {
 	int init;
 	int sync_mode;
@@ -72,9 +118,9 @@ static struct {
 	uint32_t idx_cap;
 	uint32_t idx_used;
 
-	pthread_mutex_t mu;
-	pthread_cond_t cv_req;
-	pthread_t workers[PBR_WORKERS];
+	struct pbr_mutex mu;
+	struct pbr_cond cv_req;
+	struct pbr_thread workers[PBR_WORKERS];
 	int nworkers;
 	int stop;
 
@@ -92,7 +138,259 @@ static struct {
 	uint32_t ready_cnt;
 } g_pk;
 
+#ifdef _WIN32
+static LONG g_zone_id;
+
+static void pbr_mutex_init(struct pbr_mutex *m)
+{
+	InitializeCriticalSection(&m->cs);
+}
+
+static void pbr_mutex_destroy(struct pbr_mutex *m)
+{
+	DeleteCriticalSection(&m->cs);
+}
+
+static void pbr_mutex_lock(struct pbr_mutex *m)
+{
+	EnterCriticalSection(&m->cs);
+}
+
+static void pbr_mutex_unlock(struct pbr_mutex *m)
+{
+	LeaveCriticalSection(&m->cs);
+}
+
+static void pbr_cond_init(struct pbr_cond *c)
+{
+	InitializeConditionVariable(&c->cv);
+}
+
+static void pbr_cond_destroy(struct pbr_cond *c)
+{
+	(void)c;
+}
+
+static void pbr_cond_wait(struct pbr_cond *c, struct pbr_mutex *m)
+{
+	SleepConditionVariableCS(&c->cv, &m->cs, INFINITE);
+}
+
+static void pbr_cond_signal(struct pbr_cond *c)
+{
+	WakeConditionVariable(&c->cv);
+}
+
+static void pbr_cond_broadcast(struct pbr_cond *c)
+{
+	WakeAllConditionVariable(&c->cv);
+}
+
+static int pbr_can_read(const char *path)
+{
+	return _access(path, 4) == 0;
+}
+
+static int is_dir_path(const char *path)
+{
+	struct _stat st;
+
+	return _stat(path, &st) == 0 && (st.st_mode & _S_IFDIR) != 0;
+}
+
+static int is_file_path(const char *path)
+{
+	struct _stat st;
+
+	return _stat(path, &st) == 0 && (st.st_mode & _S_IFREG) != 0;
+}
+
+static int pbr_dir_open(struct pbr_dir *d, const char *path)
+{
+	char pat[704];
+
+	snprintf(pat, sizeof(pat), "%s\\*", path);
+	d->h = FindFirstFileExA(pat, FindExInfoBasic, &d->data,
+				FindExSearchNameMatch, NULL, 0);
+	d->first = 1;
+	return d->h != INVALID_HANDLE_VALUE;
+}
+
+static const char *pbr_dir_next(struct pbr_dir *d)
+{
+	if (d->first) {
+		d->first = 0;
+		return d->data.cFileName;
+	}
+	if (!FindNextFileA(d->h, &d->data))
+		return NULL;
+	return d->data.cFileName;
+}
+
+static void pbr_dir_close(struct pbr_dir *d)
+{
+	if (d->h != INVALID_HANDLE_VALUE) {
+		FindClose(d->h);
+		d->h = INVALID_HANDLE_VALUE;
+	}
+}
+
+static int is_pack_sep(char ch)
+{
+	return ch == ';';
+}
+#else
 static atomic_uint g_zone_id;
+
+static void pbr_mutex_init(struct pbr_mutex *m)
+{
+	pthread_mutex_init(&m->mu, NULL);
+}
+
+static void pbr_mutex_destroy(struct pbr_mutex *m)
+{
+	pthread_mutex_destroy(&m->mu);
+}
+
+static void pbr_mutex_lock(struct pbr_mutex *m)
+{
+	pthread_mutex_lock(&m->mu);
+}
+
+static void pbr_mutex_unlock(struct pbr_mutex *m)
+{
+	pthread_mutex_unlock(&m->mu);
+}
+
+static void pbr_cond_init(struct pbr_cond *c)
+{
+	pthread_cond_init(&c->cv, NULL);
+}
+
+static void pbr_cond_destroy(struct pbr_cond *c)
+{
+	pthread_cond_destroy(&c->cv);
+}
+
+static void pbr_cond_wait(struct pbr_cond *c, struct pbr_mutex *m)
+{
+	pthread_cond_wait(&c->cv, &m->mu);
+}
+
+static void pbr_cond_signal(struct pbr_cond *c)
+{
+	pthread_cond_signal(&c->cv);
+}
+
+static void pbr_cond_broadcast(struct pbr_cond *c)
+{
+	pthread_cond_broadcast(&c->cv);
+}
+
+static int pbr_can_read(const char *path)
+{
+	return access(path, R_OK) == 0;
+}
+
+static int is_dir_path(const char *path)
+{
+	struct stat st;
+
+	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static int is_file_path(const char *path)
+{
+	struct stat st;
+
+	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static int pbr_dir_open(struct pbr_dir *d, const char *path)
+{
+	d->d = opendir(path);
+	return d->d != NULL;
+}
+
+static const char *pbr_dir_next(struct pbr_dir *d)
+{
+	struct dirent *de = readdir((DIR *)d->d);
+
+	return de ? de->d_name : NULL;
+}
+
+static void pbr_dir_close(struct pbr_dir *d)
+{
+	if (d->d) {
+		closedir((DIR *)d->d);
+		d->d = NULL;
+	}
+}
+
+static int is_pack_sep(char ch)
+{
+	return ch == ':' || ch == ';';
+}
+#endif
+
+void gfx_pbr_pack_read_env(struct GfxPbrEnvCfg *out)
+{
+	const char *packs = getenv("FFXI_PBR_PACKS");
+	const char *dir = getenv("FFXI_PBR_DIR");
+	const char *dump = getenv("FFXI_PBR_DUMP");
+	const char *wy = getenv("FFXI_PBR_WATER_Y");
+	const char *glob = getenv("FFXI_PBR_GLOBAL");
+	const char *sync = getenv("FFXI_PBR_SYNC");
+	const char *nort = getenv("FFXI_PBR_NO_RT");
+	const char *vram = getenv("FFXI_PBR_VRAM_MB");
+
+	memset(out, 0, sizeof(*out));
+	out->vram_budget = 512u * 1024u * 1024u;
+	if (packs && packs[0])
+		out->packs = packs;
+	else if (dir && dir[0])
+		out->packs = dir;
+	if (dump && dump[0])
+		out->dump = dump;
+	if (glob && glob[0]) {
+		out->global_set = 1;
+		out->global_val = glob[0] != '0';
+	}
+	if (wy && wy[0]) {
+		out->has_water_y = 1;
+		out->water_y = (float)atof(wy);
+	}
+	if (sync && sync[0] && sync[0] != '0')
+		out->sync = 1;
+	if (nort && nort[0] && nort[0] != '0')
+		out->no_rt = 1;
+	if (vram && vram[0]) {
+		int mb = atoi(vram);
+
+		out->vram_budget = mb > 0 ? (size_t)mb * 1024u * 1024u : 0u;
+	}
+}
+
+static uint64_t fnv1a_bytes(uint64_t h, const uint8_t *p, size_t n)
+{
+	for (size_t i = 0; i < n; ++i) {
+		h ^= p[i];
+		h *= 1099511628211ull;
+	}
+	return h;
+}
+
+uint64_t gfx_pbr_hash_tex(uint32_t w, uint32_t h, uint32_t fmt,
+			  const uint8_t *data, size_t bytes)
+{
+	uint32_t hdr[3] = { w, h, fmt };
+	uint64_t hash = 14695981039346656037ull;
+
+	hash = fnv1a_bytes(hash, (const uint8_t *)hdr, sizeof(hdr));
+	if (data && bytes)
+		hash = fnv1a_bytes(hash, data, bytes);
+	return hash ? hash : 1ull;
+}
 
 static uint32_t rd_u32(const uint8_t *p)
 {
@@ -132,20 +430,6 @@ static uint8_t *read_whole_file(const char *path, size_t *out_sz)
 	fclose(f);
 	*out_sz = (size_t)sz;
 	return buf;
-}
-
-static int is_dir_path(const char *path)
-{
-	struct stat st;
-
-	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
-static int is_file_path(const char *path)
-{
-	struct stat st;
-
-	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
 /* --- Minimal JSON cursor for pack.json and zone.json --- */
@@ -650,8 +934,56 @@ static int ends_with_ci(const char *s, const char *suf)
 	return 1;
 }
 
+static int finish_rgba8_stbi(unsigned char *px, int w, int h,
+			     struct GfxPbrImage *out)
+{
+	size_t bytes;
+
+	if (!px || w <= 0 || h <= 0) {
+		if (px)
+			stbi_image_free(px);
+		return 0;
+	}
+	bytes = (size_t)w * (size_t)h * 4u;
+	out->data = (uint8_t *)malloc(bytes);
+	if (!out->data) {
+		stbi_image_free(px);
+		return 0;
+	}
+	memcpy(out->data, px, bytes);
+	stbi_image_free(px);
+	out->fmt = GFX_PBR_FMT_RGBA8;
+	out->w = (uint32_t)w;
+	out->h = (uint32_t)h;
+	out->levels = 1u;
+	out->mips[0].offset = 0;
+	out->mips[0].size = (uint32_t)bytes;
+	out->mips[0].w = (uint32_t)w;
+	out->mips[0].h = (uint32_t)h;
+	out->data_size = bytes;
+	/* Account for full GPU mip chain generated on upload. */
+	out->vram_bytes = bytes + bytes / 3u;
+	return 1;
+}
+
+int gfx_pbr_load_image_mem(const uint8_t *buf, size_t len,
+			   struct GfxPbrImage *out)
+{
+	int w = 0, h = 0, ch = 0;
+	unsigned char *px;
+
+	memset(out, 0, sizeof(*out));
+	if (!buf || !len || len > 0x7fffffffu)
+		return 0;
+	px = stbi_load_from_memory(buf, (int)len, &w, &h, &ch, 4);
+	return finish_rgba8_stbi(px, w, h, out);
+}
+
 int gfx_pbr_load_image_file(const char *path, struct GfxPbrImage *out)
 {
+	int w = 0, h = 0, ch = 0;
+	unsigned char *px;
+
 	memset(out, 0, sizeof(*out));
 	if (!path || !path[0])
 		return 0;
@@ -666,37 +998,8 @@ int gfx_pbr_load_image_file(const char *path, struct GfxPbrImage *out)
 		free(raw);
 		return ok;
 	}
-	{
-		int w = 0, h = 0, ch = 0;
-		unsigned char *px = stbi_load(path, &w, &h, &ch, 4);
-		size_t bytes;
-
-		if (!px || w <= 0 || h <= 0) {
-			if (px)
-				stbi_image_free(px);
-			return 0;
-		}
-		bytes = (size_t)w * (size_t)h * 4u;
-		out->data = (uint8_t *)malloc(bytes);
-		if (!out->data) {
-			stbi_image_free(px);
-			return 0;
-		}
-		memcpy(out->data, px, bytes);
-		stbi_image_free(px);
-		out->fmt = GFX_PBR_FMT_RGBA8;
-		out->w = (uint32_t)w;
-		out->h = (uint32_t)h;
-		out->levels = 1u;
-		out->mips[0].offset = 0;
-		out->mips[0].size = (uint32_t)bytes;
-		out->mips[0].w = (uint32_t)w;
-		out->mips[0].h = (uint32_t)h;
-		out->data_size = bytes;
-		/* Account for full GPU mip chain generated on upload. */
-		out->vram_bytes = bytes + bytes / 3u;
-		return 1;
-	}
+	px = stbi_load(path, &w, &h, &ch, 4);
+	return finish_rgba8_stbi(px, w, h, out);
 }
 
 void gfx_pbr_image_free(struct GfxPbrImage *img)
@@ -858,13 +1161,12 @@ static void idx_record(uint64_t h, int slot, uint8_t pack_idx, uint8_t rank)
 
 static void scan_material_dir(const char *dir, uint8_t pack_idx, int in_mats)
 {
-	DIR *d = opendir(dir);
-	struct dirent *de;
+	struct pbr_dir d;
+	const char *n;
 
-	if (!d)
+	if (!pbr_dir_open(&d, dir))
 		return;
-	while ((de = readdir(d)) != NULL) {
-		const char *n = de->d_name;
+	while ((n = pbr_dir_next(&d)) != NULL) {
 		uint64_t h = 0;
 		const char *suf;
 		uint8_t base = in_mats ? 2u : 0u;
@@ -893,7 +1195,7 @@ static void scan_material_dir(const char *dir, uint8_t pack_idx, int in_mats)
 		else if (!strcmp(suf, "_orm.png"))
 			idx_record(h, SLOT_ORM, pack_idx, (uint8_t)(base + 1u));
 	}
-	closedir(d);
+	pbr_dir_close(&d);
 }
 
 static void slot_path(const struct pbr_idx_ent *e, int slot, char *out,
@@ -929,7 +1231,7 @@ static void mount_one_pack(const char *dir)
 {
 	struct pbr_pack *pk;
 	char jp[640];
-	const char *base;
+	const char *base, *bs;
 
 	if (g_pk.npacks >= PBR_MAX_PACKS || !is_dir_path(dir))
 		return;
@@ -937,6 +1239,9 @@ static void mount_one_pack(const char *dir)
 	memset(pk, 0, sizeof(*pk));
 	snprintf(pk->root, sizeof(pk->root), "%s", dir);
 	base = strrchr(dir, '/');
+	bs = strrchr(dir, '\\');
+	if (bs && (!base || bs > base))
+		base = bs;
 	snprintf(pk->name, sizeof(pk->name), "%s",
 		 base && base[1] ? base + 1 : dir);
 	snprintf(pk->mats_dir, sizeof(pk->mats_dir), "materials");
@@ -954,32 +1259,31 @@ static void mount_one_pack(const char *dir)
 static int dir_has_direct_materials(const char *dir)
 {
 	char sub[640];
-	DIR *d;
-	struct dirent *de;
+	struct pbr_dir d;
+	const char *n;
 
 	snprintf(sub, sizeof(sub), "%s/materials", dir);
 	if (is_dir_path(sub))
 		return 1;
-	d = opendir(dir);
-	if (!d)
+	if (!pbr_dir_open(&d, dir))
 		return 0;
-	while ((de = readdir(d)) != NULL) {
+	while ((n = pbr_dir_next(&d)) != NULL) {
 		uint64_t h;
 
-		if (strlen(de->d_name) >= 20u && parse_hex64(de->d_name, &h)) {
-			closedir(d);
+		if (strlen(n) >= 20u && parse_hex64(n, &h)) {
+			pbr_dir_close(&d);
 			return 1;
 		}
 	}
-	closedir(d);
+	pbr_dir_close(&d);
 	return 0;
 }
 
 static void mount_path_or_container(const char *dir)
 {
 	char jp[640];
-	DIR *d;
-	struct dirent *de;
+	struct pbr_dir d;
+	const char *n;
 	int found_child = 0;
 
 	if (!is_dir_path(dir))
@@ -989,22 +1293,21 @@ static void mount_path_or_container(const char *dir)
 		mount_one_pack(dir);
 		return;
 	}
-	d = opendir(dir);
-	if (!d)
+	if (!pbr_dir_open(&d, dir))
 		return;
-	while ((de = readdir(d)) != NULL) {
+	while ((n = pbr_dir_next(&d)) != NULL) {
 		char child[640], cjp[704];
 
-		if (de->d_name[0] == '.')
+		if (n[0] == '.')
 			continue;
-		snprintf(child, sizeof(child), "%s/%s", dir, de->d_name);
+		snprintf(child, sizeof(child), "%s/%s", dir, n);
 		snprintf(cjp, sizeof(cjp), "%s/pack.json", child);
 		if (is_dir_path(child) && is_file_path(cjp)) {
 			mount_one_pack(child);
 			found_child = 1;
 		}
 	}
-	closedir(d);
+	pbr_dir_close(&d);
 	if (!found_child)
 		mount_one_pack(dir);
 }
@@ -1078,28 +1381,27 @@ static void inflight_drop(uint64_t h)
 	}
 }
 
-static void *worker_main(void *arg)
+static void worker_loop(void)
 {
-	(void)arg;
 	for (;;) {
 		uint64_t h;
 		struct GfxPbrLoadedMat res;
 
-		pthread_mutex_lock(&g_pk.mu);
+		pbr_mutex_lock(&g_pk.mu);
 		while (!g_pk.stop && g_pk.req_cnt == 0)
-			pthread_cond_wait(&g_pk.cv_req, &g_pk.mu);
+			pbr_cond_wait(&g_pk.cv_req, &g_pk.mu);
 		if (g_pk.stop) {
-			pthread_mutex_unlock(&g_pk.mu);
+			pbr_mutex_unlock(&g_pk.mu);
 			break;
 		}
 		h = g_pk.req_q[g_pk.req_head];
 		g_pk.req_head = (g_pk.req_head + 1u) % PBR_QUEUE_CAP;
 		g_pk.req_cnt--;
-		pthread_mutex_unlock(&g_pk.mu);
+		pbr_mutex_unlock(&g_pk.mu);
 
 		load_material_now(h, &res);
 
-		pthread_mutex_lock(&g_pk.mu);
+		pbr_mutex_lock(&g_pk.mu);
 		inflight_drop(h);
 		if (!g_pk.stop && g_pk.ready_cnt < PBR_QUEUE_CAP) {
 			g_pk.ready_q[g_pk.ready_tail] = res;
@@ -1109,10 +1411,50 @@ static void *worker_main(void *arg)
 		} else {
 			gfx_pbr_loaded_free(&res);
 		}
-		pthread_mutex_unlock(&g_pk.mu);
+		pbr_mutex_unlock(&g_pk.mu);
 	}
+}
+
+#ifdef _WIN32
+static DWORD WINAPI worker_entry(LPVOID arg)
+{
+	(void)arg;
+	worker_loop();
+	return 0;
+}
+
+static int pbr_thread_start(struct pbr_thread *t)
+{
+	t->h = CreateThread(NULL, 0, worker_entry, NULL, 0, NULL);
+	return t->h != NULL;
+}
+
+static void pbr_thread_join(struct pbr_thread *t)
+{
+	if (t->h) {
+		WaitForSingleObject(t->h, INFINITE);
+		CloseHandle(t->h);
+		t->h = NULL;
+	}
+}
+#else
+static void *worker_entry(void *arg)
+{
+	(void)arg;
+	worker_loop();
 	return NULL;
 }
+
+static int pbr_thread_start(struct pbr_thread *t)
+{
+	return pthread_create(&t->th, NULL, worker_entry, NULL) == 0;
+}
+
+static void pbr_thread_join(struct pbr_thread *t)
+{
+	pthread_join(t->th, NULL);
+}
+#endif
 
 int gfx_pbr_pack_init(const char *pack_list, int sync_mode)
 {
@@ -1129,13 +1471,16 @@ int gfx_pbr_pack_init(const char *pack_list, int sync_mode)
 		char dir[512];
 		size_t n = 0;
 
-		while (*p && *p != ':' && *p != ';') {
+		while (*p && !is_pack_sep(*p)) {
 			if (n + 1u < sizeof(dir))
 				dir[n++] = *p;
 			p++;
 		}
-		while (n > 1u && (dir[n - 1u] == '/' || dir[n - 1u] == '\\'))
+		while (n > 1u && (dir[n - 1u] == '/' || dir[n - 1u] == '\\')) {
+			if (n == 3u && dir[1] == ':')
+				break;
 			n--;
+		}
 		dir[n] = '\0';
 		if (n > 0)
 			mount_path_or_container(dir);
@@ -1154,13 +1499,12 @@ int gfx_pbr_pack_init(const char *pack_list, int sync_mode)
 			scan_material_dir(mdir, (uint8_t)i, 1);
 		scan_material_dir(g_pk.packs[i].root, (uint8_t)i, 0);
 	}
-	pthread_mutex_init(&g_pk.mu, NULL);
-	pthread_cond_init(&g_pk.cv_req, NULL);
+	pbr_mutex_init(&g_pk.mu);
+	pbr_cond_init(&g_pk.cv_req);
 	g_pk.init = 1;
 	if (!sync_mode) {
 		for (int i = 0; i < PBR_WORKERS; ++i) {
-			if (pthread_create(&g_pk.workers[i], NULL, worker_main,
-					   NULL) == 0)
+			if (pbr_thread_start(&g_pk.workers[i]))
 				g_pk.nworkers++;
 		}
 	}
@@ -1179,19 +1523,19 @@ void gfx_pbr_pack_shutdown(void)
 {
 	if (!g_pk.init)
 		return;
-	pthread_mutex_lock(&g_pk.mu);
+	pbr_mutex_lock(&g_pk.mu);
 	g_pk.stop = 1;
-	pthread_cond_broadcast(&g_pk.cv_req);
-	pthread_mutex_unlock(&g_pk.mu);
+	pbr_cond_broadcast(&g_pk.cv_req);
+	pbr_mutex_unlock(&g_pk.mu);
 	for (int i = 0; i < g_pk.nworkers; ++i)
-		pthread_join(g_pk.workers[i], NULL);
+		pbr_thread_join(&g_pk.workers[i]);
 	while (g_pk.ready_cnt > 0) {
 		gfx_pbr_loaded_free(&g_pk.ready_q[g_pk.ready_head]);
 		g_pk.ready_head = (g_pk.ready_head + 1u) % PBR_QUEUE_CAP;
 		g_pk.ready_cnt--;
 	}
-	pthread_cond_destroy(&g_pk.cv_req);
-	pthread_mutex_destroy(&g_pk.mu);
+	pbr_cond_destroy(&g_pk.cv_req);
+	pbr_mutex_destroy(&g_pk.mu);
 	free(g_pk.idx);
 	memset(&g_pk, 0, sizeof(g_pk));
 }
@@ -1214,7 +1558,7 @@ int gfx_pbr_pack_request(uint64_t hash)
 
 	if (!g_pk.init || !idx_find(hash, 0))
 		return 0;
-	pthread_mutex_lock(&g_pk.mu);
+	pbr_mutex_lock(&g_pk.mu);
 	if (inflight_has(hash)) {
 		ok = 1;
 	} else if (g_pk.req_cnt + g_pk.ready_cnt + PBR_WORKERS <
@@ -1224,10 +1568,10 @@ int gfx_pbr_pack_request(uint64_t hash)
 		g_pk.req_tail = (g_pk.req_tail + 1u) % PBR_QUEUE_CAP;
 		g_pk.req_cnt++;
 		g_pk.inflight[g_pk.ninflight++] = hash;
-		pthread_cond_signal(&g_pk.cv_req);
+		pbr_cond_signal(&g_pk.cv_req);
 		ok = 1;
 	}
-	pthread_mutex_unlock(&g_pk.mu);
+	pbr_mutex_unlock(&g_pk.mu);
 	return ok;
 }
 
@@ -1237,14 +1581,14 @@ int gfx_pbr_pack_poll(struct GfxPbrLoadedMat *out)
 
 	if (!g_pk.init || !out)
 		return 0;
-	pthread_mutex_lock(&g_pk.mu);
+	pbr_mutex_lock(&g_pk.mu);
 	if (g_pk.ready_cnt > 0) {
 		*out = g_pk.ready_q[g_pk.ready_head];
 		g_pk.ready_head = (g_pk.ready_head + 1u) % PBR_QUEUE_CAP;
 		g_pk.ready_cnt--;
 		ok = 1;
 	}
-	pthread_mutex_unlock(&g_pk.mu);
+	pbr_mutex_unlock(&g_pk.mu);
 	return ok;
 }
 
@@ -1257,12 +1601,20 @@ int gfx_pbr_pack_load_sync(uint64_t hash, struct GfxPbrLoadedMat *out)
 
 void gfx_pbr_pack_set_zone(uint32_t zone_id)
 {
+#ifdef _WIN32
+	InterlockedExchange(&g_zone_id, (LONG)zone_id);
+#else
 	atomic_store_explicit(&g_zone_id, zone_id, memory_order_release);
+#endif
 }
 
 uint32_t gfx_pbr_pack_get_zone(void)
 {
+#ifdef _WIN32
+	return (uint32_t)InterlockedCompareExchange(&g_zone_id, 0, 0);
+#else
 	return atomic_load_explicit(&g_zone_id, memory_order_acquire);
+#endif
 }
 
 int gfx_pbr_pack_load_zone(uint32_t zone_id, struct GfxPbrZoneCfg *out)
@@ -1296,7 +1648,7 @@ int gfx_pbr_pack_find_prop_tex(const char *extra_dir, const char *mat_key,
 		for (int e = 0; e < 2; ++e) {
 			snprintf(out_path, out_sz, "%s/%s_%s%s", extra_dir,
 				 mat_key, slot, exts[e]);
-			if (access(out_path, R_OK) == 0)
+			if (pbr_can_read(out_path))
 				return 1;
 		}
 	}
@@ -1307,11 +1659,11 @@ int gfx_pbr_pack_find_prop_tex(const char *extra_dir, const char *mat_key,
 			snprintf(out_path, out_sz, "%s/%s/%s_%s%s",
 				 g_pk.packs[i].root, g_pk.packs[i].mats_dir,
 				 mat_key, slot, exts[e]);
-			if (access(out_path, R_OK) == 0)
+			if (pbr_can_read(out_path))
 				return 1;
 			snprintf(out_path, out_sz, "%s/%s_%s%s",
 				 g_pk.packs[i].root, mat_key, slot, exts[e]);
-			if (access(out_path, R_OK) == 0)
+			if (pbr_can_read(out_path))
 				return 1;
 		}
 	}

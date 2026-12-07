@@ -250,10 +250,162 @@ static void test_packs_and_async(void)
 	assert(system(fpath) == 0);
 }
 
+static const uint8_t PNG_1X1[70] = {
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+	0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+	0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x10, 0x32, 0x09, 0xab,
+	0x00, 0x00, 0x02, 0x0d, 0x01, 0x15, 0xa9, 0x7e, 0xa5, 0xc6, 0x00, 0x00,
+	0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+};
+
+static void test_hash_and_env(void)
+{
+	static const uint8_t px1[4] = { 0x12, 0x34, 0x56, 0x78 };
+	static const uint8_t px2[4] = { 0x12, 0x34, 0x56, 0x79 };
+	struct GfxPbrImage img;
+	struct GfxPbrEnvCfg env;
+	uint64_t h1 = gfx_pbr_hash_tex(4, 4, 21, px1, sizeof(px1));
+	uint64_t h2 = gfx_pbr_hash_tex(4, 4, 21, px1, sizeof(px1));
+	uint64_t h3 = gfx_pbr_hash_tex(4, 4, 21, px2, sizeof(px2));
+	uint64_t h4 = gfx_pbr_hash_tex(8, 4, 21, px1, sizeof(px1));
+	uint64_t h5 = gfx_pbr_hash_tex(4, 4, 22, px1, sizeof(px1));
+
+	assert(h1 != 0 && h1 == h2);
+	assert(h1 != h3 && h1 != h4 && h1 != h5);
+
+	/* Decode PNG directly from memory. */
+	assert(gfx_pbr_load_image_mem(PNG_1X1, sizeof(PNG_1X1), &img) == 1);
+	assert(img.fmt == GFX_PBR_FMT_RGBA8 && img.w == 1 && img.h == 1);
+	assert(img.data[0] == 0x12 && img.data[1] == 0x34 &&
+	       img.data[2] == 0x56 && img.data[3] == 0x78);
+	gfx_pbr_image_free(&img);
+
+	/* Zone atomic round-trip. */
+	gfx_pbr_pack_set_zone(235u);
+	assert(gfx_pbr_pack_get_zone() == 235u);
+	gfx_pbr_pack_set_zone(0u);
+	assert(gfx_pbr_pack_get_zone() == 0u);
+
+	/* Environment variable defaults and overrides. */
+	unsetenv("FFXI_PBR_PACKS");
+	unsetenv("FFXI_PBR_DIR");
+	unsetenv("FFXI_PBR_DUMP");
+	unsetenv("FFXI_PBR_WATER_Y");
+	unsetenv("FFXI_PBR_GLOBAL");
+	unsetenv("FFXI_PBR_SYNC");
+	unsetenv("FFXI_PBR_NO_RT");
+	unsetenv("FFXI_PBR_VRAM_MB");
+	gfx_pbr_pack_read_env(&env);
+	assert(env.packs == NULL && env.dump == NULL);
+	assert(env.global_set == 0 && env.has_water_y == 0);
+	assert(env.sync == 0 && env.no_rt == 0);
+	assert(env.vram_budget == 512u * 1024u * 1024u);
+
+	setenv("FFXI_PBR_DIR", "/tmp/legacy_dir", 1);
+	setenv("FFXI_PBR_GLOBAL", "0", 1);
+	setenv("FFXI_PBR_WATER_Y", "6.25", 1);
+	setenv("FFXI_PBR_SYNC", "1", 1);
+	setenv("FFXI_PBR_NO_RT", "1", 1);
+	setenv("FFXI_PBR_VRAM_MB", "128", 1);
+	gfx_pbr_pack_read_env(&env);
+	assert(strcmp(env.packs, "/tmp/legacy_dir") == 0);
+	assert(env.global_set == 1 && env.global_val == 0);
+	assert(env.has_water_y == 1 && env.water_y == 6.25f);
+	assert(env.sync == 1 && env.no_rt == 1);
+	assert(env.vram_budget == 128u * 1024u * 1024u);
+
+	/* FFXI_PBR_PACKS takes precedence over legacy FFXI_PBR_DIR. */
+	setenv("FFXI_PBR_PACKS", "/tmp/new_packs", 1);
+	setenv("FFXI_PBR_VRAM_MB", "0", 1);
+	gfx_pbr_pack_read_env(&env);
+	assert(strcmp(env.packs, "/tmp/new_packs") == 0);
+	assert(env.vram_budget == 0u);
+}
+
+static void test_legacy_and_priority(void)
+{
+	char root[] = "/tmp/xi_pbr_prio_XXXXXX";
+	char p_flat[512], p_low[512], p_hi[512], extra[512];
+	char sub[640], fpath[768], list[1200];
+	uint8_t dds[2048];
+	size_t sz;
+	struct GfxPbrLoadedMat m;
+	const char *pj_low = "{\"name\":\"low\",\"priority\":10}\n";
+	const char *pj_hi = "{\"name\":\"hi\",\"priority\":20}\n";
+
+	assert(mkdtemp(root) != NULL);
+	snprintf(p_flat, sizeof(p_flat), "%s/flat", root);
+	snprintf(p_low, sizeof(p_low), "%s/low", root);
+	snprintf(p_hi, sizeof(p_hi), "%s/hi", root);
+	snprintf(extra, sizeof(extra), "%s/extra", root);
+	assert(mkdir(p_flat, 0755) == 0);
+	assert(mkdir(p_low, 0755) == 0);
+	assert(mkdir(p_hi, 0755) == 0);
+	assert(mkdir(extra, 0755) == 0);
+
+	/* Legacy flat dir (no pack.json): .dds wins over .png in same pack. */
+	snprintf(fpath, sizeof(fpath), "%s/1111222233334444_albedo.png",
+		 p_flat);
+	write_file(fpath, PNG_1X1, sizeof(PNG_1X1));
+	sz = build_dds_dx10(dds, sizeof(dds), 4, 4, 1, 98, 16, 0x42);
+	snprintf(fpath, sizeof(fpath), "%s/1111222233334444_albedo.dds",
+		 p_flat);
+	write_file(fpath, dds, sz);
+
+	assert(gfx_pbr_pack_init(p_flat, 1) == 1);
+	assert(gfx_pbr_pack_load_sync(0x1111222233334444ull, &m) == 1);
+	assert(m.albedo.fmt == GFX_PBR_FMT_BC7 && m.albedo.data[0] == 0x42);
+	gfx_pbr_loaded_free(&m);
+	gfx_pbr_pack_shutdown();
+
+	/* Cross-pack priority: high-prio .png overrides low-prio .dds. */
+	snprintf(fpath, sizeof(fpath), "%s/pack.json", p_low);
+	write_file(fpath, pj_low, strlen(pj_low));
+	snprintf(fpath, sizeof(fpath), "%s/pack.json", p_hi);
+	write_file(fpath, pj_hi, strlen(pj_hi));
+
+	snprintf(sub, sizeof(sub), "%s/materials", p_low);
+	assert(mkdir(sub, 0755) == 0);
+	snprintf(fpath, sizeof(fpath), "%s/5555666677778888_albedo.dds", sub);
+	write_file(fpath, dds, sz);
+	snprintf(fpath, sizeof(fpath), "%s/crate_albedo.dds", sub);
+	write_file(fpath, dds, sz);
+
+	snprintf(sub, sizeof(sub), "%s/materials", p_hi);
+	assert(mkdir(sub, 0755) == 0);
+	snprintf(fpath, sizeof(fpath), "%s/5555666677778888_albedo.png", sub);
+	write_file(fpath, PNG_1X1, sizeof(PNG_1X1));
+
+	snprintf(fpath, sizeof(fpath), "%s/crate_albedo.png", extra);
+	write_file(fpath, PNG_1X1, sizeof(PNG_1X1));
+
+	snprintf(list, sizeof(list), "%s:%s", p_low, p_hi);
+	assert(gfx_pbr_pack_init(list, 1) == 2);
+	assert(gfx_pbr_pack_load_sync(0x5555666677778888ull, &m) == 1);
+	assert(m.albedo.fmt == GFX_PBR_FMT_RGBA8 && m.albedo.w == 1);
+	assert(m.albedo.data[0] == 0x12 && m.albedo.data[3] == 0x78);
+	gfx_pbr_loaded_free(&m);
+
+	/* Prop lookup: extra_dir beats packs; pack lookup finds .dds. */
+	assert(gfx_pbr_pack_find_prop_tex(extra, "crate", "albedo", fpath,
+					  sizeof(fpath)) == 1);
+	assert(strstr(fpath, "/extra/crate_albedo.png") != NULL);
+	assert(gfx_pbr_pack_find_prop_tex(NULL, "crate", "albedo", fpath,
+					  sizeof(fpath)) == 1);
+	assert(strstr(fpath, "/low/materials/crate_albedo.dds") != NULL);
+
+	gfx_pbr_pack_shutdown();
+	snprintf(fpath, sizeof(fpath), "rm -rf '%s'", root);
+	assert(system(fpath) == 0);
+}
+
 int main(void)
 {
 	test_dds_parser();
+	test_hash_and_env();
 	test_packs_and_async();
+	test_legacy_and_priority();
 	printf("pbr_pack_test: PASS\n");
 	return 0;
 }

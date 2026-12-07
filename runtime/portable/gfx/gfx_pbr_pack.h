@@ -89,6 +89,25 @@ struct GfxPbrZoneCfg {
 	char dir[512];
 };
 
+struct GfxPbrEnvCfg {
+	const char *packs;
+	const char *dump;
+	int global_set;
+	int global_val;
+	int has_water_y;
+	float water_y;
+	int sync;
+	int no_rt;
+	size_t vram_budget;
+};
+
+/* Reads shared FFXI_PBR_* environment configuration into out. */
+void gfx_pbr_pack_read_env(struct GfxPbrEnvCfg *out);
+
+/* Canonical FNV-1a texture hash (dimensions, D3D format, level-0 bytes). */
+uint64_t gfx_pbr_hash_tex(uint32_t w, uint32_t h, uint32_t fmt,
+			  const uint8_t *data, size_t bytes);
+
 /*
  * Mounts one or more pack roots (colon-separated on POSIX, semicolon-separated
  * on Windows), reads pack.json priorities, indexes materials, and starts
@@ -118,6 +137,10 @@ int gfx_pbr_parse_dds(const uint8_t *buf, size_t len, struct GfxPbrImage *out);
 
 /* Loads a .dds or .png/.jpg file from disk. */
 int gfx_pbr_load_image_file(const char *path, struct GfxPbrImage *out);
+
+/* Decodes a PNG/JPEG image buffer in memory into RGBA8 out. */
+int gfx_pbr_load_image_mem(const uint8_t *buf, size_t len,
+			   struct GfxPbrImage *out);
 
 void gfx_pbr_parse_mat_file(const char *path, struct GfxPbrMatParams *p);
 
