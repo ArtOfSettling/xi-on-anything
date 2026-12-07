@@ -10387,6 +10387,9 @@ static void shadow_items_add(const GfxCharFrame *cf, uint32_t from)
 	uint64_t last_pk = 0;
 	VkSampler last_sp = VK_NULL_HANDLE;
 	uint32_t last_sid = 0;
+	static struct pbr_char_ov_draw *ov_seen;
+	static uint32_t ov_cap;
+	uint32_t ov_cnt = 0;
 
 	if (g_shd.nitems + (cf->nitem - from) > g_shd.capitems)
 		g_shd.capitems = (g_shd.nitems + (cf->nitem - from)) * 2,
@@ -10394,6 +10397,7 @@ static void shadow_items_add(const GfxCharFrame *cf, uint32_t from)
 			g_shd.items, g_shd.capitems * sizeof *g_shd.items);
 	for (uint32_t i = from; i < cf->nitem; ++i) {
 		const GfxCharItem *it = &cf->item[i];
+		struct pbr_char_gpu *cg;
 		uint32_t ic = 1;
 		uint64_t pk;
 		ShItem *o;
@@ -10401,6 +10405,66 @@ static void shadow_items_add(const GfxCharFrame *cf, uint32_t from)
 		if (!it->vb || !it->uv || !it->ib || !it->tex || !it->count ||
 		    it->tex->type != GFX_TEX_2D)
 			continue;
+		cg = pbr_char_gpu_get(it, 1);
+		if (cg && it->palette + cg->max_bone < cf->nbones &&
+		    (!it->nbones || cg->max_bone < it->nbones)) {
+			if (pbr_char_ov_seen(ov_seen, ov_cnt, it->palette,
+					     it->state, cg->model_id))
+				continue;
+			if (ov_cnt == ov_cap) {
+				uint32_t nc = ov_cap ? ov_cap * 2u : 64u;
+
+				ov_seen = (struct pbr_char_ov_draw *)realloc(
+					ov_seen, (size_t)nc * sizeof(*ov_seen));
+				ov_cap = nc;
+			}
+			ov_seen[ov_cnt].cg = cg;
+			ov_seen[ov_cnt].orig = it;
+			ov_seen[ov_cnt].palette = it->palette;
+			ov_seen[ov_cnt].state = it->state;
+			ov_cnt++;
+			if (g_shd.nitems + cg->nprims > g_shd.capitems) {
+				g_shd.capitems =
+					(g_shd.nitems + cg->nprims) * 2u;
+				g_shd.items = (ShItem *)realloc(
+					g_shd.items,
+					g_shd.capitems * sizeof(*g_shd.items));
+			}
+			for (uint32_t p = 0; p < cg->nprims; ++p) {
+				struct pbr_char_gpu_prim *pr = &cg->prims[p];
+				GfxTex *atx = pr->albedo ? pr->albedo :
+							   g_white2d;
+
+				pr->vb->used = pr->uv->used = pr->ib->used =
+					atx->used = g_serial;
+				atx->rec = g_cb_index;
+				o = &g_shd.items[g_shd.nitems++];
+				o->vb = pr->vb->b;
+				o->uv = pr->uv->b;
+				o->ib = pr->ib->b;
+				o->tex = atx->view;
+				o->tex_id = bindless_tex_fast(atx);
+				pk = sampler_pack_key(&it->samp);
+				if (pk != last_pk) {
+					last_sp = sampler_by_key(&it->samp, pk,
+								 &last_sid);
+					last_pk = pk;
+				}
+				o->samp = last_sp;
+				o->samp_id = last_sid;
+				o->inst_count = 1u;
+				o->index_size = 4u;
+				o->first = 0u;
+				o->count = pr->ntris;
+				o->prim = GFX_TRIANGLELIST;
+				o->palette = it->palette;
+				o->state = it->state;
+				o->mirror = 0u;
+				char_at(cf, it, o->at);
+				o->key = char_key(it);
+			}
+			continue;
+		}
 		if (i + 1 < cf->nitem && chars_can_pair(it, &cf->item[i + 1])) {
 			ic = 2;
 			++i;
@@ -10846,6 +10910,9 @@ static uint32_t shadow_zone(const GfxShadowFrame *f, uint32_t c, uint32_t first,
 
 			if (!it->vb || !it->count || it->inst >= f->nworld)
 				continue;
+			if (g_sov.count && i < g_sov.rep_cap &&
+			    g_sov.replaced[i])
+				continue;
 			if (g_mesh.nhides &&
 			    pbr_item_hidden(it,
 					    f->world + 16 * (size_t)it->inst))
@@ -10905,6 +10972,29 @@ static uint32_t shadow_zone(const GfxShadowFrame *f, uint32_t c, uint32_t first,
 						VK_NULL_HANDLE,
 					  pat ? g_lin_samp : VK_NULL_HANDLE,
 					  ptid, 0u, f->nworld, 0, p->ntris,
+					  GFX_TRIANGLELIST);
+			}
+		}
+		for (uint32_t oi = 0; oi < g_sov.count; ++oi) {
+			struct pbr_prop_inst_draw *ov = &g_sov.items[oi];
+
+			for (uint32_t pi = 0; pi < ov->pg->nprims; ++pi) {
+				struct pbr_prop_gpu_prim *p =
+					&ov->pg->prims[pi];
+				int pat = p->alpha_test && p->albedo;
+				uint32_t ptid =
+					pat ? bindless_tex_fast(p->albedo) : 0u;
+
+				p->vb->used = g_serial;
+				if (pat) {
+					p->albedo->used = g_serial;
+					p->albedo->rec = g_cb_index;
+				}
+				cast_zone(&ct, p->vb->b,
+					  pat ? p->albedo->view :
+						VK_NULL_HANDLE,
+					  pat ? g_lin_samp : VK_NULL_HANDLE,
+					  ptid, 0u, ov->dst_inst, 0, p->ntris,
 					  GFX_TRIANGLELIST);
 			}
 		}
@@ -11368,24 +11458,52 @@ static void shadow_begin(const GfxShadowFrame *f)
 
 		if (g_mesh.on && !g_mesh.loaded)
 			mesh_ensure_loaded();
+		g_sov.count = 0;
 		if (f->nitem && f->nworld) {
-			if (g_mesh.on && g_mesh.loaded && g_mesh.nprops) {
+			int has_mp = g_mesh.on && g_mesh.loaded &&
+				     g_mesh.nprops;
+			uint32_t extra;
+
+			pbr_prop_ov_collect(&g_sov, f->item, f->nitem,
+					    f->nworld, 1);
+			extra = (has_mp ? 1u : 0u) + g_sov.count;
+			if (extra) {
 				VkBuffer buf;
 				VkDeviceSize off;
-				size_t wbytes = (size_t)f->nworld * 64;
-				float *dst = (float *)ring(wbytes + 64, 16,
-							   &buf, &off);
-				static const float id[16] = {
-					1, 0, 0, 0, 0, 1, 0, 0,
-					0, 0, 1, 0, 0, 0, 0, 1,
-				};
+				size_t wbytes = (size_t)f->nworld * 64u;
+				size_t tot = wbytes + (size_t)extra * 64u;
+				uint8_t *dst =
+					(uint8_t *)ring(tot, 16, &buf, &off);
+				uint32_t slot = f->nworld;
 
 				memcpy(dst, f->world, wbytes);
-				memcpy((uint8_t *)dst + wbytes, id, 64);
-				wb = (VkDescriptorBufferInfo){ buf, off,
-							       wbytes + 64 };
+				if (has_mp) {
+					static const float id[16] = {
+						1, 0, 0, 0, 0, 1, 0, 0,
+						0, 0, 1, 0, 0, 0, 0, 1,
+					};
+
+					memcpy(dst + (size_t)slot * 64u, id,
+					       64u);
+					slot++;
+				}
+				for (uint32_t oi = 0; oi < g_sov.count; ++oi) {
+					struct pbr_prop_inst_draw *ov =
+						&g_sov.items[oi];
+					const float *sw =
+						f->world +
+						16u * (size_t)ov->src_inst;
+					float mw[16];
+
+					gfx_mat_mul(mw, ov->local, sw);
+					memcpy(dst + (size_t)slot * 64u, mw,
+					       64u);
+					ov->dst_inst = slot++;
+				}
+				wb = (VkDescriptorBufferInfo){ buf, off, tot };
 			} else {
-				wb = ring_put(f->world, (size_t)f->nworld * 64);
+				wb = ring_put(f->world,
+					      (size_t)f->nworld * 64u);
 			}
 		}
 		for (uint32_t c = 0; c < nc; ++c) {
@@ -13004,6 +13122,135 @@ int gfx_world_draw(const GfxWorldFrame *f)
 	return r;
 }
 
+static int world_draw_prop_ov(VkCommandBuffer cb, const GfxWorldFrame *f,
+			      uint32_t wk, uint32_t sv, GfxTex *depth,
+			      VkPipeline pipes[4], uint32_t *found,
+			      VkPipeline *cur, int *write, int *cull, int *bias,
+			      int *topo, VkBuffer *last_vb)
+{
+	const VkPipelineBindPoint bp = VK_PIPELINE_BIND_POINT_GRAPHICS;
+	const VkShaderStageFlags st = VK_SHADER_STAGE_VERTEX_BIT |
+				      VK_SHADER_STAGE_FRAGMENT_BIT;
+	const VkDescriptorType ssbo = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+	const VkPrimitiveTopology tri = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+	GfxSampler psk = { 0 };
+	uint32_t psid = 0;
+	int drew = 0;
+
+	psk.addr_u = psk.addr_v = psk.addr_w = 1;
+	psk.mag = 2;
+	psk.min = 3;
+	psk.mip = 2;
+	psk.max_aniso = 16;
+	(void)sampler_by_key(&psk, sampler_pack_key(&psk), &psid);
+	for (uint32_t oi = 0; oi < g_wov.count; ++oi) {
+		struct pbr_prop_inst_draw *ov = &g_wov.items[oi];
+
+		for (uint32_t pi = 0; pi < ov->pg->nprims; ++pi) {
+			struct pbr_prop_gpu_prim *prp = &ov->pg->prims[pi];
+			int pat = prp->alpha_test != 0;
+			int ppk = pat ? 1 : 0;
+			VkPipeline pp;
+			int pc;
+			GfxTex *atx;
+			uint32_t ptid, pnid, poid, pn, pr, pm, ps, pdc[16];
+			float em_s, pext[8];
+
+			if (!prp->vb || !prp->ntris)
+				continue;
+			if (!(*found >> ppk & 1)) {
+				pipes[ppk] = world_pipeline(
+					0, wk | (pat ? WK_ATEST : 0), sv, 0,
+					depth);
+				*found |= 1u << ppk;
+			}
+			pp = pipes[ppk];
+			if (!pp)
+				continue;
+			if (pp != *cur) {
+				vkCmdBindPipeline(cb, bp, pp);
+				*cur = pp;
+			}
+			if (*write != 1) {
+				vkCmdSetDepthWriteEnable(cb, depth ? VK_TRUE :
+								     VK_FALSE);
+				*write = 1;
+			}
+			pc = prp->double_sided ? 0 : 2;
+			if (pc != *cull) {
+				vkCmdSetCullMode(
+					cb, pc == 2 ? VK_CULL_MODE_BACK_BIT :
+						      VK_CULL_MODE_NONE);
+				*cull = pc;
+			}
+			if (*bias != f->zbias_opaque) {
+				vkCmdSetDepthBias(
+					cb, -(float)f->zbias_opaque, 0.0f,
+					-(float)f->zbias_opaque * 0.5f);
+				*bias = f->zbias_opaque;
+			}
+			if (*topo != 0) {
+				vkCmdSetPrimitiveTopology(cb, tri);
+				*topo = 0;
+			}
+			if (prp->vb->b != *last_vb) {
+				VkDescriptorBufferInfo vbi = { prp->vb->b, 0,
+							       VK_WHOLE_SIZE };
+				VkWriteDescriptorSet pw;
+
+				desc_write(&pw, W_VB, ssbo, &vbi, NULL);
+				p_push(cb, bp, g_world.layout, 0, 1, &pw);
+				*last_vb = prp->vb->b;
+			}
+			atx = prp->albedo ? prp->albedo : g_white2d;
+			ptid = bindless_tex_fast(atx);
+			pnid = prp->normal ? bindless_tex_fast(prp->normal) :
+					     0u;
+			poid = prp->orm ? bindless_tex_fast(prp->orm) : 0u;
+			pn = pbr_pack_u8(prp->nrm, 2.5f);
+			pr = pbr_pack_u8(prp->rough, 2.0f);
+			pm = pbr_pack_u8(prp->metal, 2.0f);
+			ps = pbr_pack_u8(prp->spec, 4.0f);
+			em_s = (prp->em[0] + prp->em[1] + prp->em[2] > 0.0f) ?
+				       1.0f :
+				       0.0f;
+			pext[0] = prp->pom;
+			pext[1] = prp->wet;
+			pext[2] = 0.0f;
+			pext[3] = em_s;
+			pext[4] = prp->em[0];
+			pext[5] = prp->em[1];
+			pext[6] = prp->em[2];
+			pext[7] = 0.0f;
+			pdc[0] = ov->dst_inst;
+			pdc[1] = 32u;
+			pdc[2] = ptid;
+			pdc[3] = psid;
+			pdc[4] = (pnid & 0xffffu) | (poid << 16);
+			pdc[5] = prp->pbr_flags;
+			pdc[6] = pn | (pr << 8) | (pm << 16) | (ps << 24);
+			pdc[7] = ptid & 0xffffu;
+			memcpy(&pdc[8], pext, sizeof(pext));
+			vkCmdPushConstants(cb, g_world.layout, st, 0,
+					   sizeof(pdc), pdc);
+			prp->vb->used = g_serial;
+			atx->used = g_serial;
+			atx->rec = g_cb_index;
+			if (prp->normal) {
+				prp->normal->used = g_serial;
+				prp->normal->rec = g_cb_index;
+			}
+			if (prp->orm) {
+				prp->orm->used = g_serial;
+				prp->orm->rec = g_cb_index;
+			}
+			vkCmdDraw(cb, prp->nverts, 1, 0, 0);
+			++drew;
+		}
+	}
+	return drew;
+}
+
 static int world_draw(const GfxWorldFrame *f)
 {
 	if (!g_dev || !f->nitem || !world_init())
@@ -13057,6 +13304,7 @@ static int world_draw(const GfxWorldFrame *f)
 					tex_sample_fast(p->orm);
 			}
 		}
+		pbr_prop_ov_collect(&g_wov, f->item, f->nitem, f->ninst, 1);
 		if (g_pbr.dumping)
 			pbr_dump_world_geom(f);
 	}
@@ -13116,23 +13364,43 @@ static int world_draw(const GfxWorldFrame *f)
 	size_t isz = (size_t)f->ninst * sizeof(GfxWorldInst);
 	int draw_props = g_mesh.on && g_mesh.loaded && g_mesh.nprops &&
 			 f->ninst > 0 && g_mesh.draw_serial != g_serial;
-	if (draw_props) {
+	uint32_t extra_insts = (draw_props ? 1u : 0u) + g_wov.count;
+
+	if (extra_insts && f->ninst > 0) {
 		VkBuffer ibuf;
 		VkDeviceSize ioff;
-		uint8_t *dst = (uint8_t *)ring(isz + sizeof(GfxWorldInst), 16,
-					       &ibuf, &ioff);
-		GfxWorldInst id_inst = f->inst[0];
-		static const float idm[16] = {
-			1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
-		};
+		size_t tot = isz + (size_t)extra_insts * sizeof(GfxWorldInst);
+		uint8_t *dst = (uint8_t *)ring(tot, 16, &ibuf, &ioff);
+		uint32_t slot = f->ninst;
 
-		memcpy(id_inst.world, idm, 64);
-		memcpy(id_inst.world_inv, idm, 64);
-		memcpy(id_inst.wvp, fu.vp, 64);
 		memcpy(dst, f->inst, isz);
-		memcpy(dst + isz, &id_inst, sizeof(id_inst));
-		bi[1] = (VkDescriptorBufferInfo){ ibuf, ioff,
-						  isz + sizeof(GfxWorldInst) };
+		if (draw_props) {
+			GfxWorldInst id_inst = f->inst[0];
+			static const float idm[16] = {
+				1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+			};
+
+			memcpy(id_inst.world, idm, 64);
+			memcpy(id_inst.world_inv, idm, 64);
+			memcpy(id_inst.wvp, fu.vp, 64);
+			memcpy(dst + (size_t)slot * sizeof(GfxWorldInst),
+			       &id_inst, sizeof(id_inst));
+			slot++;
+		}
+		for (uint32_t oi = 0; oi < g_wov.count; ++oi) {
+			struct pbr_prop_inst_draw *ov = &g_wov.items[oi];
+			const GfxWorldInst *src = &f->inst[ov->src_inst];
+			GfxWorldInst wi = *src;
+
+			gfx_mat_mul(wi.world, ov->local, src->world);
+			gfx_mat_mul(wi.wvp, ov->local, src->wvp);
+			if (!gfx_mat_inverse(wi.world_inv, wi.world))
+				memcpy(wi.world_inv, src->world_inv, 64);
+			memcpy(dst + (size_t)slot * sizeof(GfxWorldInst), &wi,
+			       sizeof(wi));
+			ov->dst_inst = slot++;
+		}
+		bi[1] = (VkDescriptorBufferInfo){ ibuf, ioff, tot };
 	} else {
 		bi[1] = ring_put(f->inst, isz);
 	}
@@ -13195,6 +13463,9 @@ static int world_draw(const GfxWorldFrame *f)
 			if (!it->vb || !tex || !it->count ||
 			    tex->type != GFX_TEX_2D)
 				continue;
+			if (g_wov.count && i < g_wov.rep_cap &&
+			    g_wov.replaced[i])
+				continue;
 			if (it->flags & GFX_WORLD_BLEND) {
 				ord[no].key = 0;
 				ord[no++].idx = i;
@@ -13207,7 +13478,9 @@ static int world_draw(const GfxWorldFrame *f)
 				uint64_t at, c, stp, vbh, tid;
 
 				if (!q->vb || !qt || !q->count ||
-				    qt->type != GFX_TEX_2D) {
+				    qt->type != GFX_TEX_2D ||
+				    (g_wov.count && i < g_wov.rep_cap &&
+				     g_wov.replaced[i])) {
 					++i;
 					continue;
 				}
@@ -13570,6 +13843,10 @@ static int world_draw(const GfxWorldFrame *f)
 				++drew;
 			}
 		}
+		if (g_wov.count && f->ninst > 0)
+			drew += world_draw_prop_ov(cb, f, wk, sv, depth, pipes,
+						   &found, &cur, &write, &cull,
+						   &bias, &topo, &last_vb);
 	}
 	g_bound = VK_NULL_HANDLE,
 	g_dyn.valid = 0; /* the game's next draw binds its own */
@@ -13595,6 +13872,164 @@ int gfx_chars_draw(const GfxCharFrame *f)
 
 	gfx_cpu_leave(GFX_CPU_WORLD);
 	return r;
+}
+
+struct char_pc_data {
+	float params[4];
+	uint32_t palette, state, mirror, tex;
+	float lag[4];
+	uint32_t env, env_tex, pad0, pad1;
+	float cam[4];
+	uint32_t orig_tex, pbr_extra, pad2, pad3;
+};
+
+static int chars_try_override(const GfxCharFrame *f, const GfxCharItem *it,
+			      struct pbr_char_ov_draw **cov, uint32_t *ncov,
+			      uint32_t *cov_cap)
+{
+	struct pbr_char_gpu *cg = pbr_char_gpu_get(it, 0);
+
+	if (!cg || it->palette + cg->max_bone >= f->nbones ||
+	    (it->nbones && cg->max_bone >= it->nbones))
+		return 0;
+	if (pbr_char_ov_seen(*cov, *ncov, it->palette, it->state, cg->model_id))
+		return 1;
+	if (*ncov == *cov_cap) {
+		uint32_t nc = *cov_cap ? *cov_cap * 2u : 64u;
+		struct pbr_char_ov_draw *nv =
+			(struct pbr_char_ov_draw *)realloc(
+				*cov, (size_t)nc * sizeof(*nv));
+
+		if (!nv)
+			return 1;
+		*cov = nv;
+		*cov_cap = nc;
+	}
+	(*cov)[*ncov].cg = cg;
+	(*cov)[*ncov].orig = it;
+	(*cov)[*ncov].palette = it->palette;
+	(*cov)[*ncov].state = it->state;
+	(*ncov)++;
+	return 1;
+}
+
+static int chars_draw_ov(VkCommandBuffer cb, const GfxCharFrame *f,
+			 const struct pbr_char_ov_draw *cov, uint32_t ncov,
+			 VkPipeline p_plain, VkPipeline *cur_pipe, int *topo,
+			 int shadow, int lamps, struct char_pc_data *pc,
+			 VkBuffer *last_vb, VkBuffer *last_uv,
+			 VkBuffer *last_ib, VkIndexType *last_itype,
+			 VkImageView *last_tex, VkSampler *last_samp)
+{
+	const VkPipelineBindPoint bp = VK_PIPELINE_BIND_POINT_GRAPHICS;
+	const VkShaderStageFlags st = VK_SHADER_STAGE_VERTEX_BIT |
+				      VK_SHADER_STAGE_FRAGMENT_BIT;
+	const VkDescriptorType ssbo = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+	const VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	GfxSampler msk = { 0 };
+	uint32_t msid = 0;
+	VkSampler msp;
+	int drew = 0;
+
+	msk.addr_u = msk.addr_v = msk.addr_w = 1;
+	msk.mag = 2;
+	msk.min = 3;
+	msk.mip = 2;
+	msk.max_aniso = 16;
+	msp = sampler_by_key(&msk, sampler_pack_key(&msk), &msid);
+	if (*cur_pipe != p_plain) {
+		vkCmdBindPipeline(cb, bp, p_plain);
+		*cur_pipe = p_plain;
+	}
+	if (*topo != 0) {
+		vkCmdSetPrimitiveTopology(cb,
+					  VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+		*topo = 0;
+	}
+	for (uint32_t ci = 0; ci < ncov; ++ci) {
+		const struct pbr_char_ov_draw *ov = &cov[ci];
+
+		if (shadow || lamps)
+			char_lag(f, ov->orig, pc->lag);
+		for (uint32_t p = 0; p < ov->cg->nprims; ++p) {
+			struct pbr_char_gpu_prim *pr = &ov->cg->prims[p];
+			GfxTex *atx = pr->albedo ? pr->albedo : g_white2d;
+			uint32_t tid = bindless_tex_fast(atx);
+			uint32_t nid =
+				pr->normal ? bindless_tex_fast(pr->normal) : 0u;
+			uint32_t oid = pr->orm ? bindless_tex_fast(pr->orm) :
+						 0u;
+			uint32_t pn = pbr_pack_u8(pr->nrm, 2.5f);
+			uint32_t prg = pbr_pack_u8(pr->rough, 2.0f);
+			uint32_t pm = pbr_pack_u8(pr->metal, 2.0f);
+			uint32_t ps = pbr_pack_u8(pr->spec, 4.0f);
+			uint32_t pss = pbr_pack_u8(pr->sss, 1.0f);
+			uint32_t psh = pbr_pack_u8(pr->sheen, 1.0f);
+			VkDescriptorBufferInfo vbi, ubi;
+			VkDescriptorImageInfo ii;
+			VkWriteDescriptorSet iw[3];
+			uint32_t inw = 0;
+
+			if (pr->vb->b != *last_vb) {
+				vbi = (VkDescriptorBufferInfo){ pr->vb->b, 0,
+								VK_WHOLE_SIZE };
+				desc_write(&iw[inw++], W_VB, ssbo, &vbi, NULL);
+				*last_vb = pr->vb->b;
+			}
+			if (pr->uv->b != *last_uv) {
+				ubi = (VkDescriptorBufferInfo){ pr->uv->b, 0,
+								VK_WHOLE_SIZE };
+				desc_write(&iw[inw++], W_UV, ssbo, &ubi, NULL);
+				*last_uv = pr->uv->b;
+			}
+			if (!g_has_bindless &&
+			    (atx->view != *last_tex || msp != *last_samp)) {
+				ii = (VkDescriptorImageInfo){ msp, atx->view,
+							      ro };
+				desc_write(&iw[inw++], W_TEX, COMB_SAMP_TYPE,
+					   NULL, &ii);
+				*last_tex = atx->view;
+				*last_samp = msp;
+			}
+			if (inw)
+				p_push(cb, bp, g_world.layout, 0, inw, iw);
+			pc->palette = ov->palette;
+			pc->state = ov->state;
+			pc->mirror = 0u;
+			pc->tex = (msid << 16) | (tid & 0xffffu);
+			pc->env = 0u;
+			pc->env_tex = 0u;
+			pc->pad0 = (nid & 0xffffu) | (oid << 16);
+			pc->pad1 = (pr->pbr_flags & 0xffu) | (pn << 8) |
+				   (prg << 16) | (pm << 24);
+			pc->orig_tex = tid & 0xffffu;
+			pc->pbr_extra = ps | (pss << 8) | (psh << 16) |
+					(1u << 24);
+			vkCmdPushConstants(cb, g_world.layout, st, 0,
+					   sizeof(*pc), pc);
+			if (pr->ib->b != *last_ib ||
+			    *last_itype != VK_INDEX_TYPE_UINT32) {
+				vkCmdBindIndexBuffer(cb, pr->ib->b, 0,
+						     VK_INDEX_TYPE_UINT32);
+				*last_ib = pr->ib->b;
+				*last_itype = VK_INDEX_TYPE_UINT32;
+			}
+			pr->vb->used = pr->uv->used = pr->ib->used = g_serial;
+			atx->used = g_serial;
+			atx->rec = g_cb_index;
+			if (pr->normal) {
+				pr->normal->used = g_serial;
+				pr->normal->rec = g_cb_index;
+			}
+			if (pr->orm) {
+				pr->orm->used = g_serial;
+				pr->orm->rec = g_cb_index;
+			}
+			vkCmdDrawIndexed(cb, pr->nidx, 1, 0, 0, 0);
+			++drew;
+		}
+	}
+	return drew;
 }
 
 static int chars_draw(const GfxCharFrame *f)
@@ -13625,8 +14060,10 @@ static int chars_draw(const GfxCharFrame *f)
 
 		pbr_stream_pump();
 		for (uint32_t i = 0; i < f->nitem; ++i) {
-			GfxTex *t = f->item[i].tex;
-			GfxTex *et = f->item[i].env ? f->item[i].env_tex : NULL;
+			const GfxCharItem *it = &f->item[i];
+			GfxTex *t = it->tex;
+			GfxTex *et = it->env ? it->env_tex : NULL;
+			struct pbr_char_gpu *cg;
 
 			if (t && t != prev) {
 				prev = t;
@@ -13635,6 +14072,9 @@ static int chars_draw(const GfxCharFrame *f)
 					pbr_prepare_tex(t);
 				}
 			}
+			cg = pbr_char_gpu_get(it, 1);
+			if (cg)
+				pbr_char_gpu_sample(cg);
 			if (et && et != prev_e) {
 				prev_e = et;
 				if (et != g_rt && (et->type == GFX_TEX_2D ||
@@ -13669,28 +14109,22 @@ static int chars_draw(const GfxCharFrame *f)
 		    last_ecube = VK_NULL_HANDLE;
 	VkSampler last_samp = VK_NULL_HANDLE, last_esamp = VK_NULL_HANDLE,
 		  last_ecsamp = VK_NULL_HANDLE;
-	struct {
-		float params[4];
-		uint32_t palette, state, mirror, tex;
-		float lag[4];
-		uint32_t env, env_tex, pad0, pad1;
-		float cam[4];
-		uint32_t orig_tex, pbr_extra, pad2, pad3;
-	} pc = { { f->alpha_ref, f->pixel[0], f->pixel[1], 0.0f },
-		 0,
-		 0,
-		 0,
-		 0,
-		 { 0.0f, 0.0f, 0.0f, 0.0f },
-		 0,
-		 0,
-		 0,
-		 0,
-		 { 0.0f, 0.0f, 0.0f, 0.0f },
-		 0,
-		 0,
-		 0,
-		 0 };
+	struct char_pc_data pc = { { f->alpha_ref, f->pixel[0], f->pixel[1],
+				     0.0f },
+				   0,
+				   0,
+				   0,
+				   0,
+				   { 0.0f, 0.0f, 0.0f, 0.0f },
+				   0,
+				   0,
+				   0,
+				   0,
+				   { 0.0f, 0.0f, 0.0f, 0.0f },
+				   0,
+				   0,
+				   0,
+				   0 };
 
 	if (g_pbr.has_cam_pos)
 		memcpy(pc.cam, g_pbr.cam_pos, 12);
@@ -13743,7 +14177,9 @@ static int chars_draw(const GfxCharFrame *f)
 	{
 		static struct sort_key *ord;
 		static uint32_t ocap;
-		uint32_t no = 0;
+		static struct pbr_char_ov_draw *cov;
+		static uint32_t cov_cap;
+		uint32_t no = 0, ncov = 0;
 		uint64_t last_pk = 0, last_epk = 0;
 		VkSampler last_sp = VK_NULL_HANDLE, last_esp = VK_NULL_HANDLE;
 		uint32_t last_sid = 0, last_esid = 0;
@@ -13769,6 +14205,8 @@ static int chars_draw(const GfxCharFrame *f)
 			if (!it->vb || !it->uv || !it->ib || !it->tex ||
 			    !it->count || it->tex->type != GFX_TEX_2D ||
 			    it->state >= f->nstate || it->palette >= f->nbones)
+				continue;
+			if (chars_try_override(f, it, &cov, &ncov, &cov_cap))
 				continue;
 			et = it->env && it->env - 1 < f->nenv && f->env ?
 				     it->env_tex :
@@ -14015,6 +14453,12 @@ static int chars_draw(const GfxCharFrame *f)
 					 ic, it->first, 0, 0);
 			++drew;
 		}
+		if (ncov)
+			drew += chars_draw_ov(cb, f, cov, ncov, p_plain,
+					      &cur_pipe, &topo, shadow, lamps,
+					      &pc, &last_vb, &last_uv, &last_ib,
+					      &last_itype, &last_tex,
+					      &last_samp);
 	}
 	g_bound = VK_NULL_HANDLE, g_dyn.valid = 0;
 done:
@@ -14617,7 +15061,8 @@ static void tlas_info(VkAccelerationStructureGeometryKHR *tg,
 	tl->type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
 	tl->flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
 	tl->mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-	tl->geometryCount = 1, tl->pGeometries = tg;
+	tl->geometryCount = 1;
+	tl->pGeometries = tg;
 }
 
 /*
@@ -16327,6 +16772,7 @@ static void rt_pass(GfxTex *target, int load, VkPipeline p, const float *vp,
 	desc_write(&w[0], 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &bi[0], NULL);
 	for (int i = 0; i < 9; ++i) {
 		int t = i < 6 ? i : i == 8 ? 6 : -1;
+
 		if (t >= 0) {
 			GfxTex *tex = t < n && in ? in[t] : NULL;
 			VkSampler smp = fx_sampler(tex, VK_NULL_HANDLE, 0);
@@ -19794,6 +20240,7 @@ static int swap_create(void)
 	int pw = atomic_load_explicit(&g_win_pw, memory_order_relaxed);
 	int ph = atomic_load_explicit(&g_win_ph, memory_order_relaxed);
 	VkExtent2D ext = caps.currentExtent;
+
 	if (ext.width == 0xFFFFFFFFu) {
 		if (pw <= 0 || ph <= 0) {
 			g_can_hold = 0;

@@ -35,6 +35,42 @@ enum GfxPbrFmt {
 
 #define GFX_PBR_MAX_MIPS 16
 #define GFX_PBR_MAX_HIDES 64
+#define GFX_PBR_MAX_BONE_MAP 128
+
+enum GfxPbrModelKind {
+	GFX_PBR_MODEL_NONE = 0,
+	GFX_PBR_MODEL_CHAR = 1,
+	GFX_PBR_MODEL_PROP = 2,
+};
+
+enum GfxPbrCoordSpace {
+	GFX_PBR_SPACE_FFXI = 0,
+	GFX_PBR_SPACE_GLTF = 1,
+};
+
+struct GfxPbrModelSpec {
+	uint32_t id;
+	enum GfxPbrModelKind kind;
+	enum GfxPbrCoordSpace space;
+	uint64_t mesh_hash;
+	uint64_t tex_hash;
+	uint16_t race;
+	uint16_t slot;
+	uint16_t look_id;
+	uint16_t default_bone;
+	uint32_t bone_map_len;
+	uint8_t bone_map[GFX_PBR_MAX_BONE_MAP];
+	float scale;
+	float offset[3];
+	float rot_deg;
+	float emissive[3];
+	int fit_bounds;
+	int double_sided;
+	int alpha_test;
+	int priority;
+	char name[64];
+	char glb_path[640];
+};
 
 struct GfxPbrMip {
 	uint32_t offset;
@@ -154,5 +190,13 @@ int gfx_pbr_pack_load_zone(uint32_t zone_id, struct GfxPbrZoneCfg *out);
 /* Finds a named prop texture (.dds before .png) in extra_dir or packs. */
 int gfx_pbr_pack_find_prop_tex(const char *extra_dir, const char *mat_key,
 			       const char *slot, char *out_path, size_t out_sz);
+
+/* Model override index (models/models.json and drop-in <hash>.glb files). */
+uint32_t gfx_pbr_pack_model_count(void);
+const struct GfxPbrModelSpec *gfx_pbr_pack_model_get(uint32_t id);
+const struct GfxPbrModelSpec *gfx_pbr_pack_find_char_model(uint64_t mesh_hash,
+							   uint64_t tex_hash);
+const struct GfxPbrModelSpec *gfx_pbr_pack_find_prop_model(uint64_t mesh_hash,
+							   uint64_t tex_hash);
 
 #endif

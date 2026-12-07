@@ -17,6 +17,7 @@
 #elif defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
+#include "gfx_pbr_model.h"
 
 static int g_pbr_no_rt;
 
@@ -1541,6 +1542,33 @@ static void pbr_dump_world_geom(const GfxWorldFrame *f)
 			mx[0], mx[1], mx[2]);
 	}
 	fclose(fp);
+	{
+		char mpath[640];
+		FILE *mp;
+
+		snprintf(mpath, sizeof(mpath), "%s/models_dump.tsv",
+			 g_pbr.dump);
+		mp = fopen(mpath, first ? "wb" : "ab");
+		if (mp) {
+			for (uint32_t i = 0; i < f->nitem; ++i) {
+				const GfxWorldItem *it = &f->item[i];
+				unsigned long long mh =
+					(unsigned long long)it->mesh_hash;
+				unsigned long long th =
+					it->tex ? (unsigned long long)
+							  it->tex->pbr_hash :
+						  0ull;
+
+				fprintf(mp,
+					"WORLD\t%016llx\t%016llx\t%u\t%u\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\n",
+					mh, th, it->inst, it->count,
+					it->center[0], it->center[1],
+					it->center[2], it->extent[0],
+					it->extent[1], it->extent[2]);
+			}
+			fclose(mp);
+		}
+	}
 }
 
 static const float *pbr_water_iv(void);
@@ -1653,21 +1681,488 @@ static void pbr_dump_char_geom(const GfxCharFrame *f)
 	if (!g_pbr.dumping || g_serial < 35 || g_pbr.char_dumped || !f ||
 	    !f->nstate)
 		return;
-	char path[640];
+	char path[640], mpath[640];
 
 	snprintf(path, sizeof(path), "%s/scene_geom.tsv", g_pbr.dump);
 	FILE *fp = fopen(path, "ab");
 
-	if (!fp)
-		return;
-	for (uint32_t s = 0; s < f->nstate; ++s) {
-		const float *m = f->state[s].world;
+	if (fp) {
+		for (uint32_t s = 0; s < f->nstate; ++s) {
+			const float *m = f->state[s].world;
 
-		fprintf(fp, "CHAR\t%u\t%.3f\t%.3f\t%.3f\n", s, m[12], m[13],
-			m[14]);
+			fprintf(fp, "CHAR\t%u\t%.3f\t%.3f\t%.3f\n", s, m[12],
+				m[13], m[14]);
+		}
+		fclose(fp);
 	}
-	fclose(fp);
+	snprintf(mpath, sizeof(mpath), "%s/models_dump.tsv", g_pbr.dump);
+	fp = fopen(mpath, "ab");
+	if (fp) {
+		for (uint32_t i = 0; i < f->nitem; ++i) {
+			const GfxCharItem *it = &f->item[i];
+			unsigned long long mh =
+				(unsigned long long)it->mesh_hash;
+			unsigned long long th =
+				it->tex ?
+					(unsigned long long)it->tex->pbr_hash :
+					0ull;
+
+			fprintf(fp, "CHAR\t%016llx\t%016llx\t%u\t%u\t%u\n", mh,
+				th, it->nbones, it->count, it->mirror);
+		}
+		fclose(fp);
+	}
 	g_pbr.char_dumped = 1;
+}
+
+/* --- Phase 3: Layer 2 skinned character & shared 3D prop model cache --- */
+
+struct pbr_char_gpu_prim {
+	GfxBuf *vb;
+	GfxBuf *uv;
+	GfxBuf *ib;
+	uint32_t nidx;
+	uint32_t ntris;
+	GfxTex *albedo;
+	GfxTex *normal;
+	GfxTex *orm;
+	float nrm;
+	float rough;
+	float metal;
+	float spec;
+	float sss;
+	float sheen;
+	uint32_t pbr_flags;
+	int double_sided;
+	int alpha_test;
+};
+
+struct pbr_char_gpu {
+	uint32_t model_id;
+	int state; /* 0 unloaded, 1 ready, -1 failed */
+	uint32_t max_bone;
+	struct pbr_char_gpu_prim *prims;
+	uint32_t nprims;
+};
+
+struct pbr_prop_gpu_prim {
+	GfxBuf *vb;
+	uint32_t nverts;
+	uint32_t ntris;
+	GfxTex *albedo;
+	GfxTex *normal;
+	GfxTex *orm;
+	float nrm;
+	float rough;
+	float metal;
+	float spec;
+	float pom;
+	float wet;
+	float em[3];
+	uint32_t pbr_flags;
+	int double_sided;
+	int alpha_test;
+};
+
+struct pbr_prop_gpu {
+	uint32_t model_id;
+	int state; /* 0 unloaded, 1 ready, -1 failed */
+	float mn[3];
+	float mx[3];
+	struct pbr_prop_gpu_prim *prims;
+	uint32_t nprims;
+};
+
+static struct {
+	struct pbr_char_gpu *chars;
+	struct pbr_prop_gpu *props;
+	uint32_t cap;
+	GfxTex *orm_unit;
+} g_mdl;
+
+static GfxTex *pbr_mdl_solid_tex(const float col_lin[4])
+{
+	uint8_t px[4];
+
+	for (int c = 0; c < 3; ++c) {
+		float v = powf(fmaxf(col_lin[c], 0.0f), 1.0f / 2.2f);
+
+		if (v > 1.0f)
+			v = 1.0f;
+		px[c] = (uint8_t)(v * 255.0f + 0.5f);
+	}
+	px[3] = (uint8_t)(fminf(fmaxf(col_lin[3], 0.0f), 1.0f) * 255.0f + 0.5f);
+	return pbr_upload_rgba(px, 1u, 1u);
+}
+
+static GfxTex *pbr_mdl_orm_unit(void)
+{
+	if (!g_mdl.orm_unit) {
+		static const uint8_t px[4] = { 255u, 255u, 255u, 255u };
+
+		g_mdl.orm_unit = pbr_upload_rgba(px, 1u, 1u);
+	}
+	return g_mdl.orm_unit;
+}
+
+static int pbr_mdl_ensure_cap(uint32_t need)
+{
+	struct pbr_char_gpu *nc;
+	struct pbr_prop_gpu *np;
+
+	if (need <= g_mdl.cap)
+		return 1;
+	nc = (struct pbr_char_gpu *)realloc(g_mdl.chars,
+					    (size_t)need * sizeof(*nc));
+	if (!nc)
+		return 0;
+	memset(nc + g_mdl.cap, 0, (size_t)(need - g_mdl.cap) * sizeof(*nc));
+	g_mdl.chars = nc;
+	np = (struct pbr_prop_gpu *)realloc(g_mdl.props,
+					    (size_t)need * sizeof(*np));
+	if (!np)
+		return 0;
+	memset(np + g_mdl.cap, 0, (size_t)(need - g_mdl.cap) * sizeof(*np));
+	g_mdl.props = np;
+	g_mdl.cap = need;
+	return 1;
+}
+
+static struct pbr_char_gpu *pbr_char_gpu_get(const GfxCharItem *it, int load)
+{
+	const struct GfxPbrModelSpec *sp;
+	struct pbr_char_gpu *cg;
+	struct GfxPbrCharData cd;
+	uint32_t cnt = gfx_pbr_pack_model_count();
+
+	if (!g_pbr.on || !cnt || !it)
+		return NULL;
+	sp = gfx_pbr_pack_find_char_model(it->mesh_hash,
+					  it->tex ? it->tex->pbr_hash : 0ull);
+	if (!sp || !sp->id || sp->id > cnt)
+		return NULL;
+	if (!pbr_mdl_ensure_cap(cnt))
+		return NULL;
+	cg = &g_mdl.chars[sp->id - 1u];
+	if (cg->state == 1)
+		return cg;
+	if (cg->state < 0 || !load)
+		return NULL;
+	if (!gfx_pbr_load_char_glb(sp, &cd)) {
+		cg->state = -1;
+		fprintf(stderr, "[recomp] gfx: char GLB load failed %s\n",
+			sp->glb_path);
+		return NULL;
+	}
+	cg->prims = (struct pbr_char_gpu_prim *)calloc(cd.nprims,
+						       sizeof(*cg->prims));
+	if (!cg->prims) {
+		gfx_pbr_char_data_free(&cd);
+		cg->state = -1;
+		return NULL;
+	}
+	cg->model_id = sp->id;
+	cg->max_bone = cd.max_bone;
+	for (uint32_t i = 0; i < cd.nprims; ++i) {
+		const struct GfxPbrCharPrim *src = &cd.prims[i];
+		struct pbr_char_gpu_prim *dst = &cg->prims[cg->nprims];
+
+		dst->vb = gfx_buf_create(src->nverts *
+					 (uint32_t)sizeof(GfxCharVertex));
+		dst->uv = gfx_buf_create(src->nverts * 8u);
+		dst->ib = gfx_buf_create(src->nidx * 4u);
+		if (!dst->vb || !dst->uv || !dst->ib) {
+			if (dst->vb)
+				gfx_buf_destroy(dst->vb);
+			if (dst->uv)
+				gfx_buf_destroy(dst->uv);
+			if (dst->ib)
+				gfx_buf_destroy(dst->ib);
+			continue;
+		}
+		gfx_buf_upload(dst->vb, src->verts,
+			       src->nverts * (uint32_t)sizeof(GfxCharVertex));
+		gfx_buf_upload(dst->uv, src->uvs, src->nverts * 8u);
+		gfx_buf_upload(dst->ib, src->indices, src->nidx * 4u);
+		dst->nidx = src->nidx;
+		dst->ntris = src->nidx / 3u;
+		dst->albedo = src->albedo.data ?
+				      pbr_upload_image(&src->albedo) :
+				      pbr_mdl_solid_tex(src->base_color);
+		if (!dst->albedo)
+			dst->albedo = g_white2d;
+		dst->normal = src->normal.data ?
+				      pbr_upload_image(&src->normal) :
+				      NULL;
+		dst->orm = src->orm.data ? pbr_upload_image(&src->orm) :
+					   pbr_mdl_orm_unit();
+		dst->nrm = src->nrm;
+		dst->rough = src->rough;
+		dst->metal = src->metal;
+		dst->spec = src->spec;
+		dst->sss = src->subsurface;
+		dst->sheen = src->sheen;
+		dst->double_sided = src->double_sided;
+		dst->alpha_test = src->alpha_test;
+		dst->pbr_flags = PBR_ON | PBR_HAS_ALBEDO;
+		cg->nprims++;
+	}
+	gfx_pbr_char_data_free(&cd);
+	if (!cg->nprims) {
+		free(cg->prims);
+		cg->prims = NULL;
+		cg->state = -1;
+		return NULL;
+	}
+	cg->state = 1;
+	fprintf(stderr,
+		"[recomp] gfx: char GLB loaded '%s' (%u prims, max_bone=%u)\n",
+		sp->name, cg->nprims, cg->max_bone);
+	return cg;
+}
+
+static struct pbr_prop_gpu *pbr_prop_gpu_get(const GfxWorldItem *it, int load,
+					     const struct GfxPbrModelSpec **out)
+{
+	const struct GfxPbrModelSpec *sp;
+	struct pbr_prop_gpu *pg;
+	struct GfxPbrPropData pd;
+	uint32_t cnt = gfx_pbr_pack_model_count();
+
+	if (out)
+		*out = NULL;
+	if (!g_pbr.on || !cnt || !it)
+		return NULL;
+	sp = gfx_pbr_pack_find_prop_model(it->mesh_hash,
+					  it->tex ? it->tex->pbr_hash : 0ull);
+	if (!sp || !sp->id || sp->id > cnt)
+		return NULL;
+	if (out)
+		*out = sp;
+	if (!pbr_mdl_ensure_cap(cnt))
+		return NULL;
+	pg = &g_mdl.props[sp->id - 1u];
+	if (pg->state == 1)
+		return pg;
+	if (pg->state < 0 || !load)
+		return NULL;
+	if (!gfx_pbr_load_prop_glb(sp, &pd)) {
+		pg->state = -1;
+		fprintf(stderr, "[recomp] gfx: prop GLB load failed %s\n",
+			sp->glb_path);
+		return NULL;
+	}
+	pg->prims = (struct pbr_prop_gpu_prim *)calloc(pd.nprims,
+						       sizeof(*pg->prims));
+	if (!pg->prims) {
+		gfx_pbr_prop_data_free(&pd);
+		pg->state = -1;
+		return NULL;
+	}
+	pg->model_id = sp->id;
+	memcpy(pg->mn, pd.mn, sizeof(pg->mn));
+	memcpy(pg->mx, pd.mx, sizeof(pg->mx));
+	for (uint32_t i = 0; i < pd.nprims; ++i) {
+		const struct GfxPbrPropPrim *src = &pd.prims[i];
+		struct pbr_prop_gpu_prim *dst = &pg->prims[pg->nprims];
+
+		dst->vb = gfx_buf_create(src->nverts * 36u);
+		if (!dst->vb)
+			continue;
+		gfx_buf_upload(dst->vb, src->verts, src->nverts * 36u);
+		dst->nverts = src->nverts;
+		dst->ntris = src->ntris;
+		dst->albedo = src->albedo.data ?
+				      pbr_upload_image(&src->albedo) :
+				      g_white2d;
+		dst->normal = src->normal.data ?
+				      pbr_upload_image(&src->normal) :
+				      NULL;
+		dst->orm = src->orm.data ? pbr_upload_image(&src->orm) :
+					   pbr_mdl_orm_unit();
+		dst->nrm = src->nrm;
+		dst->rough = src->rough;
+		dst->metal = src->metal;
+		dst->spec = src->spec;
+		dst->pom = src->pom;
+		dst->wet = src->wet;
+		memcpy(dst->em, src->emissive, sizeof(dst->em));
+		dst->double_sided = src->double_sided;
+		dst->alpha_test = src->alpha_test;
+		dst->pbr_flags = PBR_ON | PBR_HAS_ALBEDO | PBR_PROP;
+		pg->nprims++;
+	}
+	gfx_pbr_prop_data_free(&pd);
+	if (!pg->nprims) {
+		free(pg->prims);
+		pg->prims = NULL;
+		pg->state = -1;
+		return NULL;
+	}
+	pg->state = 1;
+	fprintf(stderr, "[recomp] gfx: prop GLB loaded '%s' (%u prims)\n",
+		sp->name, pg->nprims);
+	return pg;
+}
+
+static void pbr_char_gpu_sample(struct pbr_char_gpu *cg)
+{
+	if (!cg || cg->state != 1)
+		return;
+	for (uint32_t i = 0; i < cg->nprims; ++i) {
+		struct pbr_char_gpu_prim *pr = &cg->prims[i];
+
+		if (pr->albedo)
+			tex_sample_fast(pr->albedo);
+		if (pr->normal)
+			tex_sample_fast(pr->normal);
+		if (pr->orm)
+			tex_sample_fast(pr->orm);
+	}
+}
+
+static void pbr_prop_gpu_sample(struct pbr_prop_gpu *pg)
+{
+	if (!pg || pg->state != 1)
+		return;
+	for (uint32_t i = 0; i < pg->nprims; ++i) {
+		struct pbr_prop_gpu_prim *pr = &pg->prims[i];
+
+		if (pr->albedo)
+			tex_sample_fast(pr->albedo);
+		if (pr->normal)
+			tex_sample_fast(pr->normal);
+		if (pr->orm)
+			tex_sample_fast(pr->orm);
+	}
+}
+
+struct pbr_prop_inst_draw {
+	struct pbr_prop_gpu *pg;
+	const struct GfxPbrModelSpec *sp;
+	uint32_t src_inst;
+	uint32_t dst_inst;
+	float mn[3];
+	float mx[3];
+	float local[16];
+};
+
+struct pbr_char_ov_draw {
+	struct pbr_char_gpu *cg;
+	const GfxCharItem *orig;
+	uint32_t palette;
+	uint32_t state;
+};
+
+struct pbr_prop_ov_list {
+	struct pbr_prop_inst_draw *items;
+	uint32_t count;
+	uint32_t cap;
+	uint8_t *replaced;
+	uint32_t rep_cap;
+};
+
+static struct pbr_prop_ov_list g_wov;
+static struct pbr_prop_ov_list g_sov;
+
+static void pbr_prop_ov_collect(struct pbr_prop_ov_list *ov,
+				const GfxWorldItem *items, uint32_t nitem,
+				uint32_t ninst, int load_and_sample)
+{
+	ov->count = 0;
+	if (!g_pbr.on || !gfx_pbr_pack_model_count() || !items || !nitem)
+		return;
+	if (nitem > ov->rep_cap) {
+		uint32_t nc = nitem < 1024u ? 1024u : nitem * 2u;
+		uint8_t *nr = (uint8_t *)realloc(ov->replaced, nc);
+
+		if (!nr)
+			return;
+		ov->replaced = nr;
+		ov->rep_cap = nc;
+	}
+	memset(ov->replaced, 0, nitem);
+	for (uint32_t i = 0; i < nitem; ++i) {
+		const GfxWorldItem *it = &items[i];
+		const struct GfxPbrModelSpec *sp = NULL;
+		struct pbr_prop_gpu *pg;
+		int found = -1;
+
+		if (!it->vb || !it->count || it->inst >= ninst)
+			continue;
+		pg = pbr_prop_gpu_get(it, load_and_sample, &sp);
+		if (!pg || !sp)
+			continue;
+		ov->replaced[i] = 1u;
+		if (load_and_sample)
+			pbr_prop_gpu_sample(pg);
+		for (uint32_t k = 0; k < ov->count; ++k) {
+			if (ov->items[k].src_inst == it->inst &&
+			    ov->items[k].pg == pg) {
+				found = (int)k;
+				break;
+			}
+		}
+		if (found >= 0) {
+			struct pbr_prop_inst_draw *d = &ov->items[found];
+
+			for (int a = 0; a < 3; ++a) {
+				float lo = it->center[a] - it->extent[a];
+				float hi = it->center[a] + it->extent[a];
+
+				if (lo < d->mn[a])
+					d->mn[a] = lo;
+				if (hi > d->mx[a])
+					d->mx[a] = hi;
+			}
+			continue;
+		}
+		if (ov->count == ov->cap) {
+			uint32_t nc = ov->cap ? ov->cap * 2u : 64u;
+			struct pbr_prop_inst_draw *ni =
+				(struct pbr_prop_inst_draw *)realloc(
+					ov->items, (size_t)nc * sizeof(*ni));
+
+			if (!ni)
+				continue;
+			ov->items = ni;
+			ov->cap = nc;
+		}
+		{
+			struct pbr_prop_inst_draw *d = &ov->items[ov->count++];
+
+			d->pg = pg;
+			d->sp = sp;
+			d->src_inst = it->inst;
+			d->dst_inst = 0;
+			for (int a = 0; a < 3; ++a) {
+				d->mn[a] = it->center[a] - it->extent[a];
+				d->mx[a] = it->center[a] + it->extent[a];
+			}
+		}
+	}
+	for (uint32_t k = 0; k < ov->count; ++k) {
+		struct pbr_prop_inst_draw *d = &ov->items[k];
+		float c[3], e[3];
+
+		for (int a = 0; a < 3; ++a) {
+			c[a] = 0.5f * (d->mn[a] + d->mx[a]);
+			e[a] = 0.5f * (d->mx[a] - d->mn[a]);
+		}
+		gfx_pbr_prop_local_matrix(d->sp, d->pg->mn, d->pg->mx, c, e,
+					  d->local);
+	}
+}
+
+static int pbr_char_ov_seen(const struct pbr_char_ov_draw *list, uint32_t count,
+			    uint32_t pal, uint32_t state, uint32_t model_id)
+{
+	for (uint32_t i = 0; i < count; ++i) {
+		if (list[i].palette == pal && list[i].state == state &&
+		    list[i].cg->model_id == model_id)
+			return 1;
+	}
+	return 0;
 }
 
 static uint32_t pbr_pack_u8(float v, float scale)

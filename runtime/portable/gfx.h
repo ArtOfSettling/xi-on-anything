@@ -563,6 +563,9 @@ typedef struct GfxWorldItem {
 	uint32_t inst; /* into GfxWorldFrame.inst */
 	uint32_t flags; /* GFX_WORLD_* */
 	GfxSampler samp; /* as the game set stage 0 (its addressing from flags) */
+	uint64_t mesh_hash; /* FNV-1a of local submesh vertices (0 unknown) */
+	float center[3]; /* local submesh AABB center */
+	float extent[3]; /* local submesh AABB half-extents */
 } GfxWorldItem;
 typedef struct GfxWorldFrame {
 	float view[16], proj[16];
@@ -637,6 +640,8 @@ typedef struct GfxCharItem {
 	uint32_t env; /* the environment-mapped layer (gfx_chars_env): 1 + its GfxCharFrame.env, 0 none */
 	GfxTex *env_tex; /* ... stage 1's texture (2D or cube) */
 	GfxSampler env_samp;
+	uint64_t mesh_hash; /* FNV-1a of Os2 bone-space vertices (0 unknown) */
+	uint32_t nbones; /* actor bone count in palette */
 } GfxCharItem;
 /* An environment-mapped material's stage 1, as the game sets it: the camera-space normal (kind 1) or reflection
  * vector (kind 2) through D3DTS_TEXTURE1 (three coordinates), MODULATEALPHA_ADDCOLOR over stage 0 (the colour plus

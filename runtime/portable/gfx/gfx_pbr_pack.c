@@ -75,6 +75,17 @@ struct pbr_idx_ent {
 	uint8_t rank[SLOT_COUNT];
 };
 
+struct pbr_model_ref {
+	uint64_t hash;
+	uint32_t model_id;
+};
+
+struct pbr_model_map {
+	struct pbr_model_ref *ent;
+	uint32_t cap;
+	uint32_t used;
+};
+
 struct pbr_mutex {
 #ifdef _WIN32
 	CRITICAL_SECTION cs;
@@ -117,6 +128,16 @@ static struct {
 	struct pbr_idx_ent *idx;
 	uint32_t idx_cap;
 	uint32_t idx_used;
+
+	struct GfxPbrModelSpec *models;
+	uint32_t nmodels;
+	uint32_t capmodels;
+	struct pbr_model_map char_pair;
+	struct pbr_model_map char_mesh;
+	struct pbr_model_map char_tex;
+	struct pbr_model_map prop_pair;
+	struct pbr_model_map prop_mesh;
+	struct pbr_model_map prop_tex;
 
 	struct pbr_mutex mu;
 	struct pbr_cond cv_req;
@@ -590,6 +611,33 @@ static int jread_vec3(struct jcur *c, float out[3])
 	out[1] = (float)v[1];
 	out[2] = (float)v[2];
 	return 1;
+}
+
+static int jread_bool(struct jcur *c, int *out)
+{
+	jskip_ws(c);
+	if (c->end - c->p >= 4 && !memcmp(c->p, "true", 4)) {
+		c->p += 4;
+		if (out)
+			*out = 1;
+		return 1;
+	}
+	if (c->end - c->p >= 5 && !memcmp(c->p, "false", 5)) {
+		c->p += 5;
+		if (out)
+			*out = 0;
+		return 1;
+	}
+	{
+		double v = 0.0;
+
+		if (jread_num(c, &v)) {
+			if (out)
+				*out = v != 0.0;
+			return 1;
+		}
+	}
+	return 0;
 }
 
 static void parse_pack_json(const char *path, struct pbr_pack *pk)
@@ -1256,6 +1304,371 @@ static void mount_one_pack(const char *dir)
 	g_pk.npacks++;
 }
 
+/* --- Model override manifest and drop-in scanner --- */
+
+static int model_map_grow(struct pbr_model_map *m, uint32_t ncap)
+{
+	struct pbr_model_ref *nt =
+		(struct pbr_model_ref *)calloc(ncap, sizeof(*nt));
+
+	if (!nt)
+		return 0;
+	for (uint32_t i = 0; i < m->cap; ++i) {
+		if (!m->ent[i].hash)
+			continue;
+		uint32_t s = hash_slot(m->ent[i].hash, ncap);
+
+		while (nt[s].hash)
+			s = (s + 1u) & (ncap - 1u);
+		nt[s] = m->ent[i];
+	}
+	free(m->ent);
+	m->ent = nt;
+	m->cap = ncap;
+	return 1;
+}
+
+/* First writer wins so higher-priority packs stay on top. */
+static void model_map_put(struct pbr_model_map *m, uint64_t h,
+			  uint32_t model_id)
+{
+	uint32_t s;
+
+	if (!h || !model_id)
+		return;
+	if ((m->used + 1u) * 10u >= m->cap * 7u) {
+		uint32_t ncap = m->cap ? m->cap * 2u : 64u;
+
+		if (!model_map_grow(m, ncap))
+			return;
+	}
+	s = hash_slot(h, m->cap);
+	while (m->ent[s].hash) {
+		if (m->ent[s].hash == h)
+			return;
+		s = (s + 1u) & (m->cap - 1u);
+	}
+	m->ent[s].hash = h;
+	m->ent[s].model_id = model_id;
+	m->used++;
+}
+
+static uint32_t model_map_get(const struct pbr_model_map *m, uint64_t h)
+{
+	uint32_t s;
+
+	if (!h || !m->cap)
+		return 0;
+	s = hash_slot(h, m->cap);
+	while (m->ent[s].hash) {
+		if (m->ent[s].hash == h)
+			return m->ent[s].model_id;
+		s = (s + 1u) & (m->cap - 1u);
+	}
+	return 0;
+}
+
+static void model_map_free(struct pbr_model_map *m)
+{
+	free(m->ent);
+	memset(m, 0, sizeof(*m));
+}
+
+static uint64_t model_pair_key(uint64_t mesh_hash, uint64_t tex_hash)
+{
+	uint64_t k = mesh_hash ^ (tex_hash * 0x9e3779b97f4a7c15ull);
+
+	return k ? k : 1ull;
+}
+
+static void register_model_spec(const struct GfxPbrModelSpec *src)
+{
+	struct GfxPbrModelSpec *dst;
+
+	if (!src || src->kind == GFX_PBR_MODEL_NONE || !src->glb_path[0] ||
+	    (!src->mesh_hash && !src->tex_hash))
+		return;
+	if (!is_file_path(src->glb_path))
+		return;
+	if (g_pk.nmodels == g_pk.capmodels) {
+		uint32_t ncap = g_pk.capmodels ? g_pk.capmodels * 2u : 32u;
+		struct GfxPbrModelSpec *nm = (struct GfxPbrModelSpec *)realloc(
+			g_pk.models, (size_t)ncap * sizeof(*nm));
+
+		if (!nm)
+			return;
+		g_pk.models = nm;
+		g_pk.capmodels = ncap;
+	}
+	dst = &g_pk.models[g_pk.nmodels++];
+	*dst = *src;
+	dst->id = g_pk.nmodels;
+	if (dst->kind == GFX_PBR_MODEL_CHAR) {
+		if (dst->mesh_hash && dst->tex_hash)
+			model_map_put(&g_pk.char_pair,
+				      model_pair_key(dst->mesh_hash,
+						     dst->tex_hash),
+				      dst->id);
+		model_map_put(&g_pk.char_mesh, dst->mesh_hash, dst->id);
+		model_map_put(&g_pk.char_tex, dst->tex_hash, dst->id);
+	} else if (dst->kind == GFX_PBR_MODEL_PROP) {
+		if (dst->mesh_hash && dst->tex_hash)
+			model_map_put(&g_pk.prop_pair,
+				      model_pair_key(dst->mesh_hash,
+						     dst->tex_hash),
+				      dst->id);
+		model_map_put(&g_pk.prop_mesh, dst->mesh_hash, dst->id);
+		model_map_put(&g_pk.prop_tex, dst->tex_hash, dst->id);
+	}
+}
+
+static uint16_t parse_race_token(const char *s)
+{
+	static const char *const names[] = {
+		"hume_m", "hume_f", "elvaan_m", "elvaan_f", "taru_m",
+		"taru_f", "mithra", "galka",	NULL,
+	};
+
+	for (uint16_t i = 0; names[i]; ++i) {
+		if (!strcmp(s, names[i]))
+			return (uint16_t)(i + 1u);
+	}
+	return 0;
+}
+
+static uint16_t parse_slot_token(const char *s)
+{
+	static const char *const names[] = {
+		"face", "head", "body", "hands",  "legs",
+		"feet", "main", "sub",	"ranged", NULL,
+	};
+
+	for (uint16_t i = 0; names[i]; ++i) {
+		if (!strcmp(s, names[i]))
+			return (uint16_t)(i + 1u);
+	}
+	return 0;
+}
+
+static void parse_model_obj(struct jcur *c, const char *mdir, int priority)
+{
+	struct GfxPbrModelSpec sp;
+	char rel_file[256] = { 0 };
+	int space_set = 0;
+
+	memset(&sp, 0, sizeof(sp));
+	sp.kind = GFX_PBR_MODEL_CHAR;
+	sp.scale = 1.0f;
+	sp.priority = priority;
+	while (!jmatch(c, '}')) {
+		char key[64];
+
+		if (!jread_str(c, key, sizeof(key)) || !jmatch(c, ':'))
+			break;
+		if (!strcmp(key, "id") || !strcmp(key, "name")) {
+			jread_str(c, sp.name, sizeof(sp.name));
+		} else if (!strcmp(key, "file") || !strcmp(key, "glb")) {
+			jread_str(c, rel_file, sizeof(rel_file));
+		} else if (!strcmp(key, "kind")) {
+			char kv[32];
+
+			if (jread_str(c, kv, sizeof(kv))) {
+				if (!strcmp(kv, "prop") ||
+				    !strcmp(kv, "foliage") ||
+				    !strcmp(kv, "world"))
+					sp.kind = GFX_PBR_MODEL_PROP;
+				else
+					sp.kind = GFX_PBR_MODEL_CHAR;
+			}
+		} else if (!strcmp(key, "space")) {
+			char sv[32];
+
+			if (jread_str(c, sv, sizeof(sv))) {
+				space_set = 1;
+				sp.space = !strcmp(sv, "gltf") ?
+						   GFX_PBR_SPACE_GLTF :
+						   GFX_PBR_SPACE_FFXI;
+			}
+		} else if (!strcmp(key, "mesh_hash")) {
+			char hs[32];
+
+			if (jread_str(c, hs, sizeof(hs)))
+				parse_hex64(hs, &sp.mesh_hash);
+		} else if (!strcmp(key, "tex_hash")) {
+			char hs[32];
+
+			if (jread_str(c, hs, sizeof(hs)))
+				parse_hex64(hs, &sp.tex_hash);
+		} else if (!strcmp(key, "race")) {
+			char rv[32];
+			double v = 0.0;
+
+			if (jread_str(c, rv, sizeof(rv)))
+				sp.race = parse_race_token(rv);
+			else if (jread_num(c, &v))
+				sp.race = (uint16_t)v;
+		} else if (!strcmp(key, "slot")) {
+			char sv[32];
+			double v = 0.0;
+
+			if (jread_str(c, sv, sizeof(sv)))
+				sp.slot = parse_slot_token(sv);
+			else if (jread_num(c, &v))
+				sp.slot = (uint16_t)v;
+		} else if (!strcmp(key, "look_id")) {
+			double v = 0.0;
+
+			if (jread_num(c, &v))
+				sp.look_id = (uint16_t)v;
+		} else if (!strcmp(key, "default_bone")) {
+			double v = 0.0;
+
+			if (jread_num(c, &v) && v >= 0.0 && v < 256.0)
+				sp.default_bone = (uint16_t)v;
+		} else if (!strcmp(key, "bone_map") && jmatch(c, '[')) {
+			while (!jmatch(c, ']')) {
+				double v = 0.0;
+
+				if (!jread_num(c, &v))
+					break;
+				if (sp.bone_map_len < GFX_PBR_MAX_BONE_MAP &&
+				    v >= 0.0 && v < 256.0)
+					sp.bone_map[sp.bone_map_len++] =
+						(uint8_t)v;
+				if (!jmatch(c, ',')) {
+					jmatch(c, ']');
+					break;
+				}
+			}
+		} else if (!strcmp(key, "scale")) {
+			double v = 1.0;
+
+			if (jread_num(c, &v) && v > 1e-4)
+				sp.scale = (float)v;
+		} else if (!strcmp(key, "rot_deg")) {
+			double v = 0.0;
+
+			if (jread_num(c, &v))
+				sp.rot_deg = (float)v;
+		} else if (!strcmp(key, "offset")) {
+			jread_vec3(c, sp.offset);
+		} else if (!strcmp(key, "emissive")) {
+			jread_vec3(c, sp.emissive);
+		} else if (!strcmp(key, "fit_bounds")) {
+			jread_bool(c, &sp.fit_bounds);
+		} else if (!strcmp(key, "double_sided")) {
+			jread_bool(c, &sp.double_sided);
+		} else if (!strcmp(key, "alpha_test")) {
+			jread_bool(c, &sp.alpha_test);
+		} else if (!jskip_val(c, 1)) {
+			break;
+		}
+		if (!jmatch(c, ',')) {
+			jmatch(c, '}');
+			break;
+		}
+	}
+	if (!space_set)
+		sp.space = sp.kind == GFX_PBR_MODEL_PROP ? GFX_PBR_SPACE_GLTF :
+							   GFX_PBR_SPACE_FFXI;
+	if (!rel_file[0])
+		return;
+	if (rel_file[0] == '/' ||
+	    (isalpha((unsigned char)rel_file[0]) && rel_file[1] == ':'))
+		snprintf(sp.glb_path, sizeof(sp.glb_path), "%s", rel_file);
+	else
+		snprintf(sp.glb_path, sizeof(sp.glb_path), "%s/%s", mdir,
+			 rel_file);
+	if (!sp.name[0])
+		snprintf(sp.name, sizeof(sp.name), "%s", rel_file);
+	register_model_spec(&sp);
+}
+
+static void scan_model_manifest(const char *mdir, int priority)
+{
+	char jp[704];
+	size_t sz = 0;
+	uint8_t *raw;
+	struct jcur c;
+
+	snprintf(jp, sizeof(jp), "%s/models.json", mdir);
+	raw = read_whole_file(jp, &sz);
+	if (!raw)
+		return;
+	c.p = (const char *)raw;
+	c.end = (const char *)raw + sz;
+	if (!jmatch(&c, '{')) {
+		free(raw);
+		return;
+	}
+	while (!jmatch(&c, '}')) {
+		char key[64];
+
+		if (!jread_str(&c, key, sizeof(key)) || !jmatch(&c, ':'))
+			break;
+		if (!strcmp(key, "models") && jmatch(&c, '[')) {
+			while (!jmatch(&c, ']')) {
+				if (jmatch(&c, '{'))
+					parse_model_obj(&c, mdir, priority);
+				else if (!jskip_val(&c, 1))
+					break;
+				if (!jmatch(&c, ',')) {
+					jmatch(&c, ']');
+					break;
+				}
+			}
+		} else if (!jskip_val(&c, 0)) {
+			break;
+		}
+		if (!jmatch(&c, ',')) {
+			jmatch(&c, '}');
+			break;
+		}
+	}
+	free(raw);
+}
+
+static void scan_model_dir(const char *mdir, int priority)
+{
+	struct pbr_dir d;
+	const char *name;
+
+	scan_model_manifest(mdir, priority);
+	if (!pbr_dir_open(&d, mdir))
+		return;
+	while ((name = pbr_dir_next(&d)) != NULL) {
+		const char *hs = name;
+		enum GfxPbrModelKind kind = GFX_PBR_MODEL_CHAR;
+		uint64_t h = 0;
+		struct GfxPbrModelSpec sp;
+
+		if (!ends_with_ci(name, ".glb"))
+			continue;
+		if (!strncmp(name, "prop_", 5)) {
+			kind = GFX_PBR_MODEL_PROP;
+			hs = name + 5;
+		} else if (!strncmp(name, "char_", 5)) {
+			kind = GFX_PBR_MODEL_CHAR;
+			hs = name + 5;
+		}
+		if (strlen(hs) != 20u || !parse_hex64(hs, &h))
+			continue;
+		memset(&sp, 0, sizeof(sp));
+		sp.kind = kind;
+		sp.space = kind == GFX_PBR_MODEL_PROP ? GFX_PBR_SPACE_GLTF :
+							GFX_PBR_SPACE_FFXI;
+		sp.mesh_hash = h;
+		sp.tex_hash = h;
+		sp.scale = 1.0f;
+		sp.fit_bounds = kind == GFX_PBR_MODEL_PROP;
+		sp.priority = priority;
+		snprintf(sp.name, sizeof(sp.name), "%s", name);
+		snprintf(sp.glb_path, sizeof(sp.glb_path), "%s/%s", mdir, name);
+		register_model_spec(&sp);
+	}
+	pbr_dir_close(&d);
+}
+
 static int dir_has_direct_materials(const char *dir)
 {
 	char sub[640];
@@ -1263,6 +1676,9 @@ static int dir_has_direct_materials(const char *dir)
 	const char *n;
 
 	snprintf(sub, sizeof(sub), "%s/materials", dir);
+	if (is_dir_path(sub))
+		return 1;
+	snprintf(sub, sizeof(sub), "%s/models", dir);
 	if (is_dir_path(sub))
 		return 1;
 	if (!pbr_dir_open(&d, dir))
@@ -1491,13 +1907,17 @@ int gfx_pbr_pack_init(const char *pack_list, int sync_mode)
 		return 0;
 	qsort(g_pk.packs, g_pk.npacks, sizeof(g_pk.packs[0]), pack_cmp);
 	for (uint32_t i = 0; i < g_pk.npacks; ++i) {
-		char mdir[640];
+		char mdir[640], mdldir[640];
 
 		snprintf(mdir, sizeof(mdir), "%s/%s", g_pk.packs[i].root,
 			 g_pk.packs[i].mats_dir);
 		if (is_dir_path(mdir))
 			scan_material_dir(mdir, (uint8_t)i, 1);
 		scan_material_dir(g_pk.packs[i].root, (uint8_t)i, 0);
+		snprintf(mdldir, sizeof(mdldir), "%s/%s", g_pk.packs[i].root,
+			 g_pk.packs[i].models_dir);
+		if (is_dir_path(mdldir))
+			scan_model_dir(mdldir, g_pk.packs[i].priority);
 	}
 	pbr_mutex_init(&g_pk.mu);
 	pbr_cond_init(&g_pk.cv_req);
@@ -1509,8 +1929,9 @@ int gfx_pbr_pack_init(const char *pack_list, int sync_mode)
 		}
 	}
 	fprintf(stderr,
-		"[recomp] gfx: PBR mounted %u pack(s), %u indexed materials (%s)\n",
-		g_pk.npacks, g_pk.idx_used, g_pk.nworkers ? "async" : "sync");
+		"[recomp] gfx: PBR mounted %u pack(s), %u materials, %u models (%s)\n",
+		g_pk.npacks, g_pk.idx_used, g_pk.nmodels,
+		g_pk.nworkers ? "async" : "sync");
 	for (uint32_t i = 0; i < g_pk.npacks; ++i) {
 		fprintf(stderr, "[recomp] gfx:   pack[%u] '%s' prio=%d (%s)\n",
 			i, g_pk.packs[i].name, g_pk.packs[i].priority,
@@ -1537,6 +1958,13 @@ void gfx_pbr_pack_shutdown(void)
 	pbr_cond_destroy(&g_pk.cv_req);
 	pbr_mutex_destroy(&g_pk.mu);
 	free(g_pk.idx);
+	free(g_pk.models);
+	model_map_free(&g_pk.char_pair);
+	model_map_free(&g_pk.char_mesh);
+	model_map_free(&g_pk.char_tex);
+	model_map_free(&g_pk.prop_pair);
+	model_map_free(&g_pk.prop_mesh);
+	model_map_free(&g_pk.prop_tex);
 	memset(&g_pk, 0, sizeof(g_pk));
 }
 
@@ -1669,4 +2097,50 @@ int gfx_pbr_pack_find_prop_tex(const char *extra_dir, const char *mat_key,
 	}
 	out_path[0] = '\0';
 	return 0;
+}
+
+uint32_t gfx_pbr_pack_model_count(void)
+{
+	return g_pk.init ? g_pk.nmodels : 0u;
+}
+
+const struct GfxPbrModelSpec *gfx_pbr_pack_model_get(uint32_t id)
+{
+	if (!g_pk.init || !id || id > g_pk.nmodels)
+		return NULL;
+	return &g_pk.models[id - 1u];
+}
+
+const struct GfxPbrModelSpec *gfx_pbr_pack_find_char_model(uint64_t mesh_hash,
+							   uint64_t tex_hash)
+{
+	uint32_t id = 0;
+
+	if (!g_pk.init || !g_pk.nmodels)
+		return NULL;
+	if (mesh_hash && tex_hash)
+		id = model_map_get(&g_pk.char_pair,
+				   model_pair_key(mesh_hash, tex_hash));
+	if (!id)
+		id = model_map_get(&g_pk.char_mesh, mesh_hash);
+	if (!id)
+		id = model_map_get(&g_pk.char_tex, tex_hash);
+	return id ? &g_pk.models[id - 1u] : NULL;
+}
+
+const struct GfxPbrModelSpec *gfx_pbr_pack_find_prop_model(uint64_t mesh_hash,
+							   uint64_t tex_hash)
+{
+	uint32_t id = 0;
+
+	if (!g_pk.init || !g_pk.nmodels)
+		return NULL;
+	if (mesh_hash && tex_hash)
+		id = model_map_get(&g_pk.prop_pair,
+				   model_pair_key(mesh_hash, tex_hash));
+	if (!id)
+		id = model_map_get(&g_pk.prop_mesh, mesh_hash);
+	if (!id)
+		id = model_map_get(&g_pk.prop_tex, tex_hash);
+	return id ? &g_pk.models[id - 1u] : NULL;
 }

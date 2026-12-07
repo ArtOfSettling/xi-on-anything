@@ -330,12 +330,14 @@ enum {
 
 struct sub_box {
 	uint32_t vb, count, prim;
+	uint64_t mesh_hash;
 	float center[3], extent[3];
 	uint8_t used, valid;
 };
 
 struct zone_sub {
 	uint32_t texo, vb, count, need;
+	uint64_t mesh_hash;
 	uint8_t blend, twosided, has_box;
 	float center[3], extent[3];
 	GfxTex *tex;
@@ -478,9 +480,22 @@ static GfxTex *zone_tex_resolve(uint32_t iface, GfxSampler *samp_out)
 	return t;
 }
 
-static int sub_box_get(uint32_t vb, uint32_t prim, uint32_t count,
-		       float center[3], float extent[3])
+static uint64_t scene_fnv1a(uint64_t h, const void *data, size_t n)
 {
+	const uint8_t *p = (const uint8_t *)data;
+
+	for (size_t i = 0; i < n; ++i) {
+		h ^= p[i];
+		h *= 1099511628211ull;
+	}
+	return h;
+}
+
+static int sub_box_get(uint32_t vb, uint32_t prim, uint32_t count,
+		       float center[3], float extent[3], uint64_t *mesh_hash)
+{
+	if (mesh_hash)
+		*mesh_hash = 0;
 	if (!g_sboxes) {
 		g_sboxes = (struct sub_box *)calloc(SUB_BOX_SLOTS,
 						    sizeof(*g_sboxes));
@@ -504,6 +519,8 @@ static int sub_box_get(uint32_t vb, uint32_t prim, uint32_t count,
 				if (e->valid) {
 					memcpy(center, e->center, 12);
 					memcpy(extent, e->extent, 12);
+					if (mesh_hash)
+						*mesh_hash = e->mesh_hash;
 				}
 				return e->valid;
 			}
@@ -514,14 +531,20 @@ static int sub_box_get(uint32_t vb, uint32_t prim, uint32_t count,
 		uint32_t vsize = 0;
 		uint32_t vmem = d3d8_world_vmem(vb, &vsize);
 		int ok = 0;
+		uint64_t mh = 0;
 		float lo[3] = { 1e30f, 1e30f, 1e30f };
 		float hi[3] = { -1e30f, -1e30f, -1e30f };
 
 		if (vmem && nverts && (uint64_t)nverts * 36u <= vsize) {
+			uint32_t hdr[2] = { prim, count };
+
 			ok = 1;
+			mh = scene_fnv1a(14695981039346656037ull, hdr,
+					 sizeof(hdr));
 #if defined(RT_GUEST_WINDOW) && !defined(FFXI_WII)
 			const uint8_t *vp = (const uint8_t *)GUEST_PTR(vmem);
 
+			mh = scene_fnv1a(mh, vp, (size_t)nverts * 36u);
 			for (uint32_t vi = 0; vi < nverts; ++vi, vp += 36) {
 				float p[3];
 
@@ -573,6 +596,7 @@ static int sub_box_get(uint32_t vb, uint32_t prim, uint32_t count,
 		e->vb = vb;
 		e->count = count;
 		e->prim = prim;
+		e->mesh_hash = ok ? (mh ? mh : 1ull) : 0ull;
 		e->used = 1;
 		e->valid = (uint8_t)ok;
 		++g_nsboxes;
@@ -583,6 +607,8 @@ static int sub_box_get(uint32_t vb, uint32_t prim, uint32_t count,
 			}
 			memcpy(center, e->center, 12);
 			memcpy(extent, e->extent, 12);
+			if (mesh_hash)
+				*mesh_hash = e->mesh_hash;
 		}
 		return ok;
 	}
@@ -740,8 +766,10 @@ static int zone_collect_subs(uint32_t prim, uint32_t ngroups, uint32_t groups,
 			sub->need = (uint32_t)need64;
 			sub->blend = rd16(s + SUB_BLEND) != 0;
 			sub->twosided = rd16(s + SUB_TWOSIDED) != 0;
-			sub->has_box = (uint8_t)sub_box_get(
-				vb, prim, count, sub->center, sub->extent);
+			sub->has_box = (uint8_t)sub_box_get(vb, prim, count,
+							    sub->center,
+							    sub->extent,
+							    &sub->mesh_hash);
 			sub->tex = t;
 			sub->buf = b;
 			sub->samp = samp;
@@ -1055,6 +1083,14 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 		it.flags = (sub->blend ? GFX_WORLD_BLEND : 0) |
 			   (sub->twosided ? GFX_WORLD_TWOSIDED : 0) |
 			   inst_flags;
+		it.mesh_hash = sub->mesh_hash;
+		if (sub->has_box) {
+			memcpy(it.center, sub->center, 12);
+			memcpy(it.extent, sub->extent, 12);
+		} else {
+			memset(it.center, 0, 12);
+			memset(it.extent, 0, 12);
+		}
 		list_add(deferred   ? &g_late :
 			 sub->blend ? &g_blend :
 				      &g_opaque,
@@ -1581,31 +1617,27 @@ static void shadow_gather(uint32_t mgr, int i, const float *cam)
 							    36u)
 						continue;
 					GfxWorldItem it;
-					memset(&it, 0, sizeof it);
-					if (atest) {
-						uint32_t
-							texo = rd32(sb +
-								    SUB_TEX),
-							iface = texo ? rd32(texo +
-									    0x40) :
-								       0;
-						if (texo && !iface)
-							iface = rd32(texo +
-								     0x44);
-						it.tex =
-							iface ? d3d8_world_texture(
-									iface) :
-								NULL;
-						it.flags =
-							it.tex ?
-								GFX_WORLD_ATEST :
-								0;
+					uint32_t texo = rd32(sb + SUB_TEX);
+					uint32_t iface =
+						texo ? rd32(texo + 0x40) : 0;
+
+					memset(&it, 0, sizeof(it));
+					if (texo && !iface)
+						iface = rd32(texo + 0x44);
+					it.tex = iface ? d3d8_world_texture(
+								 iface) :
+							 NULL;
+					if (atest && it.tex) {
+						it.flags = GFX_WORLD_ATEST;
 						it.samp.addr_u =
 							it.samp.addr_v =
 								it.samp.addr_w =
 									1,
 						it.samp.mag = it.samp.min = 2;
 					}
+					(void)sub_box_get(vb, prim, count,
+							  it.center, it.extent,
+							  &it.mesh_hash);
 					it.vb = b, it.count = count,
 					it.prim = prim, it.inst = g_sh.nworld;
 					list_add(&g_sh.items, &it);
@@ -2424,6 +2456,7 @@ struct Mesh {
 	uint32_t res, src,
 		n; /* the resource, its source vertices, vertices built */
 	uint32_t vbuf, cmd;
+	uint64_t mesh_hash; /* FNV-1a of rigid + weighted GfxCharVertex */
 	GfxBuf *vb,
 		*uv; /* the vertices; their texture coordinates (the game's buffer is a dynamic one) */
 	struct char_op *ops;
@@ -2597,6 +2630,18 @@ static struct Mesh *mesh_build(uint32_t res, uint32_t vbuf, uint32_t total)
 					o->nb[c] = rdf32(r + 32 + 8 * c + 4);
 				cv_bones(o, rd16(desc + 4 * (nr + i)),
 					 rd16(desc + 4 * (nr + i) + 2), remap);
+			}
+			{
+				uint32_t hdr[2] = { nr, nw };
+				uint64_t mh =
+					scene_fnv1a(14695981039346656037ull,
+						    hdr, sizeof(hdr));
+
+				if (nr + nw > 0)
+					mh = scene_fnv1a(mh, v,
+							 (size_t)(nr + nw) *
+								 sizeof(*v));
+				m->mesh_hash = mh ? mh : 1ull;
 			}
 			for (uint32_t i = 0; i < nd; ++i) {
 				uint32_t s = rd16(dup + 2 * i);
@@ -3400,6 +3445,8 @@ static int chars_take(Guest *g, uint32_t res, uint32_t model)
 				it->env_tex = env_index ? env_tex : NULL;
 				if (env_index)
 					it->env_samp = env_samp;
+				it->mesh_hash = mesh->mesh_hash;
+				it->nbones = nb;
 				++g_ccount.items;
 			}
 		}
