@@ -159,7 +159,8 @@ static void test_packs_and_async(void)
 	struct GfxPbrLoadedMat m;
 	struct GfxPbrZoneCfg zcfg;
 	const char *mat_low = "roughness_scale=0.9\nantitile=0\n";
-	const char *mat_hi = "roughness_scale=0.35\nantitile=1\n";
+	const char *mat_hi =
+		"roughness_scale=0.35\nantitile=1\nsubsurface=0.6\nsheen=0.4\n";
 	const char *pj1 = "{\"name\":\"base\",\"version\":1,\"priority\":10}\n";
 	const char *pj2 = "{\"name\":\"hero\",\"version\":1,\"priority\":50}\n";
 	char zj[256];
@@ -229,6 +230,8 @@ static void test_packs_and_async(void)
 	assert(m.normal.fmt == GFX_PBR_FMT_BC5 && m.normal.data[0] == 0xbb);
 	assert((m.params.flags & PBR_ANTITILE) != 0);
 	assert(m.params.rough > 0.34f && m.params.rough < 0.36f);
+	assert(m.params.subsurface > 0.59f && m.params.subsurface < 0.61f);
+	assert(m.params.sheen > 0.39f && m.params.sheen < 0.41f);
 	gfx_pbr_loaded_free(&m);
 
 	/* Zone config loading. */

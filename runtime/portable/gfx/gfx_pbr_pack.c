@@ -772,6 +772,10 @@ void gfx_pbr_parse_mat_file(const char *path, struct GfxPbrMatParams *p)
 				p->flags |= PBR_ANTITILE;
 			else
 				p->flags &= ~(uint32_t)PBR_ANTITILE;
+		} else if (!strcmp(line, "subsurface")) {
+			p->subsurface = v;
+		} else if (!strcmp(line, "sheen")) {
+			p->sheen = v;
 		}
 	}
 	fclose(f);

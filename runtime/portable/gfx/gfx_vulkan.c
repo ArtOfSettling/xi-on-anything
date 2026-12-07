@@ -213,6 +213,7 @@ struct GfxTex {
 	uint32_t pbr_flags;
 	uint32_t pbr_cache_idx, pbr_cache_gen, pbr_cache_epoch;
 	float pbr_nrm, pbr_rough, pbr_metal, pbr_spec, pbr_pom, pbr_wet;
+	float pbr_sss, pbr_sheen;
 	struct GfxTex *pbr_albedo, *pbr_normal, *pbr_orm;
 	uint8_t pbr_checked, pbr_dumped;
 };
@@ -2407,6 +2408,8 @@ static struct {
 	float sun_col[3];
 	float amb_col[3];
 	int has_scene_light;
+	float cam_pos[3];
+	int has_cam_pos;
 	int geom_done;
 	uint64_t geom_frame;
 	int water_dumped;
@@ -3304,6 +3307,8 @@ static void pbr_apply_mat_to_tex(GfxTex *t, struct pbr_gpu_mat *m, uint32_t idx)
 	t->pbr_spec = m->params.spec;
 	t->pbr_pom = m->params.pom;
 	t->pbr_wet = m->params.wet;
+	t->pbr_sss = m->params.subsurface;
+	t->pbr_sheen = m->params.sheen;
 	t->pbr_flags = m->params.flags;
 	t->pbr_cache_idx = idx;
 	t->pbr_cache_gen = m->gen;
@@ -3970,10 +3975,10 @@ static void mesh_ensure_loaded(void)
 			snprintf(mp, sizeof(mp), "%s/%s.mat", g_pbr.dir,
 				 p->mat_key);
 		if (access(mp, R_OK) == 0) {
-			struct GfxPbrMatParams mp_p = { p->nrm,	     p->rough,
-							p->metal,    p->spec,
-							p->pom,	     p->wet,
-							p->pbr_flags };
+			struct GfxPbrMatParams mp_p = {
+				p->nrm, p->rough, p->metal, p->spec,	 p->pom,
+				p->wet, 0.0f,	  0.0f,	    p->pbr_flags
+			};
 
 			gfx_pbr_parse_mat_file(mp, &mp_p);
 			p->nrm = mp_p.nrm;
@@ -10863,7 +10868,7 @@ static const char CHARS_GLSL[] =
 	"struct CS { mat4 wvp, world; CL light[4]; vec4 ambient, md, ma, me, tf, fog, fog_col; };\n"
 	"layout(std430, set = 0, binding = 1) readonly buffer PB { mat4 P[]; };\n"
 	"layout(std430, set = 0, binding = 2) readonly buffer SB { CS St[]; };\n"
-	"layout(push_constant) uniform CD { vec4 params; uint palette, state, mirror, tex; vec4 lag; uint env, env_tex, pbr_ids, pbr_meta; } D;\n" /* params as WF's */
+	"layout(push_constant) uniform CD { vec4 params; uint palette, state, mirror, tex; vec4 lag; uint env, env_tex, pbr_ids, pbr_meta; vec4 cam; uint pbr_orig, pbr_extra, pad2, pad3; } D;\n" /* params as WF's */
 	WFX_GLSL "#ifdef GFX_VS\n" SKIN_GLSL "#if W_ENV\n"
 	"struct CE { mat4 wv, tm; vec4 kind; };\n"
 	"layout(std430, set = 0, binding = 26) readonly buffer EB { CE Env[]; };\n"
@@ -10874,7 +10879,7 @@ static const char CHARS_GLSL[] =
 	"#if W_SHADOW\n"
 	"layout(location = 3) out vec3 o_sun;\n"
 	"#endif\n"
-	"#if W_SHADOW || W_LAMPS\n"
+	"#if W_SHADOW || W_LAMPS || (W_PBR && W_BINDLESS)\n"
 	"layout(location = 4) out vec3 o_wp;\n"
 	"layout(location = 5) out vec3 o_wn;\n"
 	"#endif\n"
@@ -10888,6 +10893,9 @@ static const char CHARS_GLSL[] =
 	"#endif\n"
 	"#if W_ENV\n"
 	"layout(location = 10) out vec3 o_env;\n"
+	"#endif\n"
+	"#if W_PBR && W_BINDLESS && W_GI\n"
+	"layout(location = 11) out vec4 o_gi;\n"
 	"#endif\n"
 	"void main() {\n"
 	"  vec3 n, p = skin(n);\n"
@@ -10908,7 +10916,11 @@ static const char CHARS_GLSL[] =
 	"#endif\n"
 	"  vec3 amb = St[D.state].ambient.rgb, dif = vec3(0.0), sun = vec3(0.0);\n"
 	"#if W_GI\n" /* the bounce light */
-	"  { vec4 g = gi_at(wp, wn); amb = amb * g.a + g.rgb * G.k.x; }\n"
+	"  { vec4 g = gi_at(wp, wn); amb = amb * g.a + g.rgb * G.k.x;\n"
+	"#if W_PBR && W_BINDLESS\n"
+	"    o_gi = vec4(g.rgb * G.k.x, g.a);\n"
+	"#endif\n"
+	"  }\n"
 	"#endif\n"
 	"  for (int k = 0; k < 4; ++k) {\n"
 	"    CL l = St[D.state].light[k];\n"
@@ -10941,7 +10953,7 @@ static const char CHARS_GLSL[] =
 	"#if W_SHADOW\n"
 	"  o_sun = St[D.state].md.rgb * sun;\n"
 	"#endif\n"
-	"#if W_SHADOW || W_LAMPS\n"
+	"#if W_SHADOW || W_LAMPS || (W_PBR && W_BINDLESS)\n"
 	"  o_wp = wp, o_wn = wn;\n"
 	"#endif\n"
 	"#if W_LAMPS\n"
@@ -10959,7 +10971,7 @@ static const char CHARS_GLSL[] =
 	"#if W_SHADOW\n"
 	"layout(location = 3) in vec3 i_sun;\n"
 	"#endif\n"
-	"#if W_SHADOW || W_LAMPS\n"
+	"#if W_SHADOW || W_LAMPS || (W_PBR && W_BINDLESS)\n"
 	"layout(location = 4) in vec3 i_wp;\n"
 	"layout(location = 5) in vec3 i_wn;\n"
 	"#endif\n"
@@ -10974,7 +10986,10 @@ static const char CHARS_GLSL[] =
 	"#if W_ENV\n"
 	"layout(location = 10) in vec3 i_env;\n"
 	"#endif\n"
-	"#if W_PBR && W_SHADOW && W_BINDLESS\n"
+	"#if W_PBR && W_BINDLESS && W_GI\n"
+	"layout(location = 11) in vec4 i_gi;\n"
+	"#endif\n"
+	"#if W_PBR && W_BINDLESS\n"
 	"vec3 c_pbr_perturb(vec3 N, vec3 P, vec2 uv, vec3 mapN, float strength) {\n"
 	"  vec3 dp1 = dFdx(P), dp2 = dFdy(P);\n"
 	"  vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);\n"
@@ -10990,10 +11005,30 @@ static const char CHARS_GLSL[] =
 	"  vec3 mn = normalize(vec3(xy * strength, max(z, 0.25)));\n"
 	"  return normalize(mat3(T * invmax, B * invmax, N) * mn);\n"
 	"}\n"
+	"float c_pbr_ggx(vec3 N, vec3 V, vec3 L, float a2) {\n"
+	"  vec3 H = normalize(V + L);\n"
+	"  float nl = sat(dot(N, L)), nv = max(dot(N, V), 1e-3), nh = sat(dot(N, H));\n"
+	"  float d = nh * nh * (a2 - 1.0) + 1.0;\n"
+	"  float D = a2 / (3.14159265 * d * d);\n"
+	"  float k = 0.5 * sqrt(a2);\n"
+	"  float vis = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));\n"
+	"  return min(D * vis * nl, 16.0);\n"
+	"}\n"
+	"float c_pbr_a2(float rough, vec3 N, float aa) {\n"
+	"  vec3 dx = dFdx(N), dy = dFdy(N);\n"
+	"  float var = 0.5 * (dot(dx, dx) + dot(dy, dy)) * aa;\n"
+	"  float a = rough * rough;\n"
+	"  return clamp(a * a + min(2.0 * var, 0.18), 0.002, 1.0);\n"
+	"}\n"
 	"#endif\n"
 	"layout(location = 0) out vec4 oc;\n"
 	"void main() {\n"
 	"  vec4 tx = SAMPLE_2D(D.tex & 0xffffu, D.tex >> 16, i_uv), tf = St[D.state].tf;\n"
+	"#if W_PBR && W_BINDLESS\n"
+	"  bool pbr_on = (D.pbr_meta & 1u) != 0u;\n"
+	"  if (pbr_on && (D.pbr_meta & 24u) == 24u)\n"
+	"    tx.a = SAMPLE_2D(D.pbr_orig & 0xffffu, D.tex >> 16, i_uv).a;\n"
+	"#endif\n"
 	"#if W_ENV\n"
 	"  float a0 = sat(2.0 * tx.a * tf.a);\n"
 	"#if W_BINDLESS\n"
@@ -11008,16 +11043,24 @@ static const char CHARS_GLSL[] =
 	"#endif\n"
 	"  if (!(a * 255.0 > D.params.x)) discard;\n"
 	"  vec3 col = i_col.rgb;\n"
+	"#if W_SHADOW || W_LAMPS || (W_PBR && W_BINDLESS)\n"
+	"  vec3 Ng = normalize(i_wn), Nn = Ng;\n"
+	"#endif\n"
+	"#if W_PBR && W_BINDLESS\n"
+	"  vec4 pm = unpackUnorm4x8(D.pbr_meta);\n"
+	"  vec4 pe = unpackUnorm4x8(D.pbr_extra);\n"
+	"  uint csid = D.tex >> 16, cnid = D.pbr_ids & 0xffffu, coid = D.pbr_ids >> 16;\n"
+	"  if (pbr_on && cnid != 0u)\n"
+	"    Nn = c_pbr_perturb(Ng, i_wp, i_uv, SAMPLE_2D(cnid, csid, i_uv).rgb, pm.y * 2.5);\n"
+	"#endif\n"
 	"#if W_LAMPS || W_SHADOW\n"
 	"  vec3 lmp = vec3(0.0);\n"
 	"#endif\n"
-	"#if W_SHADOW\n"
-	"  float shv = 1.0;\n"
-	"#endif\n"
+	"  float shv = 1.0, char_ao = 1.0;\n"
 	"#if W_LAMPS\n"
 	"  {\n"
 	"    vec3 ld = vec3(0.0), la = vec3(0.0);\n"
-	"    lamp_light(gl_FragCoord.xy, i_wp, normalize(i_wn), ld, la, i_wp + D.lag.xyz, false);\n"
+	"    lamp_light(gl_FragCoord.xy, i_wp, Nn, ld, la, i_wp + D.lag.xyz, false);\n"
 	"    lmp = i_lmd * ld + i_lma * la;\n"
 	"    col += lmp;\n"
 	"  }\n"
@@ -11025,6 +11068,7 @@ static const char CHARS_GLSL[] =
 	"#if W_AO\n"
 	"  {\n"
 	"    float ao = pow(ao_at(i_aop), A.k.y);\n"
+	"    char_ao = ao;\n"
 	"    if (A.k.z > 0.5) { oc = vec4(vec3(ao), 1.0); return; }\n"
 	"    col -= i_camb * (1.0 - ao);\n"
 	"    if (W_SHADOW == 0) col = sat(col);\n"
@@ -11033,7 +11077,7 @@ static const char CHARS_GLSL[] =
 	"#if W_SHADOW\n"
 	"  vec3 sun = i_sun;\n"
 	"  if (any(greaterThan(sun, vec3(0.0)))) {\n"
-	"    shv = shadow(i_wp + D.lag.xyz, normalize(i_wn), false);\n" /* (PCSS speckles curved, close self-shadow) */
+	"    shv = shadow(i_wp + D.lag.xyz, Ng, false);\n" /* (PCSS speckles curved, close self-shadow) */
 	"    vec3 Y = vec3(0.2126, 0.7152, 0.0722);\n" /* the lamps fill it, as the zone's (shadow_fill) */
 	"    shv = mix(shv, 1.0, sat(S.ctx.w * dot(lmp, Y) / max(dot(sun, Y), 1e-4)));\n"
 	"    sun *= shv;\n"
@@ -11045,51 +11089,143 @@ static const char CHARS_GLSL[] =
 	"#else\n"
 	"  vec3 c = sat(2.0 * sat(2.0 * tx.rgb * col) * tf.rgb);\n" /* MODULATE2X, then MODULATE2X by the factor */
 	"#endif\n"
+	"#if W_PBR && W_BINDLESS\n"
+	"  if (pbr_on) {\n"
+	"    vec3 V = normalize(D.cam.xyz - i_wp);\n"
+	"    float nv = max(dot(Nn, V), 1e-3);\n"
+	"#if W_ENV\n"
+	"    vec3 tc = tx.rgb;\n"
+	"#else\n"
+	"    vec3 tc = sat(2.0 * tx.rgb * tf.rgb);\n"
+	"#endif\n"
+	"    vec3 alb_l = pow(max(tc, vec3(0.0)), vec3(2.2));\n"
+	"    vec3 orm = coid != 0u ? SAMPLE_2D(coid, csid, i_uv).rgb : vec3(1.0, 0.72, 0.0);\n"
+	"    float rough, m;\n"
+	"    float skin_w = pe.y, sheen_w = pe.z;\n"
+	"    float sboost = max(pe.x * 4.0, 0.1);\n"
+	"    if (coid != 0u) {\n"
+	"      rough = clamp(orm.g * (pm.z * 2.0), 0.08, 0.98);\n"
+	"      m = clamp(orm.b * (pm.w * 2.0), 0.0, 1.0);\n"
+	"      if (skin_w < 0.01) sheen_w = max(sheen_w, (1.0 - m) * smoothstep(0.55, 0.85, rough) * 0.28);\n"
+	"    } else {\n"
+	"      float lum = dot(tc, vec3(0.299, 0.587, 0.114));\n"
+	"      float cmax = max(tc.r, max(tc.g, tc.b)), cmin = min(tc.r, min(tc.g, tc.b));\n"
+	"      float sat_c = (cmax - cmin) / max(cmax, 1e-4);\n"
+	"#if W_ENV\n"
+	"      float auto_skin = 0.0;\n"
+	"      float auto_m = 0.72;\n"
+	"#else\n"
+	"      float auto_skin = smoothstep(0.02, 0.08, tc.r - tc.g) * smoothstep(0.015, 0.06, tc.g - tc.b)\n"
+	"                      * smoothstep(0.14, 0.24, sat_c) * (1.0 - smoothstep(0.50, 0.68, sat_c))\n"
+	"                      * smoothstep(0.12, 0.26, lum);\n"
+	"      float auto_m = smoothstep(0.32, 0.68, lum) * (1.0 - smoothstep(0.06, 0.22, sat_c)) * 0.42;\n"
+	"#endif\n"
+	"      rough = clamp(mix(0.76, 0.30, auto_m) - auto_skin * 0.16, 0.14, 0.96);\n"
+	"      m = auto_m;\n"
+	"      skin_w = max(skin_w, auto_skin * 0.65);\n"
+	"      sheen_w = max(sheen_w, (1.0 - auto_m) * (1.0 - auto_skin) * 0.34);\n"
+	"    }\n"
+	"#if W_SPEC && W_SHADOW\n"
+	"    float sp_aa = SPc.k.w, sp_dir = SPc.k.x;\n"
+	"#else\n"
+	"    float sp_aa = 0.15, sp_dir = 1.0;\n"
+	"#endif\n"
+	"    float a2 = c_pbr_a2(rough, Nn, sp_aa);\n"
+	"    vec3 F0 = mix(vec3(0.04), alb_l, m);\n"
+	"    vec3 l_amb = vec3(0.0), diff_dir = vec3(0.0), spec_dir = vec3(0.0);\n"
+	"    vec3 base_amb = max(2.0 * St[D.state].ambient.rgb * St[D.state].ma.rgb, vec3(0.0));\n"
+	"    float day_k = clamp(dot(base_amb, vec3(0.299, 0.587, 0.114)) * 2.15, 0.04, 1.0);\n"
+	"    vec3 sun_bal = mix(vec3(1.0), vec3(1.12, 1.00, 0.84), day_k * day_k);\n"
+	"    for (int k = 0; k < 4; ++k) {\n"
+	"      CL l = St[D.state].light[k];\n"
+	"      if (l.dir.w == 0.0) continue;\n"
+	"#if W_LAMPS\n"
+	"      if (l.dir.w > 1.5) continue;\n"
+	"#endif\n"
+	"      float at = 1.0;\n"
+	"      vec3 Ld = l.dir.xyz;\n"
+	"      if (l.dir.w > 1.5) {\n"
+	"        vec3 dv = l.pos.xyz - i_wp;\n"
+	"        float dist = length(dv);\n"
+	"        if (dist > l.pos.w) continue;\n"
+	"        Ld = dv / max(dist, 1e-6);\n"
+	"        at = 1.0 / max(l.att.x + l.att.y * dist + l.att.z * dist * dist, 1e-6);\n"
+	"      }\n"
+	"      l_amb += l.ambient.rgb * at;\n"
+	"      float vis = 1.0;\n"
+	"#if W_SHADOW\n"
+	"      if (l.dir.w < 1.5 && dot(Ld, S.dir.xyz) > 0.98) vis = shv;\n"
+	"#endif\n"
+	"      vec3 lc_raw = max(2.0 * l.diffuse.rgb * St[D.state].md.rgb, vec3(0.0)) * at;\n"
+	"      vec3 lc_lin = pow(lc_raw, vec3(2.2)) * (l.dir.w < 1.5 ? sun_bal * 1.45 : vec3(1.65));\n"
+	"      float raw_ndl = dot(Nn, Ld);\n"
+	"      float ndl = max(raw_ndl, 0.0);\n"
+	"      vec3 diff_k = vec3(ndl);\n"
+	"      if (skin_w > 0.01) {\n"
+	"        float wrap = sat((raw_ndl + 0.35 * skin_w) / (1.0 + 0.35 * skin_w));\n"
+	"        diff_k += vec3(1.0, 0.42, 0.24) * (sat(wrap - ndl) * skin_w * 1.15);\n"
+	"      }\n"
+	"      diff_dir += alb_l * (1.0 - m) * lc_lin * (diff_k * vis);\n"
+	"      if (ndl > 0.0 && vis > 0.001) {\n"
+	"        vec3 Hh = normalize(V + Ld);\n"
+	"        vec3 Fr = F0 + (1.0 - F0) * pow(1.0 - sat(dot(V, Hh)), 5.0);\n"
+	"        spec_dir += lc_lin * Fr * c_pbr_ggx(Nn, V, Ld, a2) * vis;\n"
+	"      }\n"
+	"    }\n"
+	"    vec3 amb_raw = max(2.0 * (St[D.state].ambient.rgb + l_amb) * St[D.state].ma.rgb, vec3(0.0));\n"
+	"    vec3 amb_lin = pow(amb_raw, vec3(2.2));\n"
+	"    vec3 fog_lin = pow(max(St[D.state].fog_col.rgb, vec3(0.0)), vec3(2.2));\n"
+	"    day_k = clamp(dot(amb_raw, vec3(0.299, 0.587, 0.114)) * 2.15, 0.04, 1.0);\n"
+	"    vec3 sky_tint = mix(vec3(0.55, 0.72, 1.05), vec3(0.68, 0.94, 1.38), day_k);\n"
+	"    vec3 gnd_tint = mix(vec3(0.50, 0.48, 0.52), vec3(0.88, 0.74, 0.56), day_k);\n"
+	"    vec3 sky_fill = mix(amb_lin, max(amb_lin, fog_lin * 0.55), 0.35 * day_k) * sky_tint * 1.35;\n"
+	"    vec3 gnd_fill = amb_lin * gnd_tint * 1.05;\n"
+	"#if W_GI\n"
+	"    vec3 gi_lin = pow(max(i_gi.rgb, vec3(0.0)), vec3(1.8)) * 1.85;\n"
+	"    float gi_a = i_gi.a;\n"
+	"#else\n"
+	"    vec3 gi_lin = vec3(0.0);\n"
+	"    float gi_a = 1.0;\n"
+	"#endif\n"
+	"    float occ = mix(0.32, 1.0, orm.r) * char_ao;\n"
+	"    vec3 diff_amb = alb_l * (1.0 - m) * (mix(gnd_fill, sky_fill, sat(-Nn.y * 0.5 + 0.5)) * gi_a + gi_lin) * occ;\n"
+	"    vec3 R = reflect(-V, Nn);\n"
+	"    vec3 env_sky = mix(fog_lin * 0.9 + vec3(0.008), mix(vec3(0.008, 0.014, 0.036), vec3(0.07, 0.22, 0.62), day_k * day_k), pow(sat(-R.y), 0.55));\n"
+	"    vec3 env_lin = mix(gnd_fill + gi_lin, env_sky, sat(-R.y * 0.5 + 0.5));\n"
+	"#if W_ENV\n"
+	"    env_lin = mix(env_lin, pow(max(evc.rgb, vec3(0.0)), vec3(2.2)) * 1.6, a0 * 0.75);\n"
+	"#endif\n"
+	"    vec3 Fenv = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - nv, 5.0);\n"
+	"#if W_LAMPS\n"
+	"    vec3 lmp_lin = pow(max(2.0 * lmp, vec3(0.0)), vec3(1.8)) * 1.6;\n"
+	"#else\n"
+	"    vec3 lmp_lin = vec3(0.0);\n"
+	"#endif\n"
+	"    vec3 sheen_l = (sky_fill + lmp_lin * 0.45) * (pow(1.0 - nv, 4.0) * sheen_w * (1.0 - m) * 0.32 * occ);\n"
+	"    vec3 em_lin = pow(max(2.0 * St[D.state].me.rgb, vec3(0.0)), vec3(2.2)) * alb_l;\n"
+	"    vec3 lin_c = diff_dir + spec_dir * (sp_dir * sboost) + diff_amb + env_lin * Fenv * (0.68 * sboost * occ) + alb_l * (1.0 - m) * lmp_lin + sheen_l + em_lin;\n"
+	"    c = pow(max(lin_c, vec3(0.0)), vec3(1.0 / 2.2));\n"
+	"  } else {\n"
+	"#endif\n"
 	"#if W_SPEC && W_SHADOW\n" /* the sun's highlight: its colour from what it lit here (its diffuse over N.L) */
 	"  {\n"
-	"    vec3 Ng = normalize(i_wn), Nn = Ng, V = normalize(S.cam.xyz - i_wp), Ls = S.dir.xyz;\n"
+	"    vec3 V = normalize(S.cam.xyz - i_wp), Ls = S.dir.xyz;\n"
 	"    vec3 tc = sat(2.0 * tx.rgb * tf.rgb);\n"
-	"#if W_PBR && W_BINDLESS\n"
-	"    if ((D.pbr_meta & 1u) != 0u) {\n"
-	"      uint sid = D.tex >> 16, nid = D.pbr_ids & 0xffffu, oid = D.pbr_ids >> 16;\n"
-	"      vec4 pm = unpackUnorm4x8(D.pbr_meta);\n"
-	"      if (nid != 0u) Nn = c_pbr_perturb(Ng, i_wp, i_uv, SAMPLE_2D(nid, sid, i_uv).rgb, pm.y * 2.5);\n"
-	"      vec3 orm = oid != 0u ? SAMPLE_2D(oid, sid, i_uv).rgb : vec3(1.0, 0.55, 0.0);\n"
-	"      float rough = clamp(orm.g * (pm.z * 2.0), 0.08, 0.98);\n"
-	"      float m = clamp(orm.b * (pm.w * 2.0), 0.0, 1.0);\n"
-	"      vec3 alb_l = pow(max(tc, vec3(0.0)), vec3(2.2));\n"
-	"      float a2 = spec_a2(rough, Nn, SPc.k.w);\n"
-	"      vec3 sc = i_sun / max(sat(dot(Ng, Ls)), 0.2);\n"
-	"      vec3 sun_l = pow(max(sc, vec3(0.0)), vec3(2.2)) * vec3(1.16, 1.02, 0.85) * 2.6;\n"
-	"      float ndl = max(dot(Nn, Ls), 0.0);\n"
-	"      vec3 f = mix(vec3(0.04), alb_l, m);\n"
-	"      float g = spec_ggx(Nn, V, Ls, a2, 1.0);\n"
-	"      vec3 Hh = normalize(V + Ls);\n"
-	"      vec3 Fr = f + (1.0 - f) * pow(1.0 - sat(dot(V, Hh)), 5.0);\n"
-	"      vec3 Fenv = f + (max(vec3(1.0 - rough), f) - f) * pow(1.0 - max(dot(Nn, V), 1e-3), 5.0);\n"
-	"      vec3 R = reflect(-V, Nn);\n"
-	"      vec3 sky_l = mix(vec3(0.18, 0.16, 0.14), vec3(0.24, 0.42, 0.76), sat(-R.y * 0.5 + 0.5));\n"
-	"      vec3 amb_l = mix(vec3(0.16, 0.14, 0.12), vec3(0.26, 0.40, 0.68), sat(-Nn.y * 0.5 + 0.5)) * mix(0.35, 1.0, orm.r);\n"
-	"      vec3 lmp_l = pow(max(lmp, vec3(0.0)), vec3(1.6)) * 2.2;\n"
-	"      vec3 lin_c = alb_l * (1.0 - m) * (amb_l + sun_l * (ndl * shv) + lmp_l) + sun_l * g * Fr * (SPc.k.x * shv) + sky_l * Fenv * (0.75 * orm.r);\n"
-	"      c = pow(max(lin_c, vec3(0.0)), vec3(1.0 / 2.2));\n"
-	"    } else {\n"
-	"#endif\n"
 	"    float lum = dot(tc, vec3(0.299, 0.587, 0.114));\n"
 	"    float sa = max(tc.r, max(tc.g, tc.b)) - min(tc.r, min(tc.g, tc.b));\n"
 	"    float m = smoothstep(0.25, 0.6, lum) * (1.0 - smoothstep(0.08, 0.3, sa));\n" /* bright and grey: metal */
-	"    float a2 = spec_a2(mix(0.7, 0.3, m), Nn, SPc.k.w);\n"
-	"    vec3 sc = i_sun / max(sat(dot(Nn, Ls)), 0.2);\n"
+	"    float a2 = spec_a2(mix(0.7, 0.3, m), Ng, SPc.k.w);\n"
+	"    vec3 sc = i_sun / max(sat(dot(Ng, Ls)), 0.2);\n"
 	"    vec3 f = mix(vec3(0.03), tc * 0.6, m);\n"
-	"    float g = spec_ggx(Nn, V, Ls, a2, 1.0);\n" /* (Fresnel's own, tinted below) */
+	"    float g = spec_ggx(Ng, V, Ls, a2, 1.0);\n" /* (Fresnel's own, tinted below) */
 	"    vec3 Hh = normalize(V + Ls);\n"
 	"    float fr = pow(1.0 - sat(dot(V, Hh)), 5.0);\n"
 	"    vec3 Fr = f + (1.0 - f) * fr;\n"
 	"    if (SPc.pad.x > 0.0) c += sc * g * Fr * (SPc.k.x * shv);\n"
 	"    else c = 1.0 - (1.0 - c) * exp(-sc * g * Fr * (SPc.k.x * shv));\n"
-	"#if W_PBR && W_BINDLESS\n"
-	"    }\n"
+	"  }\n"
 	"#endif\n"
+	"#if W_PBR && W_BINDLESS\n"
 	"  }\n"
 	"#endif\n"
 	"  vec4 fog = St[D.state].fog;\n"
@@ -11352,7 +11488,7 @@ static int world_init(void)
 	dl.pBindings = b;
 	VK_CHECK(vkCreateDescriptorSetLayout(g_dev, &dl, NULL, &g_world.dsl));
 	VkDescriptorSetLayout sets[2] = { g_world.dsl, g_bindless.dsl };
-	VkPushConstantRange pcr = { both, 0, 64 };
+	VkPushConstantRange pcr = { both, 0, 96 };
 	VkPipelineLayoutCreateInfo pl = {
 		VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
 	};
@@ -14909,6 +15045,8 @@ static int world_draw(const GfxWorldFrame *f)
 		fu.pbr_cam[0] = vinv[12];
 		fu.pbr_cam[1] = vinv[13];
 		fu.pbr_cam[2] = vinv[14];
+		memcpy(g_pbr.cam_pos, &vinv[12], 12);
+		g_pbr.has_cam_pos = 1;
 	} else {
 		fu.pbr_cam[0] = fu.pbr_cam[1] = fu.pbr_cam[2] = 0.0f;
 	}
@@ -15489,6 +15627,8 @@ static int chars_draw(const GfxCharFrame *f)
 		uint32_t palette, state, mirror, tex;
 		float lag[4];
 		uint32_t env, env_tex, pad0, pad1;
+		float cam[4];
+		uint32_t orig_tex, pbr_extra, pad2, pad3;
 	} pc = { { f->alpha_ref, f->pixel[0], f->pixel[1], 0.0f },
 		 0,
 		 0,
@@ -15498,7 +15638,17 @@ static int chars_draw(const GfxCharFrame *f)
 		 0,
 		 0,
 		 0,
+		 0,
+		 { 0.0f, 0.0f, 0.0f, 0.0f },
+		 0,
+		 0,
+		 0,
 		 0 };
+
+	if (g_pbr.has_cam_pos)
+		memcpy(pc.cam, g_pbr.cam_pos, 12);
+	else if (g_shd.on)
+		memcpy(pc.cam, g_shd.u.cam, 12);
 
 	bi[0] = ring_put(f->palette, psz);
 	bi[1] = ring_put(f->state, ssz);
@@ -15751,26 +15901,30 @@ static int chars_draw(const GfxCharFrame *f)
 			if (use_env)
 				pc.env_tex = (esid << 16) | (etid & 0xffffu);
 			if (g_pbr.on && (it->tex->pbr_flags & PBR_ON)) {
-				uint32_t nid =
-					it->tex->pbr_normal ?
-						bindless_tex_fast(
-							it->tex->pbr_normal) :
-						0u;
-				uint32_t oid =
-					it->tex->pbr_orm ?
-						bindless_tex_fast(
-							it->tex->pbr_orm) :
-						0u;
+				GfxTex *nt = it->tex->pbr_normal;
+				GfxTex *ot = it->tex->pbr_orm;
+				uint32_t nid = nt ? bindless_tex_fast(nt) : 0u;
+				uint32_t oid = ot ? bindless_tex_fast(ot) : 0u;
 				uint32_t pn =
 					pbr_pack_u8(it->tex->pbr_nrm, 2.5f);
 				uint32_t pr =
 					pbr_pack_u8(it->tex->pbr_rough, 2.0f);
 				uint32_t pm =
 					pbr_pack_u8(it->tex->pbr_metal, 2.0f);
+				uint32_t ps =
+					pbr_pack_u8(it->tex->pbr_spec, 4.0f);
+				uint32_t pss =
+					pbr_pack_u8(it->tex->pbr_sss, 1.0f);
+				uint32_t psh =
+					pbr_pack_u8(it->tex->pbr_sheen, 1.0f);
 
 				pc.pad0 = (nid & 0xffffu) | (oid << 16);
 				pc.pad1 = (it->tex->pbr_flags & 0xffu) |
 					  (pn << 8) | (pr << 16) | (pm << 24);
+				pc.orig_tex = bindless_tex_fast(it->tex) &
+					      0xffffu;
+				pc.pbr_extra = ps | (pss << 8) | (psh << 16) |
+					       (1u << 24);
 				if (it->tex->pbr_albedo) {
 					it->tex->pbr_albedo->used = g_serial;
 					it->tex->pbr_albedo->rec = g_cb_index;
@@ -15783,9 +15937,16 @@ static int chars_draw(const GfxCharFrame *f)
 					it->tex->pbr_orm->used = g_serial;
 					it->tex->pbr_orm->rec = g_cb_index;
 				}
+			} else if (g_pbr.on && g_pbr.global) {
+				pc.pad0 = 0u;
+				pc.pad1 = PBR_ON | (102u << 8) | (140u << 16);
+				pc.orig_tex = tid & 0xffffu;
+				pc.pbr_extra = 64u;
 			} else {
 				pc.pad0 = 0u;
 				pc.pad1 = 0u;
+				pc.orig_tex = 0u;
+				pc.pbr_extra = 0u;
 			}
 			if (shadow || lamps)
 				char_lag(f, it, pc.lag);

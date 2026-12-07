@@ -61,6 +61,8 @@ struct GfxPbrMatParams {
 	float spec;
 	float pom;
 	float wet;
+	float subsurface;
+	float sheen;
 	uint32_t flags;
 };
 
