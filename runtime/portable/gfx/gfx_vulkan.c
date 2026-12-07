@@ -2356,6 +2356,8 @@ struct pbr_entry {
 
 struct pbr_hide {
 	uint64_t hash;
+	uint64_t mesh_hash;
+	int has_box;
 	float mn[3], mx[3];
 };
 
@@ -2417,23 +2419,32 @@ struct pbr_glb_spec {
 };
 
 static struct {
-	int on, loaded;
+	int on, loaded, from_pack, hide_all;
 	char dir[512];
-	struct pbr_hide hides[64];
+	struct pbr_hide hides[GFX_PBR_MAX_HIDES];
 	uint32_t nhides;
-	struct pbr_light lights[32];
+	uint64_t *hide_meshes;
+	uint32_t nhide_meshes;
+	struct pbr_light lights[GFX_PBR_MAX_ZONE_LIGHTS];
 	uint32_t nlights;
-	struct pbr_prop props[256];
-	uint32_t nprops;
-	struct pbr_glb_spec glbs[64];
+	struct pbr_prop *props;
+	uint32_t nprops, capprops;
+	struct pbr_glb_spec glbs[GFX_PBR_MAX_ZONE_MESHES];
 	uint32_t nglbs;
+	struct GfxPbrZoneMesh zmeshes[GFX_PBR_MAX_ZONE_MESHES];
+	uint32_t nzmeshes;
 	uint32_t total_tris;
 	uint64_t draw_serial;
 } g_mesh;
 
+static int pbr_has_hides(void)
+{
+	return g_mesh.hide_all || g_mesh.nhide_meshes > 0 || g_mesh.nhides > 0;
+}
+
 static int pbr_need_cpu_copy(void)
 {
-	return g_pbr.dumping || g_mesh.nhides > 0;
+	return g_pbr.dumping;
 }
 
 void gfx_tex_destroy(GfxTex *t)
@@ -10913,7 +10924,7 @@ static uint32_t shadow_zone(const GfxShadowFrame *f, uint32_t c, uint32_t first,
 			if (g_sov.count && i < g_sov.rep_cap &&
 			    g_sov.replaced[i])
 				continue;
-			if (g_mesh.nhides &&
+			if (pbr_has_hides() &&
 			    pbr_item_hidden(it,
 					    f->world + 16 * (size_t)it->inst))
 				continue;
@@ -13279,6 +13290,8 @@ static int world_draw(const GfxWorldFrame *f)
 	{
 		GfxTex *prev = NULL;
 
+		if (g_pbr.zone_cfg_id != gfx_pbr_pack_get_zone())
+			pbr_apply_zone_cfg();
 		pbr_stream_pump();
 		for (uint32_t i = 0; i < f->nitem; ++i) {
 			GfxTex *t = f->item[i].tex;
@@ -13530,7 +13543,7 @@ static int world_draw(const GfxWorldFrame *f)
 			VkDescriptorImageInfo ii;
 			uint32_t dc[16];
 
-			if (g_mesh.nhides && it->inst < f->ninst &&
+			if (pbr_has_hides() && it->inst < f->ninst &&
 			    pbr_item_hidden(it, f->inst[it->inst].world))
 				continue;
 			if (g_pbr.dumping && it->tex)
@@ -15279,7 +15292,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 	for (uint32_t i = 0; i < z->nitem; ++i) {
 		if (!z->item[i].vb || z->item[i].inst >= z->nworld)
 			continue;
-		if (g_mesh.nhides &&
+		if (pbr_has_hides() &&
 		    pbr_item_hidden(&z->item[i],
 				    z->world + 16 * (size_t)z->item[i].inst))
 			continue;
@@ -15324,7 +15337,7 @@ void gfx_gi_zone(const GfxGiZone *z)
 
 		if (!it->vb || it->inst >= z->nworld)
 			continue;
-		if (g_mesh.nhides &&
+		if (pbr_has_hides() &&
 		    pbr_item_hidden(it, z->world + 16 * (size_t)it->inst))
 			continue;
 		memcpy(fi.world, z->world + 16 * (size_t)it->inst, 64);

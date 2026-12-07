@@ -904,6 +904,9 @@ static int gfx_pbr_load_prop_glb(const struct GfxPbrModelSpec *spec,
 
 		if (!mesh)
 			continue;
+		if (use_nodes && data->nodes[ni].name &&
+		    !strncmp(data->nodes[ni].name, "_collision", 10))
+			continue;
 		if (use_nodes)
 			cgltf_node_transform_world(&data->nodes[ni], wm);
 		else
@@ -978,6 +981,33 @@ static void gfx_pbr_prop_local_matrix(const struct GfxPbrModelSpec *spec,
 	out_local[13] = ty - py * out_local[5];
 	out_local[14] = tz - (px * out_local[2] + pz * out_local[10]);
 	out_local[15] = 1.0f;
+}
+
+/*
+ * Loads a Layer 3 1:1 zone rebuild .glb into world-space FVF 0x152 primitives.
+ * Nodes named "_collision*" are skipped automatically so artists can leave
+ * reference walkmeshes in their Blender export.
+ */
+static int gfx_pbr_load_zone_glb(const struct GfxPbrZoneMesh *zm,
+				 struct GfxPbrPropData *out)
+{
+	struct GfxPbrModelSpec sp;
+
+	if (!zm || !zm->glb_path[0])
+		return 0;
+	memset(&sp, 0, sizeof(sp));
+	sp.kind = GFX_PBR_MODEL_PROP;
+	sp.space = zm->space;
+	sp.scale = 1.0f;
+	sp.double_sided = zm->double_sided;
+	sp.alpha_test = zm->alpha_test;
+	memcpy(sp.emissive, zm->emissive, sizeof(sp.emissive));
+	snprintf(sp.glb_path, sizeof(sp.glb_path), "%s", zm->glb_path);
+	if (!gfx_pbr_load_prop_glb(&sp, out))
+		return 0;
+	for (uint32_t i = 0; i < out->nprims; ++i)
+		out->prims[i].wet = zm->wet ? 1.0f : 0.0f;
+	return 1;
 }
 
 #endif

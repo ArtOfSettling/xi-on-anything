@@ -240,6 +240,7 @@ static void test_packs_and_async(void)
 	assert(zcfg.nhides == 1);
 	assert(zcfg.hides[0].hash == 0x0011223344556677ull);
 	assert(zcfg.hides[0].mn[0] == -1.0f && zcfg.hides[0].mx[2] == 6.0f);
+	gfx_pbr_zone_cfg_free(&zcfg);
 	assert(gfx_pbr_pack_load_zone(999, &zcfg) == 0);
 
 	gfx_pbr_pack_shutdown();

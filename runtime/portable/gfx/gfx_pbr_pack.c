@@ -677,6 +677,8 @@ static void parse_pack_json(const char *path, struct pbr_pack *pk)
 
 			if (jread_num(&c, &v))
 				pk->version = (int)v;
+			else if (!jskip_val(&c, 0))
+				break;
 		} else if (!jskip_val(&c, 0)) {
 			break;
 		}
@@ -715,7 +717,7 @@ static int parse_hex64(const char *s, uint64_t *out)
 static void parse_zone_hide_obj(struct jcur *c, struct GfxPbrZoneCfg *cfg)
 {
 	struct GfxPbrZoneHide h;
-	int got_h = 0, got_mn = 0, got_mx = 0;
+	int got_h = 0, got_mh = 0, got_mn = 0, got_mx = 0;
 
 	memset(&h, 0, sizeof(h));
 	while (!jmatch(c, '}')) {
@@ -723,11 +725,16 @@ static void parse_zone_hide_obj(struct jcur *c, struct GfxPbrZoneCfg *cfg)
 
 		if (!jread_str(c, key, sizeof(key)) || !jmatch(c, ':'))
 			break;
-		if (!strcmp(key, "hash")) {
+		if (!strcmp(key, "hash") || !strcmp(key, "tex_hash")) {
 			char hs[32];
 
 			if (jread_str(c, hs, sizeof(hs)))
 				got_h = parse_hex64(hs, &h.hash);
+		} else if (!strcmp(key, "mesh_hash")) {
+			char hs[32];
+
+			if (jread_str(c, hs, sizeof(hs)))
+				got_mh = parse_hex64(hs, &h.mesh_hash);
 		} else if (!strcmp(key, "min")) {
 			got_mn = jread_vec3(c, h.mn);
 		} else if (!strcmp(key, "max")) {
@@ -740,15 +747,148 @@ static void parse_zone_hide_obj(struct jcur *c, struct GfxPbrZoneCfg *cfg)
 			break;
 		}
 	}
-	if (got_h && got_mn && got_mx && cfg->nhides < GFX_PBR_MAX_HIDES)
+	h.has_box = got_mn && got_mx;
+	if ((got_h || got_mh) && (h.has_box || got_mh) &&
+	    cfg->nhides < GFX_PBR_MAX_HIDES)
 		cfg->hides[cfg->nhides++] = h;
 }
 
-static int parse_zone_json(const char *path, struct GfxPbrZoneCfg *cfg)
+static void parse_zone_mesh_obj(struct jcur *c, const char *zdir,
+				struct GfxPbrZoneCfg *cfg)
+{
+	struct GfxPbrZoneMesh zm;
+	char rel[256] = { 0 };
+
+	memset(&zm, 0, sizeof(zm));
+	zm.space = GFX_PBR_SPACE_GLTF;
+	zm.world_space = 1;
+	zm.sx_mul = 1.0f;
+	zm.sz_mul = 1.0f;
+	while (!jmatch(c, '}')) {
+		char key[32];
+
+		if (!jread_str(c, key, sizeof(key)) || !jmatch(c, ':'))
+			break;
+		if (!strcmp(key, "file") || !strcmp(key, "glb")) {
+			jread_str(c, rel, sizeof(rel));
+		} else if (!strcmp(key, "space")) {
+			char sv[32];
+
+			if (jread_str(c, sv, sizeof(sv)))
+				zm.space = !strcmp(sv, "ffxi") ?
+						   GFX_PBR_SPACE_FFXI :
+						   GFX_PBR_SPACE_GLTF;
+		} else if (!strcmp(key, "world_space")) {
+			jread_bool(c, &zm.world_space);
+		} else if (!strcmp(key, "double_sided")) {
+			jread_bool(c, &zm.double_sided);
+		} else if (!strcmp(key, "alpha_test")) {
+			jread_bool(c, &zm.alpha_test);
+		} else if (!strcmp(key, "wet")) {
+			jread_bool(c, &zm.wet);
+		} else if (!strcmp(key, "pos")) {
+			jread_vec3(c, zm.pos);
+		} else if (!strcmp(key, "emissive")) {
+			jread_vec3(c, zm.emissive);
+		} else if (!strcmp(key, "height_y")) {
+			double v = 0.0;
+
+			if (jread_num(c, &v))
+				zm.height_y = (float)v;
+		} else if (!strcmp(key, "rot_deg")) {
+			double v = 0.0;
+
+			if (jread_num(c, &v))
+				zm.rot_deg = (float)v;
+		} else if (!strcmp(key, "sx")) {
+			double v = 1.0;
+
+			if (jread_num(c, &v) && v > 1e-4)
+				zm.sx_mul = (float)v;
+		} else if (!strcmp(key, "sz")) {
+			double v = 1.0;
+
+			if (jread_num(c, &v) && v > 1e-4)
+				zm.sz_mul = (float)v;
+		} else if (!jskip_val(c, 1)) {
+			break;
+		}
+		if (!jmatch(c, ',')) {
+			jmatch(c, '}');
+			break;
+		}
+	}
+	if (!rel[0] || cfg->nmeshes >= GFX_PBR_MAX_ZONE_MESHES)
+		return;
+	if (rel[0] == '/')
+		snprintf(zm.glb_path, sizeof(zm.glb_path), "%s", rel);
+	else
+		snprintf(zm.glb_path, sizeof(zm.glb_path), "%s/%s", zdir, rel);
+	if (is_file_path(zm.glb_path))
+		cfg->meshes[cfg->nmeshes++] = zm;
+}
+
+static void parse_zone_light_obj(struct jcur *c, struct GfxPbrZoneCfg *cfg)
+{
+	struct GfxPbrZoneLight l;
+	int got_p = 0;
+
+	memset(&l, 0, sizeof(l));
+	l.range = 14.0f;
+	l.col[0] = 1.0f;
+	l.col[1] = 0.82f;
+	l.col[2] = 0.52f;
+	while (!jmatch(c, '}')) {
+		char key[32];
+
+		if (!jread_str(c, key, sizeof(key)) || !jmatch(c, ':'))
+			break;
+		if (!strcmp(key, "pos")) {
+			got_p = jread_vec3(c, l.pos);
+		} else if (!strcmp(key, "color") || !strcmp(key, "col")) {
+			jread_vec3(c, l.col);
+		} else if (!strcmp(key, "range")) {
+			double v = 14.0;
+
+			if (jread_num(c, &v) && v > 0.1)
+				l.range = (float)v;
+		} else if (!jskip_val(c, 1)) {
+			break;
+		}
+		if (!jmatch(c, ',')) {
+			jmatch(c, '}');
+			break;
+		}
+	}
+	if (got_p && cfg->nlights < GFX_PBR_MAX_ZONE_LIGHTS)
+		cfg->lights[cfg->nlights++] = l;
+}
+
+static void zone_add_hide_mesh(struct GfxPbrZoneCfg *cfg, uint32_t *cap,
+			       uint64_t mh)
+{
+	if (!mh)
+		return;
+	if (cfg->nhide_meshes == *cap) {
+		uint32_t nc = *cap ? *cap * 2u : 64u;
+		uint64_t *np = (uint64_t *)realloc(cfg->hide_meshes,
+						   (size_t)nc * sizeof(*np));
+
+		if (!np)
+			return;
+		cfg->hide_meshes = np;
+		*cap = nc;
+	}
+	cfg->hide_meshes[cfg->nhide_meshes++] = mh;
+}
+
+static int parse_zone_json(const char *path, const char *zdir,
+			   struct GfxPbrZoneCfg *cfg, int *saw_meshes)
 {
 	size_t sz = 0;
 	uint8_t *raw = read_whole_file(path, &sz);
 	struct jcur c;
+	uint32_t hm_cap = 0;
 
 	if (!raw)
 		return 0;
@@ -770,10 +910,50 @@ static int parse_zone_json(const char *path, struct GfxPbrZoneCfg *cfg)
 				cfg->water_y = (float)v;
 				cfg->has_water_y = 1;
 			}
+		} else if (!strcmp(key, "hide_all")) {
+			jread_bool(&c, &cfg->hide_all);
+		} else if (!strcmp(key, "hide_meshes") && jmatch(&c, '[')) {
+			while (!jmatch(&c, ']')) {
+				char hs[32];
+				uint64_t mh = 0;
+
+				if (jread_str(&c, hs, sizeof(hs)) &&
+				    parse_hex64(hs, &mh))
+					zone_add_hide_mesh(cfg, &hm_cap, mh);
+				else if (!jskip_val(&c, 1))
+					break;
+				if (!jmatch(&c, ',')) {
+					jmatch(&c, ']');
+					break;
+				}
+			}
 		} else if (!strcmp(key, "hide") && jmatch(&c, '[')) {
 			while (!jmatch(&c, ']')) {
 				if (jmatch(&c, '{'))
 					parse_zone_hide_obj(&c, cfg);
+				else if (!jskip_val(&c, 1))
+					break;
+				if (!jmatch(&c, ',')) {
+					jmatch(&c, ']');
+					break;
+				}
+			}
+		} else if (!strcmp(key, "meshes") && jmatch(&c, '[')) {
+			*saw_meshes = 1;
+			while (!jmatch(&c, ']')) {
+				if (jmatch(&c, '{'))
+					parse_zone_mesh_obj(&c, zdir, cfg);
+				else if (!jskip_val(&c, 1))
+					break;
+				if (!jmatch(&c, ',')) {
+					jmatch(&c, ']');
+					break;
+				}
+			}
+		} else if (!strcmp(key, "lights") && jmatch(&c, '[')) {
+			while (!jmatch(&c, ']')) {
+				if (jmatch(&c, '{'))
+					parse_zone_light_obj(&c, cfg);
 				else if (!jskip_val(&c, 1))
 					break;
 				if (!jmatch(&c, ',')) {
@@ -2045,6 +2225,41 @@ uint32_t gfx_pbr_pack_get_zone(void)
 #endif
 }
 
+static void scan_zone_glbs(const char *zdir, struct GfxPbrZoneCfg *out)
+{
+	struct pbr_dir d;
+	const char *name;
+
+	if (!pbr_dir_open(&d, zdir))
+		return;
+	while ((name = pbr_dir_next(&d)) != NULL) {
+		struct GfxPbrZoneMesh zm;
+
+		if (name[0] == '.' || !ends_with_ci(name, ".glb"))
+			continue;
+		if (out->nmeshes >= GFX_PBR_MAX_ZONE_MESHES)
+			break;
+		memset(&zm, 0, sizeof(zm));
+		zm.space = GFX_PBR_SPACE_GLTF;
+		zm.world_space = 1;
+		zm.wet = 1;
+		zm.sx_mul = 1.0f;
+		zm.sz_mul = 1.0f;
+		snprintf(zm.glb_path, sizeof(zm.glb_path), "%s/%s", zdir, name);
+		if (is_file_path(zm.glb_path))
+			out->meshes[out->nmeshes++] = zm;
+	}
+	pbr_dir_close(&d);
+}
+
+void gfx_pbr_zone_cfg_free(struct GfxPbrZoneCfg *cfg)
+{
+	if (!cfg)
+		return;
+	free(cfg->hide_meshes);
+	memset(cfg, 0, sizeof(*cfg));
+}
+
 int gfx_pbr_pack_load_zone(uint32_t zone_id, struct GfxPbrZoneCfg *out)
 {
 	memset(out, 0, sizeof(*out));
@@ -2052,11 +2267,19 @@ int gfx_pbr_pack_load_zone(uint32_t zone_id, struct GfxPbrZoneCfg *out)
 		return 0;
 	for (uint32_t i = 0; i < g_pk.npacks; ++i) {
 		char zdir[640], zjp[704];
+		int saw_meshes = 0;
+		int has_json = 0;
 
 		snprintf(zdir, sizeof(zdir), "%s/%s/%u", g_pk.packs[i].root,
 			 g_pk.packs[i].zones_dir, zone_id);
+		if (!is_dir_path(zdir))
+			continue;
 		snprintf(zjp, sizeof(zjp), "%s/zone.json", zdir);
-		if (is_file_path(zjp) && parse_zone_json(zjp, out)) {
+		if (is_file_path(zjp))
+			has_json = parse_zone_json(zjp, zdir, out, &saw_meshes);
+		if (!saw_meshes)
+			scan_zone_glbs(zdir, out);
+		if (has_json || out->nmeshes) {
 			snprintf(out->dir, sizeof(out->dir), "%s", zdir);
 			return 1;
 		}

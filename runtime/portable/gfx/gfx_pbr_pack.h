@@ -34,7 +34,9 @@ enum GfxPbrFmt {
 };
 
 #define GFX_PBR_MAX_MIPS 16
-#define GFX_PBR_MAX_HIDES 64
+#define GFX_PBR_MAX_HIDES 128
+#define GFX_PBR_MAX_ZONE_MESHES 64
+#define GFX_PBR_MAX_ZONE_LIGHTS 32
 #define GFX_PBR_MAX_BONE_MAP 128
 
 enum GfxPbrModelKind {
@@ -112,16 +114,46 @@ struct GfxPbrLoadedMat {
 };
 
 struct GfxPbrZoneHide {
-	uint64_t hash;
+	uint64_t hash; /* tex_hash (0 if matching by mesh_hash only) */
+	uint64_t mesh_hash; /* submesh FNV-1a hash (0 if tex_hash only) */
+	int has_box;
 	float mn[3];
 	float mx[3];
+};
+
+struct GfxPbrZoneMesh {
+	char glb_path[640];
+	enum GfxPbrCoordSpace space;
+	int world_space;
+	int double_sided;
+	int alpha_test;
+	int wet;
+	float pos[3];
+	float height_y;
+	float rot_deg;
+	float sx_mul;
+	float sz_mul;
+	float emissive[3];
+};
+
+struct GfxPbrZoneLight {
+	float pos[3];
+	float range;
+	float col[3];
 };
 
 struct GfxPbrZoneCfg {
 	int has_water_y;
 	float water_y;
+	int hide_all;
 	uint32_t nhides;
 	struct GfxPbrZoneHide hides[GFX_PBR_MAX_HIDES];
+	uint64_t *hide_meshes;
+	uint32_t nhide_meshes;
+	uint32_t nmeshes;
+	struct GfxPbrZoneMesh meshes[GFX_PBR_MAX_ZONE_MESHES];
+	uint32_t nlights;
+	struct GfxPbrZoneLight lights[GFX_PBR_MAX_ZONE_LIGHTS];
 	char dir[512];
 };
 
@@ -184,8 +216,11 @@ void gfx_pbr_parse_mat_file(const char *path, struct GfxPbrMatParams *p);
 void gfx_pbr_pack_set_zone(uint32_t zone_id);
 uint32_t gfx_pbr_pack_get_zone(void);
 
-/* Loads highest-priority zones/<zone_id>/zone.json across mounted packs. */
+/* Loads zones/<zone_id>/zone.json (and drop-in *.glb) from mounted packs. */
 int gfx_pbr_pack_load_zone(uint32_t zone_id, struct GfxPbrZoneCfg *out);
+
+/* Frees heap allocations inside a GfxPbrZoneCfg filled by load_zone. */
+void gfx_pbr_zone_cfg_free(struct GfxPbrZoneCfg *cfg);
 
 /* Finds a named prop texture (.dds before .png) in extra_dir or packs. */
 int gfx_pbr_pack_find_prop_tex(const char *extra_dir, const char *mat_key,

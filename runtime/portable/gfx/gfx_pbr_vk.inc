@@ -44,6 +44,26 @@ static struct pbr_entry *pbr_find_entry(uint64_t hash, int create)
 	return e;
 }
 
+static struct pbr_prop *pbr_mesh_alloc_prop(void)
+{
+	if (g_mesh.nprops == g_mesh.capprops) {
+		uint32_t nc = g_mesh.capprops ? g_mesh.capprops * 2u : 128u;
+		struct pbr_prop *np = (struct pbr_prop *)realloc(
+			g_mesh.props, (size_t)nc * sizeof(*np));
+
+		if (!np)
+			return NULL;
+		g_mesh.props = np;
+		g_mesh.capprops = nc;
+	}
+	{
+		struct pbr_prop *p = &g_mesh.props[g_mesh.nprops++];
+
+		memset(p, 0, sizeof(*p));
+		return p;
+	}
+}
+
 static void mesh_parse_props(void)
 {
 	const char *mdir = getenv("FFXI_MESH_DIR");
@@ -70,34 +90,38 @@ static void mesh_parse_props(void)
 		if (!strncmp(s, "water_y ", 8)) {
 			g_pbr.water_y = (float)atof(s + 8);
 			g_pbr.has_water_y = 1;
-		} else if (!strncmp(s, "hide_tex ", 9) && g_mesh.nhides < 64) {
+		} else if (!strncmp(s, "hide_tex ", 9) &&
+			   g_mesh.nhides < GFX_PBR_MAX_HIDES) {
 			unsigned long long hh = 0;
 			struct pbr_hide *h = &g_mesh.hides[g_mesh.nhides];
 
+			memset(h, 0, sizeof(*h));
 			if (sscanf(s + 9, "%llx %f %f %f %f %f %f", &hh,
 				   &h->mn[0], &h->mn[1], &h->mn[2], &h->mx[0],
 				   &h->mx[1], &h->mx[2]) == 7) {
 				h->hash = (uint64_t)hh;
+				h->has_box = 1;
 				g_mesh.nhides++;
 			}
-		} else if (!strncmp(s, "light ", 6) && g_mesh.nlights < 32) {
+		} else if (!strncmp(s, "light ", 6) &&
+			   g_mesh.nlights < GFX_PBR_MAX_ZONE_LIGHTS) {
 			struct pbr_light *l = &g_mesh.lights[g_mesh.nlights];
 
 			if (sscanf(s + 6, "%f %f %f %f %f %f %f", &l->pos[0],
 				   &l->pos[1], &l->pos[2], &l->range,
 				   &l->col[0], &l->col[1], &l->col[2]) == 7)
 				g_mesh.nlights++;
-		} else if (!strncmp(s, "prop ", 5) && g_mesh.nprops < 256) {
+		} else if (!strncmp(s, "prop ", 5)) {
 			char fn[256], mk[128];
 			uint32_t fl = 0;
 			float er = 0, eg = 0, eb = 0;
 
 			if (sscanf(s + 5, "%255s %127s %u %f %f %f", fn, mk,
 				   &fl, &er, &eg, &eb) >= 2) {
-				struct pbr_prop *p =
-					&g_mesh.props[g_mesh.nprops++];
+				struct pbr_prop *p = pbr_mesh_alloc_prop();
 
-				memset(p, 0, sizeof(*p));
+				if (!p)
+					continue;
 				snprintf(p->mesh_path, sizeof(p->mesh_path),
 					 "%s/%s", g_mesh.dir, fn);
 				snprintf(p->mat_key, sizeof(p->mat_key), "%s",
@@ -799,14 +823,113 @@ static void pbr_resolve(GfxTex *t)
 		m->state = PBR_MAT_PENDING;
 }
 
+static GfxTex *pbr_mdl_orm_unit(void);
+static int pbr_mdl_is_shared_tex(GfxTex *t);
+
+static void pbr_zone_meshes_clear(void)
+{
+	if (!g_mesh.from_pack)
+		return;
+	for (uint32_t i = 0; i < g_mesh.nprops; ++i) {
+		struct pbr_prop *p = &g_mesh.props[i];
+
+		if (p->vb)
+			gfx_buf_destroy(p->vb);
+		if (p->albedo && !pbr_mdl_is_shared_tex(p->albedo))
+			gfx_tex_destroy(p->albedo);
+		if (p->normal && !pbr_mdl_is_shared_tex(p->normal))
+			gfx_tex_destroy(p->normal);
+		if (p->orm && !pbr_mdl_is_shared_tex(p->orm))
+			gfx_tex_destroy(p->orm);
+	}
+	g_mesh.nprops = 0;
+	g_mesh.nglbs = 0;
+	g_mesh.nzmeshes = 0;
+	g_mesh.nhides = 0;
+	free(g_mesh.hide_meshes);
+	g_mesh.hide_meshes = NULL;
+	g_mesh.nhide_meshes = 0;
+	g_mesh.hide_all = 0;
+	g_mesh.nlights = 0;
+	g_mesh.total_tris = 0;
+	g_mesh.on = 0;
+	g_mesh.loaded = 0;
+	g_mesh.from_pack = 0;
+}
+
+static void pbr_zone_load_one(const struct GfxPbrZoneMesh *zm)
+{
+	struct GfxPbrPropData pd;
+	uint32_t loaded_prims = 0, loaded_tris = 0;
+
+	if (!gfx_pbr_load_zone_glb(zm, &pd)) {
+		fprintf(stderr, "[recomp] gfx: zone GLB load failed %s\n",
+			zm->glb_path);
+		return;
+	}
+	for (uint32_t i = 0; i < pd.nprims; ++i) {
+		const struct GfxPbrPropPrim *src = &pd.prims[i];
+		struct pbr_prop *p = pbr_mesh_alloc_prop();
+		uint32_t bytes = src->nverts * 36u;
+
+		if (!p)
+			break;
+		p->vb = gfx_buf_create(bytes);
+		if (!p->vb) {
+			g_mesh.nprops--;
+			continue;
+		}
+		gfx_buf_upload(p->vb, src->verts, bytes);
+		snprintf(p->mesh_path, sizeof(p->mesh_path), "%s",
+			 zm->glb_path);
+		p->nverts = src->nverts;
+		p->ntris = src->ntris;
+		p->flags = (src->double_sided ? 1u : 0u) |
+			   (src->alpha_test ? 2u : 0u) | (zm->wet ? 8u : 0u);
+		p->albedo = src->albedo.data ? pbr_upload_image(&src->albedo) :
+					       g_white2d;
+		if (!p->albedo)
+			p->albedo = g_white2d;
+		p->normal = src->normal.data ? pbr_upload_image(&src->normal) :
+					       NULL;
+		p->orm = src->orm.data ? pbr_upload_image(&src->orm) :
+					 pbr_mdl_orm_unit();
+		p->nrm = src->nrm;
+		p->rough = src->rough;
+		p->metal = src->metal;
+		p->spec = src->spec;
+		p->pom = src->pom;
+		p->wet = src->wet;
+		memcpy(p->em, src->emissive, sizeof(p->em));
+		p->pbr_flags = PBR_ON | PBR_PROP | PBR_HAS_ALBEDO |
+			       (zm->wet ? PBR_WET_ZONE : 0u);
+		if (p->albedo)
+			bindless_tex_fast(p->albedo);
+		if (p->normal)
+			bindless_tex_fast(p->normal);
+		if (p->orm)
+			bindless_tex_fast(p->orm);
+		g_mesh.total_tris += p->ntris;
+		loaded_prims++;
+		loaded_tris += p->ntris;
+	}
+	gfx_pbr_prop_data_free(&pd);
+	fprintf(stderr,
+		"[recomp] gfx: zone GLB loaded %s (%u prims, %u tris)\n",
+		zm->glb_path, loaded_prims, loaded_tris);
+}
+
 static void pbr_apply_zone_cfg(void)
 {
 	uint32_t zid = gfx_pbr_pack_get_zone();
 	struct GfxPbrZoneCfg zc;
 
+	if (zid && g_pbr.zone_cfg_id == zid)
+		return;
 	g_pbr.zone_water_has = 0;
 	g_pbr.zone_water_y = 0.0f;
 	g_pbr.zone_cfg_id = zid;
+	pbr_zone_meshes_clear();
 	if (!zid || !gfx_pbr_pack_active())
 		return;
 	if (!gfx_pbr_pack_load_zone(zid, &zc))
@@ -815,20 +938,76 @@ static void pbr_apply_zone_cfg(void)
 		g_pbr.zone_water_y = zc.water_y;
 		g_pbr.zone_water_has = 1;
 	}
-	if (zc.nhides && !g_mesh.on) {
-		uint32_t n = zc.nhides < 64u ? zc.nhides : 64u;
+	if (!g_mesh.on) {
+		uint32_t nh = zc.nhides < GFX_PBR_MAX_HIDES ? zc.nhides :
+							      GFX_PBR_MAX_HIDES;
+		uint32_t nl = zc.nlights < GFX_PBR_MAX_ZONE_LIGHTS ?
+				      zc.nlights :
+				      GFX_PBR_MAX_ZONE_LIGHTS;
 
-		for (uint32_t i = 0; i < n; ++i) {
+		snprintf(g_mesh.dir, sizeof(g_mesh.dir), "%s", zc.dir);
+		g_mesh.hide_all = zc.hide_all;
+		for (uint32_t i = 0; i < nh; ++i) {
 			g_mesh.hides[i].hash = zc.hides[i].hash;
+			g_mesh.hides[i].mesh_hash = zc.hides[i].mesh_hash;
+			g_mesh.hides[i].has_box = zc.hides[i].has_box;
 			memcpy(g_mesh.hides[i].mn, zc.hides[i].mn, 12);
 			memcpy(g_mesh.hides[i].mx, zc.hides[i].mx, 12);
 		}
-		g_mesh.nhides = n;
+		g_mesh.nhides = nh;
+		if (zc.nhide_meshes) {
+			g_mesh.hide_meshes = (uint64_t *)malloc(
+				(size_t)zc.nhide_meshes * sizeof(uint64_t));
+			if (g_mesh.hide_meshes) {
+				memcpy(g_mesh.hide_meshes, zc.hide_meshes,
+				       (size_t)zc.nhide_meshes *
+					       sizeof(uint64_t));
+				g_mesh.nhide_meshes = zc.nhide_meshes;
+			}
+		}
+		for (uint32_t i = 0; i < nl; ++i) {
+			memcpy(g_mesh.lights[i].pos, zc.lights[i].pos, 12);
+			g_mesh.lights[i].range = zc.lights[i].range;
+			memcpy(g_mesh.lights[i].col, zc.lights[i].col, 12);
+		}
+		g_mesh.nlights = nl;
+		for (uint32_t i = 0; i < zc.nmeshes; ++i) {
+			const struct GfxPbrZoneMesh *zm = &zc.meshes[i];
+
+			if (zm->world_space) {
+				if (g_mesh.nzmeshes < GFX_PBR_MAX_ZONE_MESHES)
+					g_mesh.zmeshes[g_mesh.nzmeshes++] = *zm;
+			} else if (g_mesh.nglbs < GFX_PBR_MAX_ZONE_MESHES) {
+				struct pbr_glb_spec gs;
+
+				memset(&gs, 0, sizeof(gs));
+				snprintf(gs.glb_path, sizeof(gs.glb_path), "%s",
+					 zm->glb_path);
+				memcpy(gs.pos, zm->pos, 12);
+				gs.height_y = zm->height_y;
+				gs.rot_deg = zm->rot_deg;
+				gs.sx_mul = zm->sx_mul;
+				gs.sz_mul = zm->sz_mul;
+				gs.flags = (zm->double_sided ? 1u : 0u) |
+					   (zm->alpha_test ? 2u : 0u) |
+					   (zm->wet ? 8u : 0u);
+				memcpy(gs.em, zm->emissive, 12);
+				g_mesh.glbs[g_mesh.nglbs++] = gs;
+			}
+		}
+		if (g_mesh.nzmeshes || g_mesh.nglbs || g_mesh.nhides ||
+		    g_mesh.nhide_meshes || g_mesh.hide_all || g_mesh.nlights) {
+			g_mesh.from_pack = 1;
+			g_mesh.on = g_mesh.nzmeshes || g_mesh.nglbs;
+			g_mesh.loaded = 0;
+		}
 	}
 	fprintf(stderr,
-		"[recomp] gfx: PBR zone %u config (%s, water_y=%s%.2f, hides=%u)\n",
+		"[recomp] gfx: PBR zone %u config (%s, water_y=%s%.2f, meshes=%u, hide_meshes=%u, hides=%u, lights=%u)\n",
 		zid, zc.dir, zc.has_water_y ? "" : "auto/",
-		zc.has_water_y ? zc.water_y : 0.0f, zc.nhides);
+		zc.has_water_y ? zc.water_y : 0.0f, zc.nmeshes, zc.nhide_meshes,
+		zc.nhides, zc.nlights);
+	gfx_pbr_zone_cfg_free(&zc);
 }
 
 static GfxTex *mesh_find_tex(const char *mat_key, const char *slot)
@@ -1089,8 +1268,6 @@ static void glb_load_one(const struct pbr_glb_spec *gs)
 		else
 			memcpy(wm, ident, sizeof(wm));
 		for (cgltf_size pi = 0; pi < mesh->primitives_count; ++pi) {
-			if (g_mesh.nprops >= 256)
-				break;
 			const cgltf_primitive *pr = &mesh->primitives[pi];
 
 			if (pr->type != cgltf_primitive_type_triangles)
@@ -1228,9 +1405,12 @@ static void glb_load_one(const struct pbr_glb_spec *gs)
 			}
 			gfx_buf_upload(vb, vbuf, bytes);
 			free(vbuf);
-			struct pbr_prop *p = &g_mesh.props[g_mesh.nprops++];
+			struct pbr_prop *p = pbr_mesh_alloc_prop();
 
-			memset(p, 0, sizeof(*p));
+			if (!p) {
+				gfx_buf_destroy(vb);
+				continue;
+			}
 			snprintf(p->mesh_path, sizeof(p->mesh_path), "%s",
 				 gs->glb_path);
 			p->vb = vb;
@@ -1402,9 +1582,12 @@ static void mesh_ensure_loaded(void)
 	}
 	for (uint32_t gi = 0; gi < g_mesh.nglbs; ++gi)
 		glb_load_one(&g_mesh.glbs[gi]);
+	for (uint32_t zi = 0; zi < g_mesh.nzmeshes; ++zi)
+		pbr_zone_load_one(&g_mesh.zmeshes[zi]);
 	fprintf(stderr,
-		"[recomp] gfx: MESH loaded %u props (%u glbs, %u total tris)\n",
-		g_mesh.nprops, g_mesh.nglbs, g_mesh.total_tris);
+		"[recomp] gfx: MESH loaded %u props (%u zone glbs, %u legacy glbs, %u total tris)\n",
+		g_mesh.nprops, g_mesh.nzmeshes, g_mesh.nglbs,
+		g_mesh.total_tris);
 }
 
 static void pbr_xform_pt(const float *m, const float *p, float *o)
@@ -1416,55 +1599,40 @@ static void pbr_xform_pt(const float *m, const float *p, float *o)
 
 static int pbr_item_hidden(const GfxWorldItem *it, const float *world_mat)
 {
-	if (!g_mesh.nhides || !it || !it->tex || !it->tex->pbr_hash)
+	uint64_t th, mh;
+	float wc[3];
+	int have_wc = 0;
+
+	if (!it)
 		return 0;
-	uint64_t h = it->tex->pbr_hash;
-	int match_any = 0;
-
-	for (uint32_t i = 0; i < g_mesh.nhides; ++i)
-		if (g_mesh.hides[i].hash == h) {
-			match_any = 1;
-			break;
-		}
-	if (!match_any || !it->vb || !it->vb->pbr_cpu)
-		return 0;
-	uint32_t nv = it->prim == GFX_TRIANGLESTRIP ? it->count + 2u :
-						      it->count * 3u;
-	uint32_t maxv = it->vb->pbr_cpu_size / 36u;
-
-	if (it->first >= maxv || nv == 0)
-		return 0;
-	if (it->first + nv > maxv)
-		nv = maxv - it->first;
-	float mn[3] = { 1e30f, 1e30f, 1e30f };
-	float mx[3] = { -1e30f, -1e30f, -1e30f };
-	uint32_t step = nv > 32 ? nv / 32 : 1;
-
-	for (uint32_t k = 0; k < nv; k += step) {
-		const float *vp =
-			(const float *)(it->vb->pbr_cpu +
-					(size_t)(it->first + k) * 36u);
-		float wp[3];
-
-		pbr_xform_pt(world_mat, vp, wp);
-		for (int c = 0; c < 3; ++c) {
-			if (wp[c] < mn[c])
-				mn[c] = wp[c];
-			if (wp[c] > mx[c])
-				mx[c] = wp[c];
+	if (g_mesh.hide_all)
+		return 1;
+	mh = it->mesh_hash;
+	if (mh && g_mesh.nhide_meshes) {
+		for (uint32_t i = 0; i < g_mesh.nhide_meshes; ++i) {
+			if (g_mesh.hide_meshes[i] == mh)
+				return 1;
 		}
 	}
-	float cx = 0.5f * (mn[0] + mx[0]);
-	float cy = 0.5f * (mn[1] + mx[1]);
-	float cz = 0.5f * (mn[2] + mx[2]);
-
+	if (!g_mesh.nhides)
+		return 0;
+	th = it->tex ? it->tex->pbr_hash : 0ull;
 	for (uint32_t i = 0; i < g_mesh.nhides; ++i) {
 		const struct pbr_hide *hd = &g_mesh.hides[i];
 
-		if (hd->hash != h)
+		if (hd->mesh_hash && hd->mesh_hash != mh)
 			continue;
-		if (cx >= hd->mn[0] && cx <= hd->mx[0] && cy >= hd->mn[1] &&
-		    cy <= hd->mx[1] && cz >= hd->mn[2] && cz <= hd->mx[2])
+		if (hd->hash && hd->hash != th)
+			continue;
+		if (!hd->has_box)
+			return 1;
+		if (!have_wc) {
+			pbr_xform_pt(world_mat, it->center, wc);
+			have_wc = 1;
+		}
+		if (wc[0] >= hd->mn[0] && wc[0] <= hd->mx[0] &&
+		    wc[1] >= hd->mn[1] && wc[1] <= hd->mx[1] &&
+		    wc[2] >= hd->mn[2] && wc[2] <= hd->mx[2])
 			return 1;
 	}
 	return 0;
@@ -1803,6 +1971,11 @@ static GfxTex *pbr_mdl_orm_unit(void)
 		g_mdl.orm_unit = pbr_upload_rgba(px, 1u, 1u);
 	}
 	return g_mdl.orm_unit;
+}
+
+static int pbr_mdl_is_shared_tex(GfxTex *t)
+{
+	return !t || t == g_white2d || t == g_mdl.orm_unit;
 }
 
 static int pbr_mdl_ensure_cap(uint32_t need)

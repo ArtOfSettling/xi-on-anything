@@ -430,6 +430,130 @@ static void test_pack_model_manifest_and_priority(const char *dir)
 	rmdir(p_hero);
 }
 
+/* Builds a 2-node glTF Y-up zone GLB (1 visible mesh + 1 _collision node). */
+static void make_zone_test_glb(const char *path)
+{
+	uint8_t bin[128];
+	char json[1024];
+	static const float pos[9] = { 10.0f, 4.0f,  20.0f, 12.0f, 4.0f,
+				      20.0f, 10.0f, 6.0f,  20.0f };
+	static const float uv[6] = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+	static const uint16_t idx[3] = { 0, 1, 2 };
+	static const char *const parts[] = {
+		"{\"asset\":{\"version\":\"2.0\"},",
+		"\"buffers\":[{\"byteLength\":68}],",
+		"\"bufferViews\":[",
+		"{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},",
+		"{\"buffer\":0,\"byteOffset\":36,\"byteLength\":24},",
+		"{\"buffer\":0,\"byteOffset\":60,\"byteLength\":6}],",
+		"\"accessors\":[",
+		"{\"bufferView\":0,\"componentType\":5126,",
+		"\"count\":3,\"type\":\"VEC3\"},",
+		"{\"bufferView\":1,\"componentType\":5126,",
+		"\"count\":3,\"type\":\"VEC2\"},",
+		"{\"bufferView\":2,\"componentType\":5123,",
+		"\"count\":3,\"type\":\"SCALAR\"}],",
+		"\"meshes\":[{\"primitives\":[{\"attributes\":{",
+		"\"POSITION\":0,\"TEXCOORD_0\":1},\"indices\":2}]}],",
+		"\"nodes\":[{\"name\":\"bridge_deck\",\"mesh\":0},",
+		"{\"name\":\"_collision\",\"mesh\":0}]}",
+		NULL,
+	};
+
+	memset(bin, 0, sizeof(bin));
+	memcpy(bin + 0, pos, sizeof(pos));
+	memcpy(bin + 36, uv, sizeof(uv));
+	memcpy(bin + 60, idx, sizeof(idx));
+	join_parts(json, sizeof(json), parts);
+	assert(write_glb(path, json, bin, 68u) == 1);
+}
+
+static void test_zone_layer3_loader(const char *dir)
+{
+	char p_z[512], z_root[576], z235[600], z250[600], f_buf[660];
+	struct GfxPbrZoneCfg zc;
+	struct GfxPbrPropData pd;
+
+	snprintf(p_z, sizeof(p_z), "%s/pack_zone", dir);
+	snprintf(z_root, sizeof(z_root), "%s/zones", p_z);
+	snprintf(z235, sizeof(z235), "%s/235", z_root);
+	snprintf(z250, sizeof(z250), "%s/250", z_root);
+	assert(mkdir(p_z, 0755) == 0);
+	assert(mkdir(z_root, 0755) == 0);
+	assert(mkdir(z235, 0755) == 0);
+	assert(mkdir(z250, 0755) == 0);
+
+	snprintf(f_buf, sizeof(f_buf), "%s/pack.json", p_z);
+	write_text(
+		f_buf,
+		"{\"name\":\"zone-l3\",\"version\":\"0.1\",\"priority\":40}\n");
+	snprintf(f_buf, sizeof(f_buf), "%s/bridge.glb", z235);
+	make_zone_test_glb(f_buf);
+	snprintf(f_buf, sizeof(f_buf), "%s/dropin.glb", z250);
+	make_zone_test_glb(f_buf);
+	{
+		char zjson[1024];
+		static const char *const zparts[] = {
+			"{\"water_y\":8.0,\"hide_all\":false,",
+			"\"hide_meshes\":[\"676df391d028af78\",",
+			"\"05c518a5512333cc\"],",
+			"\"hide\":[{\"mesh_hash\":\"1111222233334444\",",
+			"\"min\":[-10,-5,-10],\"max\":[10,5,10]}],",
+			"\"meshes\":[{\"file\":\"bridge.glb\",",
+			"\"space\":\"gltf\",\"world_space\":true,",
+			"\"wet\":true}],",
+			"\"lights\":[{\"pos\":[-204,3,-198],\"range\":16,",
+			"\"color\":[1.0,0.7,0.35]}]}\n",
+			NULL,
+		};
+
+		snprintf(f_buf, sizeof(f_buf), "%s/zone.json", z235);
+		join_parts(zjson, sizeof(zjson), zparts);
+		write_text(f_buf, zjson);
+	}
+
+	assert(gfx_pbr_pack_init(p_z, 1) == 1);
+	assert(gfx_pbr_pack_load_zone(235, &zc) == 1);
+	assert(zc.has_water_y == 1 && nearf(zc.water_y, 8.0f));
+	assert(zc.nhide_meshes == 2u);
+	assert(zc.hide_meshes[0] == 0x676df391d028af78ull);
+	assert(zc.nhides == 1u && zc.hides[0].has_box == 1);
+	assert(zc.hides[0].mesh_hash == 0x1111222233334444ull);
+	assert(zc.nlights == 1u && nearf(zc.lights[0].range, 16.0f));
+	assert(zc.nmeshes == 1u && zc.meshes[0].world_space == 1);
+	assert(zc.meshes[0].space == GFX_PBR_SPACE_GLTF);
+	assert(zc.meshes[0].wet == 1);
+
+	/* World-space load skips _collision and flips Y-up to Y-down. */
+	assert(gfx_pbr_load_zone_glb(&zc.meshes[0], &pd) == 1);
+	assert(pd.nprims == 1u && pd.prims[0].ntris == 1u);
+	assert(nearf(pd.mn[0], 10.0f) && nearf(pd.mx[0], 12.0f));
+	assert(nearf(pd.mn[1], -6.0f) && nearf(pd.mx[1], -4.0f));
+	assert(nearf(pd.prims[0].wet, 1.0f));
+	gfx_pbr_prop_data_free(&pd);
+	gfx_pbr_zone_cfg_free(&zc);
+
+	/* Drop-in GLB files in zones/250 work with no zone.json. */
+	assert(gfx_pbr_pack_load_zone(250, &zc) == 1);
+	assert(zc.nmeshes == 1u && zc.meshes[0].world_space == 1);
+	gfx_pbr_zone_cfg_free(&zc);
+
+	gfx_pbr_pack_shutdown();
+
+	snprintf(f_buf, sizeof(f_buf), "%s/pack.json", p_z);
+	unlink(f_buf);
+	snprintf(f_buf, sizeof(f_buf), "%s/zone.json", z235);
+	unlink(f_buf);
+	snprintf(f_buf, sizeof(f_buf), "%s/bridge.glb", z235);
+	unlink(f_buf);
+	snprintf(f_buf, sizeof(f_buf), "%s/dropin.glb", z250);
+	unlink(f_buf);
+	rmdir(z235);
+	rmdir(z250);
+	rmdir(z_root);
+	rmdir(p_z);
+}
+
 int main(void)
 {
 	char tmpl[] = "/tmp/xi_pbr_mdl_test_XXXXXX";
@@ -439,6 +563,7 @@ int main(void)
 	test_bone_name_parser();
 	test_skinned_and_prop_loaders(root);
 	test_pack_model_manifest_and_priority(root);
+	test_zone_layer3_loader(root);
 	rmdir(root);
 	printf("pbr_model_test: PASS\n");
 	return 0;
