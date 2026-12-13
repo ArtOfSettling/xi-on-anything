@@ -153,11 +153,17 @@ pub fn folder_copy(dest: &str, status: &str, cancel: &str) -> Result<(), String>
 }
 
 pub fn install_started(title: &str, text: &str) {
+    if !AUTO.load(Ordering::SeqCst) {
+        HELD.store(true, Ordering::SeqCst);
+    }
     install_service("start", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V", &[title, text], None);
 }
 
 /// The provider's `update-progress` record, now and then, as the install's notification.
 pub fn update_progress(p: &serde_json::Value) {
+    if p["to_update"].as_u64().unwrap_or(0) > 0 {
+        CHANGED.store(true, Ordering::SeqCst);
+    }
     static SHOWN: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let Ok(mut at) = SHOWN.lock() else { return };
     if at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
@@ -175,7 +181,42 @@ pub fn install_progress(title: &str, text: &str, fraction: f32) {
     install_service("progress", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;F)V", &[title, text], Some(fraction));
 }
 
+/// A notification that stays after the work ends.
+pub fn notify_done(title: &str, text: &str) {
+    install_service("done", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V", &[title, text], None);
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+/// An install holds the service itself (install_game); an update at Play time does not.
+static HELD: AtomicBool = AtomicBool::new(false);
+static AUTO: AtomicBool = AtomicBool::new(false);
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// The provider's `state` events: an update at Play time keeps the app alive in the background, and
+/// ends with a notification when files were changed.
+pub fn game_state(p: &serde_json::Value) {
+    if HELD.load(Ordering::SeqCst) {
+        return;
+    }
+    let state = p["state"].as_str().unwrap_or_default();
+    let message = p["message"].as_str().unwrap_or_default();
+    if state == "updating" {
+        if !AUTO.swap(true, Ordering::SeqCst) {
+            CHANGED.store(false, Ordering::SeqCst);
+            install_started("Updating FINAL FANTASY XI", message);
+        }
+    } else if AUTO.swap(false, Ordering::SeqCst) {
+        install_stopped();
+        if state == "error" {
+            notify_done("The update did not finish", message);
+        } else if CHANGED.swap(false, Ordering::SeqCst) {
+            notify_done("FINAL FANTASY XI is up to date", "Ready to play.");
+        }
+    }
+}
+
 pub fn install_stopped() {
+    HELD.store(false, Ordering::SeqCst);
     install_service("stop", "(Landroid/content/Context;)V", &[], None);
 }
 

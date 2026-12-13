@@ -56,6 +56,7 @@ class InstallService : Service() {
   companion object {
     private const val ID = 1
     private const val CHANNEL = "install"
+    private const val DONE = "done"
     private const val TITLE = "title"
     private const val TEXT = "text"
 
@@ -94,6 +95,29 @@ class InstallService : Service() {
     fun progress(context: Context, title: String, text: String, fraction: Float) {
       val manager = context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
       manager.notify(ID, notification(context, title, text, fraction))
+    }
+
+    /** An install or update ended: a notification that stays, for the player who left the app. */
+    @JvmStatic
+    fun done(context: Context, title: String, text: String) {
+      val manager = context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+      if (manager.getNotificationChannel(DONE) == null)
+        manager.createNotificationChannel(NotificationChannel(DONE, "Game ready", NotificationManager.IMPORTANCE_DEFAULT))
+      val open = PendingIntent.getActivity(
+        context, 0,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE,
+      )
+      manager.notify(
+        2,
+        Notification.Builder(context, DONE)
+          .setSmallIcon(android.R.drawable.stat_sys_download_done)
+          .setContentTitle(title)
+          .setContentText(text)
+          .setContentIntent(open)
+          .setAutoCancel(true)
+          .build(),
+      )
     }
 
     /** Done, or stopped: the service, its locks and its notification go. */
