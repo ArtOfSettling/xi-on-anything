@@ -593,13 +593,10 @@ async fn install_horizon(app: AppHandle, id: String) -> Result<serde_json::Value
     result?
 }
 
-/// The DAT overlays folder of the HorizonXI install holding `game_path` (its Ashita folder's
-/// polplugins/DATs), or null.
+/// The DAT overlays folder of the HorizonXI install that `game_path` is in or is, or null.
 #[tauri::command]
 fn horizon_dats(game_path: String) -> Option<String> {
-    let game = std::path::Path::new(&game_path);
-    let root = game.parent()?.parent()?;
-    horizon::find_dats(root).map(|d| d.to_string_lossy().into_owned())
+    horizon::dats_near(std::path::Path::new(&game_path)).map(|d| d.to_string_lossy().into_owned())
 }
 
 /// Android's folder picker, then the folder copied in as install `id` (FolderCopy.kt). Returns at

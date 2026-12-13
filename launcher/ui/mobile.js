@@ -630,6 +630,10 @@ function openEditor(id) {
         auth_port: 0, data_port: 0, view_port: 0, profile_port: 0 };
   d.dats ??= [];
   d.overlays_off ??= [];
+  // an install that finishes while this is open: the game folder it found replaces its own folder
+  remapDraft = (was, now) => {
+    if (samePath(d.game_path, was)) d.game_path = now;
+  };
   let where = isNew ? null : whereOf(d);
   const prov = () => !!PROV.kind && where === PROV.kind;
   // the provider's own state for this editor (its fields, what it keeps across steps)
@@ -741,7 +745,7 @@ function openEditor(id) {
           ${cfg.installs
             .map((i) => `<button class="choice ${samePath(d.game_path, i.path) ? "on" : ""}" data-inst="${esc(i.id)}"><span class="title">${esc(i.name)}</span><span class="sub">${esc(SOURCE_NAMES[i.source] || "")} · ${job?.id === i.id ? "installing now" : esc(versionLine(installs[i.path]))}</span></button>`)
             .join("")}
-          <button class="choice" data-act="add-inst"><span class="title">Add an install…</span><span class="sub">From Square Enix, a server's mirror, an SD card, a USB drive or the phone's storage</span></button>
+          <button class="choice" data-act="add-inst"><span class="title">Add an install…</span><span class="sub">From Square Enix, HorizonXI, a server's mirror, an SD card, a USB drive or the phone's storage</span></button>
         </div>`;
     },
     mods: () => {
@@ -1104,7 +1108,7 @@ function openAddInstall(after, back) {
           ? '<button class="primary" data-act="go">Download from Square Enix</button><button class="secondary" data-act="installer">Use installer files I have</button>'
           : from === "device" ? '<button class="primary" data-act="go">Pick the folder…</button>'
           : from === "folder" ? '<button class="primary" data-act="go">Choose the folder…</button>'
-          : from === "mirror" ? '<button class="primary" data-act="go">Install</button>' : ""
+          : from === "mirror" || from === "horizon" ? '<button class="primary" data-act="go">Install</button>' : ""
       }</div>`;
     const keep = () => {
       if ($('[name="url"]', body)) url = $('[name="url"]', body).value.trim();
@@ -1157,12 +1161,14 @@ function openAddInstall(after, back) {
 
 // An install done (or stopped): its game folder found, the accounts on its own folder moved to it;
 // one that was new and came to nothing is dropped
+let remapDraft = null; // the account setup under way: (install's folder, its game folder)
 async function settle(inst, fresh, error) {
   const was = inst.path;
   const got = await invoke("install_locate", { id: inst.id }).catch(() => ({ game: null, bytes: 0 }));
   if (got.game) {
     inst.path = got.game;
     for (const a of cfg.accounts) if (samePath(a.game_path, was)) a.game_path = got.game;
+    remapDraft?.(was, got.game);
     delete installs[was];
     await refreshInstall(got.game);
   } else if (fresh && got.bytes < 1e6) {

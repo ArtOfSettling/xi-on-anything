@@ -143,6 +143,22 @@ pub fn find_dats(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The DATs folder of the install that `path` is in or is: the game folder, the install's folder or
+/// the Ashita folder. Looks only at the few places it can be.
+pub fn dats_near(path: &Path) -> Option<PathBuf> {
+    for p in path.ancestors().take(4) {
+        for root in [p.to_path_buf(), p.join("HorizonXI")] {
+            for name in ["DATs", "pivot"] {
+                let d = root.join("polplugins").join(name);
+                if d.is_dir() {
+                    return Some(d);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn stopped() -> bool {
     crate::installs::CANCEL.load(Ordering::SeqCst)
 }
@@ -271,6 +287,19 @@ fn extract(zip: &Path, dest: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dats_are_found_from_any_folder_of_the_install() {
+        let root = std::env::temp_dir().join(format!("hz-dats-{}", std::process::id()));
+        let game = root.join("HorizonXI/SquareEnix/FINAL FANTASY XI");
+        let dats = root.join("HorizonXI/polplugins/DATs");
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&dats).unwrap();
+        assert_eq!(dats_near(&game), Some(dats.clone()));
+        assert_eq!(dats_near(&root), Some(dats));
+        assert_eq!(dats_near(Path::new("/nonexistent/place")), None);
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn updates_are_ordered_and_unique() {
