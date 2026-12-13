@@ -165,3 +165,57 @@ fn main_queue(f: impl FnOnce() + Send + 'static) {
     let boxed: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(f));
     unsafe { dispatch_async_f(&_dispatch_main_q, Box::into_raw(boxed) as *mut std::ffi::c_void, trampoline) };
 }
+
+// --- updates and notifications ---------------------------------------------------------------------
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+extern "C" {
+    fn xi_notify_request();
+    fn xi_notify(title: *const std::ffi::c_char, body: *const std::ffi::c_char);
+}
+
+/// Asks for permission to notify, once the player has started something long.
+pub fn notify_request() {
+    unsafe { xi_notify_request() };
+}
+
+/// A notification for work that ended while the app was away.
+pub fn notify_done(title: &str, text: &str) {
+    if let (Ok(t), Ok(b)) = (CString::new(title), CString::new(text)) {
+        unsafe { xi_notify(t.as_ptr(), b.as_ptr()) };
+    }
+}
+
+/// Held while an update at Play time runs: silent audio and the screen lock off keep iOS from
+/// suspending the app once it is in the background.
+static AWAKE: Mutex<Option<crate::Awake>> = Mutex::new(None);
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// The provider's `state` events: an update keeps the app running, then says when it is done.
+pub fn game_state(p: &serde_json::Value) {
+    let state = p["state"].as_str().unwrap_or_default();
+    let message = p["message"].as_str().unwrap_or_default();
+    let Ok(mut awake) = AWAKE.lock() else { return };
+    if state == "updating" {
+        if awake.is_none() {
+            CHANGED.store(false, Ordering::SeqCst);
+            notify_request();
+            *awake = Some(crate::Awake::new());
+        }
+    } else if awake.take().is_some() {
+        if state == "error" {
+            notify_done("The update did not finish", message);
+        } else if CHANGED.swap(false, Ordering::SeqCst) {
+            notify_done("FINAL FANTASY XI is up to date", "Ready to play.");
+        }
+    }
+}
+
+/// The provider's `update-progress`: files are being replaced.
+pub fn update_progress(p: &serde_json::Value) {
+    if p["to_update"].as_u64().unwrap_or(0) > 0 {
+        CHANGED.store(true, Ordering::SeqCst);
+    }
+}

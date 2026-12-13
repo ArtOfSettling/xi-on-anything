@@ -59,11 +59,15 @@ mod ffi {
             "state" => {
                 #[cfg(target_os = "android")]
                 crate::android_game::game_state(&data);
+                #[cfg(target_os = "ios")]
+                crate::ios_game::game_state(&data);
                 let _ = ctx.app.emit("game-state", data.clone());
             }
             "update-progress" => {
                 #[cfg(target_os = "android")]
                 crate::android_game::update_progress(&data);
+                #[cfg(target_os = "ios")]
+                crate::ios_game::update_progress(&data);
                 let _ = ctx.app.emit("update-progress", data.clone());
             }
             _ => {}

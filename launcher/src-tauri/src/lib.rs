@@ -747,6 +747,8 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
     // a notification, now and then rather than every report
     #[cfg(target_os = "android")]
     android_game::install_started("Installing FINAL FANTASY XI", "Starting");
+    #[cfg(target_os = "ios")]
+    ios_game::notify_request();
     installs::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
     let downloaded_here = from.as_deref().is_none_or(str::is_empty);
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -799,6 +801,13 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
     .map_err(|e| e.to_string());
     #[cfg(target_os = "android")]
     android_game::install_stopped();
+    #[cfg(target_os = "ios")]
+    match &result {
+        Ok(Ok(g)) if g.update_error.is_none() => ios_game::notify_done("FINAL FANTASY XI is installed", "Ready to play."),
+        Ok(Ok(_)) => ios_game::notify_done("FINAL FANTASY XI is installed", "The update after it did not finish."),
+        Ok(Err(e)) if e.as_str() != gamefiles::STOPPED => ios_game::notify_done("The install did not finish", e),
+        _ => {}
+    }
     result?
 }
 
