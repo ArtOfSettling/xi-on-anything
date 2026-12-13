@@ -64,7 +64,7 @@ let selected = null; // the account's id
 let gameDefs = null; // game_files_defaults: where an install from Square Enix goes, and its size
 let about = null; // get_defaults
 const installs = {}; // game folder -> install_info
-const pending = {}; // account id -> { password } typed this run, not remembered
+const pending = {}; // account id -> { password, second_password } typed this run, not remembered
 let tab = "play";
 let gameJob = null; // an install under way: { progress } (game-files-progress)
 let addonCat = null; // addons_catalog for the selected account
@@ -357,21 +357,28 @@ function setError(text) {
 // screen, which carries the provider's client on a phone.
 async function play(a, typed) {
   setError("");
-  if (a.kind === "lsb" && !typed && (a.otp_required || (!a.password_saved && !pending[a.id]?.password))) return askPassword(a);
+  const second = secondPassword(a);
+  const needPw = !a.password_saved && !pending[a.id]?.password;
+  const needSecond = !!second && !a.second_password_saved && !pending[a.id]?.second_password;
+  if (!typed && (a.otp_required || needPw || needSecond)) return askPassword(a);
   const pw = typed || {};
   const password = pw.password || pending[a.id]?.password || "";
+  const secondPw = second ? pw.second_password || pending[a.id]?.second_password || "" : "";
   // kept for this run whatever Remember says: what Remember saves, the keychain, has no Android store yet
-  if (pw.password) pending[a.id] = { password: pw.password };
+  if (pw.password || pw.second_password) {
+    pending[a.id] = { password: password, second_password: secondPw };
+  }
   try {
     // checks the account before the game starts (and its version): an error shows here, not in game
     if (a.kind === "lsb" && !pw.otp) {
       busy(`Signing in to ${a.server}…`, "Checking your account");
-      const done = await invoke("login", { accountId: a.id, password, secondPassword: "", otp: "" });
+      const done = await invoke("login", { accountId: a.id, password, secondPassword: secondPw, otp: "" });
       a.password_saved = done.saved.password;
     }
     busy("Starting FINAL FANTASY XI…", "");
-    const saved = await invoke("launch", { accountId: a.id, password, secondPassword: "", otp: pw.otp || "" });
+    const saved = await invoke("launch", { accountId: a.id, password, secondPassword: secondPw, otp: pw.otp || "" });
     a.password_saved = saved.password;
+    a.second_password_saved = saved.second_password ?? a.second_password_saved;
     cfg.last_account = a.id;
     await save();
     idle();
@@ -550,25 +557,34 @@ function openSwitcher() {
   $('[data-act="manage"]', body).addEventListener("click", () => openEditor(selected));
 }
 
+// a provider account's second password (PlayOnline's Square Enix one): {label}, else null
+const secondPassword = (a) => (isProv(a) ? hook("secondPassword", a, null) : null);
+
 // the password (and one-time code) for Play, when none is remembered
 function askPassword(a) {
+  const second = secondPassword(a);
   const body = openSheet(`
     <div class="sheet-head"><h1>Sign in</h1></div>
     <p class="note">${esc(label(a))} · ${esc(sub(a))}</p>
-    <label class="field"><span>Password</span><input id="ask-pw" type="password" autocomplete="current-password"></label>
+    ${second ? `<label class="field"><span>${esc(second.label || "Second password")}</span><input id="ask-pw2" type="password" autocomplete="off"></label>` : ""}
+    <label class="field"><span>${esc(hook("passwordLabel", a, "") || "Password")}</span><input id="ask-pw" type="password" autocomplete="current-password"></label>
     ${a.otp_required ? '<label class="field"><span>One-time code</span><input id="ask-otp" inputmode="numeric" maxlength="6" class="mono"></label>' : ""}
     <div class="sheet-actions"><button class="primary" id="ask-go">Play</button></div>`);
   const pw = $("#ask-pw", body);
   if (a.password_saved || pending[a.id]?.password) pw.placeholder = "Remembered";
-  pw.focus();
+  const pw2 = $("#ask-pw2", body);
+  if (pw2 && (a.second_password_saved || pending[a.id]?.second_password)) pw2.placeholder = "Remembered";
+  (pw2 || pw).focus();
   $("#ask-go", body).addEventListener("click", () => {
     const password = pw.value || pending[a.id]?.password || "";
+    const secondPw = pw2 ? pw2.value || pending[a.id]?.second_password || "" : "";
     const otp = a.otp_required ? $("#ask-otp", body).value.replace(/\D/g, "") : "";
     const err = (t) => toast(t, { kind: "error", key: "ask" });
+    if (pw2 && !secondPw && !a.second_password_saved) return err("Enter your Square Enix password.");
     if (!password && !a.password_saved) return err("Enter your password.");
     if (a.otp_required && otp.length !== 6) return err("The one-time code has 6 digits.");
     closeSheet();
-    play(a, { password, otp });
+    play(a, { password, second_password: secondPw, otp });
   });
 }
 
@@ -615,8 +631,10 @@ function openEditor(id) {
   let where = isNew ? null : whereOf(d);
   const prov = () => !!PROV.kind && where === PROV.kind;
   // the provider's own state for this editor (its fields, what it keeps across steps)
-  const pstate = { d, redraw: () => draw(), focus: (n) => f(n)?.focus() };
-  let typed = ""; // a password typed here, kept across steps
+  // `typed` and `typed2` are the passwords typed here, kept across steps
+  let typed = "";
+  let typed2 = "";
+  const pstate = { d, redraw: () => draw(), focus: (n) => f(n)?.focus(), get typed() { return typed; }, get typed2() { return typed2; } };
   // the game's files: one of the installs (the Game tab's), by its folder; empty while Square Enix's is
   // still being installed
   if (!d.game_path && seInstall()) d.game_path = seInstall().path;
@@ -632,6 +650,7 @@ function openEditor(id) {
     for (const k of PORTS) if (f(k)) d[k] = parseInt(f(k).value, 10) || 0;
     if (f("login") && !prov()) d.login = f("login").value.trim();
     if (f("password")) typed = f("password").value;
+    if (f("second_password")) typed2 = f("second_password").value;
     if (f("name")) d.name = f("name").value.trim();
   };
   // what stops step i, or "" when it can be left
@@ -674,6 +693,19 @@ function openEditor(id) {
     draw();
   };
 
+  // the provider's own fields, plus the password boxes when it draws none
+  const providerSignin = () => {
+    let html = PROV.hooks.mSigninHtml?.(pstate) ?? "";
+    const second = secondPassword(d);
+    if (!html.includes('name="second_password"') && second)
+      html += `<label class="field"><span>${esc(second.label || "Second password")}</span><input name="second_password" type="password" placeholder="${d.second_password_saved ? "Remembered (type to change)" : ""}" value="${esc(typed2)}"></label>`;
+    if (!html.includes('name="password"'))
+      html += `<label class="field"><span>${esc(hook("passwordLabel", d, "") || "Password")}</span><input name="password" type="password" placeholder="${d.password_saved ? "Remembered (type to change)" : ""}" value="${esc(typed)}"></label>`;
+    if (!html.includes("save_password"))
+      html += `<div class="check"><span>Remember my passwords on this phone</span><button class="switch ${d.save_password ? "on" : ""}" data-switch="save_password"></button></div>`;
+    return html;
+  };
+
   const stepHtml = {
     server: () => {
       const preset = PRESETS[where];
@@ -690,7 +722,7 @@ function openEditor(id) {
     },
     signin: () =>
       prov()
-        ? `<h2 class="wz-q">Your sign-in</h2>${PROV.hooks.mSigninHtml?.(pstate) ?? ""}
+        ? `<h2 class="wz-q">Your sign-in</h2>${providerSignin()}
            <label class="field"><span>Name on the card <span class="dim">(optional)</span></span><input name="name" placeholder="e.g. Main, or your character's name" value="${esc(d.name)}"></label>`
         : `<h2 class="wz-q">Your sign-in</h2>
            <label class="field"><span>Username</span><input name="login" autocapitalize="off" autocorrect="off" value="${esc(d.login)}"></label>
@@ -724,7 +756,7 @@ function openEditor(id) {
       const preset = PRESETS[where];
       const conn = prov() ? ext.where ?? PROV.label : (preset ? preset.server : d.server) + (ports.length ? ` (ports ${ports.join(", ")})` : "");
       const pw = prov()
-        ? ext.password ?? "Asked for by the game"
+        ? ext.password ?? (typed ? (d.save_password ? "Will be remembered" : "Used until you quit, not remembered") : d.password_saved ? "Remembered" : "Asked for when you play")
         : typed ? (d.save_password ? "Will be remembered" : "Used until you quit, not remembered") : d.password_saved ? "Remembered" : "Asked for when you play";
       const inst = d.game_path ? cfg.installs.find((i) => samePath(i.path, d.game_path)) : null;
       const game = inst
@@ -734,7 +766,7 @@ function openEditor(id) {
         ["server", "Plays on", whereList().find(([k]) => k === where)?.[1] ?? "—"],
         ["server", "Connects to", conn],
         ["game", "Game files", game],
-        ["signin", prov() ? ext.loginLabel ?? "Login" : "Username", d.login || "—"],
+        ["signin", prov() ? ext.loginLabel ?? "Login" : "Username", (d.login || "—") + (prov() ? ext.loginExtra ?? "" : "")],
         ["signin", "Password", pw + (!prov() && d.otp_required ? " · asks for a one-time code" : "")],
         ["signin", "Name on the card", d.name || `${d.login || "—"} (none set)`],
         ["mods", "DAT overlays", d.dats.length ? d.dats.map(placeName).join(", ") : "None"],
@@ -857,11 +889,15 @@ function openEditor(id) {
     selected = d.id;
     cfg.last_account = d.id;
     await save();
-    if (d.kind === "lsb" && typed) {
-      pending[d.id] = { password: typed };
+    const second = secondPassword(d) ? typed2 : "";
+    if (typed || second) {
+      pending[d.id] = { password: typed || pending[d.id]?.password, second_password: second || pending[d.id]?.second_password };
       if (d.save_password) {
-        const saved = await invoke("set_passwords", { accountId: d.id, password: typed, secondPassword: "" }).catch(() => null);
-        if (saved) d.password_saved = saved.password;
+        const saved = await invoke("set_passwords", { accountId: d.id, password: typed, secondPassword: second }).catch(() => null);
+        if (saved) {
+          d.password_saved = saved.password;
+          d.second_password_saved = saved.second_password;
+        }
         await save();
       }
     }
