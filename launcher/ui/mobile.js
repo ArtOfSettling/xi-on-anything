@@ -401,13 +401,50 @@ function ask(text, yes = "OK", danger = true) {
 // --- busy -----------------------------------------------------------------------------------------------
 function busy(title, line, fraction = null) {
   $("#busy").hidden = false;
+  $("#busy-stats").hidden = true;
+  $("#busy-cancel").hidden = true;
   $("#busy-title").textContent = title;
   $("#busy-line").textContent = line || "";
   const bar = $("#busy-bar");
   bar.classList.toggle("indeterminate", fraction === null);
   bar.style.width = fraction === null ? "" : Math.round(fraction * 100) + "%";
 }
-const idle = () => ($("#busy").hidden = true);
+const idle = () => {
+  $("#busy").hidden = true;
+  $("#busy-stats").hidden = true;
+  const b = $("#busy-cancel");
+  b.hidden = true;
+  b.disabled = false;
+  b.textContent = "Cancel";
+  speed = null;
+};
+
+// The update's dialog: a bar by bytes (by files when nothing is to download), with the current file
+// on one line and fixed-width figures under it, so the card does not change size as numbers change.
+let speed = null;
+const mbs = (n) => (n / 1048576).toFixed(1) + " MB";
+function busyUpdate(p, f, line) {
+  busy("Updating FINAL FANTASY XI", line, f);
+  const checking = p.to_check && p.checked < p.to_check;
+  $("#busy-line").textContent = checking ? line : p.file || line;
+  $("#busy-files").textContent = checking ? `${p.checked} / ${p.to_check}` : `${p.updated} / ${p.to_update}`;
+  $("#busy-bytes").textContent = p.to_download ? `${mbs(p.downloaded)} / ${mbs(p.to_download)}` : "–";
+  const now = performance.now();
+  if (!speed || p.downloaded < speed.bytes) speed = { at: now, bytes: p.downloaded, rate: 0 };
+  else if (now - speed.at >= 1000) {
+    const r = ((p.downloaded - speed.bytes) / (now - speed.at)) * 1000;
+    speed = { at: now, bytes: p.downloaded, rate: speed.rate ? speed.rate * 0.6 + r * 0.4 : r };
+  }
+  $("#busy-speed").textContent = speed.rate ? mbs(speed.rate) + "/s" : "–";
+  $("#busy-stats").hidden = false;
+  $("#busy-cancel").hidden = false;
+}
+$("#busy-cancel").addEventListener("click", () => {
+  const b = $("#busy-cancel");
+  b.disabled = true;
+  b.textContent = "Stopping…";
+  invoke("install_cancel", { id: null });
+});
 
 listen("game-state", ({ payload: p }) => {
   if (p.state === "signing-in" || p.state === "running") busy(p.message, "");
@@ -425,12 +462,12 @@ listen("game-state", ({ payload: p }) => {
 listen("game-build-progress", ({ payload: p }) => busy("Making the game for this iPhone", p.detail, p.fraction ?? null));
 listen("update-progress", ({ payload: p }) => {
   const f = p.to_download ? p.downloaded / p.to_download : p.to_update ? p.updated / p.to_update : null;
-  const line = p.to_check && p.checked < p.to_check ? `Checking files: ${p.checked} of ${p.to_check}` : `${p.updated} of ${p.to_update} files`;
+  const line = p.to_check && p.checked < p.to_check ? "Checking files" : `${p.updated} of ${p.to_update} files`;
   // the update after an install shows in the install's card; one before Play over everything
   if (gameJob) {
     gameJob.progress = { step: 0, steps: 0, label: "Updating the game", fraction: f, detail: line };
     if (tab === "game" || tab === "play") render();
-  } else busy("Updating FINAL FANTASY XI", line, f);
+  } else busyUpdate(p, f, line);
 });
 
 // A game folder as a player reads it: this app's own storage, or the card or phone storage it is on

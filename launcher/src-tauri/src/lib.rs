@@ -712,6 +712,10 @@ fn install_device_status(id: String) -> Result<serde_json::Value, String> {
 #[tauri::command]
 fn install_cancel(id: Option<String>) {
     installs::CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+    // an update under way in the provider
+    std::thread::spawn(|| {
+        let _ = provider::call("game.cancel", serde_json::json!({}));
+    });
     if let Some(id) = id.filter(|i| installs::dir_of(i).is_ok()) {
         let _ = std::fs::write(installs::cancel_path(&id), b"");
     }

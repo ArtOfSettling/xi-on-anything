@@ -190,6 +190,11 @@ label.field { margin-top: 10px; }
 #busy { position: fixed; inset: 0; z-index: 20; background: rgba(11, 15, 20, 0.92); display: grid; place-items: center; padding: 24px; }
 .busy-card { width: 100%; max-width: 420px; }
 .busy-title { font-size: 18px; font-weight: 600; text-align: center; margin: 0 0 6px; }
+#busy-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#busy-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0 0; text-align: center; }
+#busy-stats dt { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+#busy-stats dd { margin: 2px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#busy-cancel { display: block; margin: 22px auto 0; min-width: 140px; }
 #busy-bar.indeterminate { width: 30%; animation: slide 1.2s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 
