@@ -52,6 +52,7 @@
     const otp = $("#phase-otp");
     if (document.body.classList.contains("signin-open") && !t.closest("#phase-select")) return $("#select-cancel").click();
     if (!otp.hidden && !t.closest("#phase-otp")) return $("#otp-cancel").click();
+    if (!$("#dlg-bug").hidden && !t.closest("#dlg-bug, #bug-pill") && !$("#dlg-bug").classList.contains("sending")) return $("#bug-cancel").click();
     if (!$("#dlg-exit").hidden && !t.closest("#dlg-exit")) return $("#exit-cancel").click();
     const sheet = $("#sheet");
     if (!sheet.hidden && t === sheet) {

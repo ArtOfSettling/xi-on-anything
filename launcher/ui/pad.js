@@ -38,16 +38,18 @@
   const layer = () => {
     const dd = document.querySelector(".dd-list");
     if (dd) return dd;
+    const am = document.getElementById("acct-menu");
+    if (am && !am.hidden) return am;
     const b = document.getElementById("browser");
     if (b && !b.hidden) return b;
-    const d = open("dlg-exit") || open("phase-otp") || open("phase-busy") ||
+    const d = open("dlg-bug") || open("dlg-exit") || open("phase-otp") || open("phase-busy") ||
       (document.body.classList.contains("signin-open") && open("phase-select"));
     if (d) return d;
     const sheet = document.getElementById("sheet");
     if (sheet && !sheet.hidden) return sheet;
     return document.body;
   };
-  const targets = () => [...layer().querySelectorAll(FOCUSABLE)].filter(shown);
+  const targets = () => [...layer().querySelectorAll(FOCUSABLE)].filter((e) => shown(e) && !e.matches(".wz-dot"));
   const typing = (el) => el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["checkbox", "radio", "range", "button", "submit"].includes(el.type)));
 
   // the focus, marked with a class too: :focus does not match while the window is in the background
@@ -71,12 +73,15 @@
     const all = targets().filter((e) => !inMenu(e));
     return all.find((e) => e.matches(".acct-row.on")) || all[0];
   };
-  const isBase = () => layer() === document.body || layer() === document.getElementById("sheet");
+  // The menu stays in play on the window and on the Settings, Addons and Phone views. The setup dialog
+  // and the pickers hold the focus alone.
+  const modalSheet = () => ["sheet-wizard", "sheet-portrait", "sheet-wallpaper"].some((id) => !document.getElementById(id)?.hidden);
+  const isBase = () => layer() === document.body || (layer() === document.getElementById("sheet") && !modalSheet());
   function move(dir) {
     const base = isBase();
     const all = targets();
     const cur = document.activeElement;
-    if (!cur || cur === document.body || (!all.includes(cur) && !inMenu(cur))) {
+    if (!cur || cur === document.body || (!all.includes(cur) && !(base && inMenu(cur)))) {
       const play = document.getElementById("play");
       focus(all.includes(play) ? play : base ? panelStart() || menuPill() : all[0]);
       return;
@@ -111,6 +116,52 @@
     else if (base && dir === "left") focus(menuPill());
   }
 
+  // With a controller in use the focus never goes missing: when a screen change or a rebuilt list drops
+  // it, it goes back to the last control, or the one the screen starts on.
+  let lastFocus = null;
+  function keepFocus() {
+    if (!html.classList.contains("pad")) return;
+    const cur = document.activeElement;
+    // the usual case, quickly: the focus is on a control of the top layer
+    if (cur && cur !== document.body && shown(cur)) {
+      const ok = (layer().contains(cur) && cur.matches(FOCUSABLE) && !cur.matches(".wz-dot")) || (isBase() && inMenu(cur));
+      if (ok) {
+        lastFocus = cur;
+        return;
+      }
+    }
+    const all = targets();
+    if (typing(cur) && shown(cur)) return;
+    const base = isBase();
+    const again = lastFocus && lastFocus.isConnected && all.includes(lastFocus) ? lastFocus : null;
+    // a rebuilt row: the same account, again
+    const same = !again && lastFocus && lastFocus.dataset && lastFocus.dataset.id
+      ? all.find((e) => e.dataset && e.dataset.id === lastFocus.dataset.id && e.className === lastFocus.className.replace(" pad-focus", ""))
+      : null;
+    const play = document.getElementById("play");
+    focus(again || same || (all.includes(play) ? play : base ? panelStart() || menuPill() : all[0]));
+    lastFocus = document.activeElement;
+  }
+  setInterval(keepFocus, 150);
+  // a dialog that opens takes the focus at once, then again once its steps have drawn
+  const grab = () => {
+    if (!html.classList.contains("pad")) return;
+    lastFocus = null;
+    keepFocus();
+    setTimeout(keepFocus, 120);
+    setTimeout(keepFocus, 450);
+  };
+  const sheetEl = document.getElementById("sheet");
+  if (sheetEl) {
+    new MutationObserver(grab).observe(sheetEl, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+  }
+  // an open dialog holds the focus: it cannot sit on anything behind it
+  document.addEventListener("focusin", (e) => {
+    if (!html.classList.contains("pad") || isBase()) return;
+    const top = layer();
+    if (!top.contains(e.target)) keepFocus();
+  });
+
   // a setting changes in place: left and right step its value
   function step(el, d) {
     if (el.tagName === "SELECT") {
@@ -143,6 +194,23 @@
       invoke("show_keyboard");
       return;
     }
+    // A on a wizard choice picks it and moves the dialog on: to the field that still needs typing, else to
+    // the next step
+    if (el.matches(".wz-choice, .wz-game")) {
+      // the step is found first: picking a game redraws the list and drops this row
+      const step = el.closest(".wz-step");
+      const next = document.getElementById("wz-next");
+      el.click();
+      setTimeout(() => {
+        const fields = [...step.querySelectorAll(".wz-fields:not([hidden]) input, .wz-fields:not([hidden]) button")].filter(shown);
+        const empty = fields.find((x) => x.matches("input") && !x.value);
+        if (el.matches("[data-game=install]")) return focus(fields.find((x) => x.matches("button")) || next);
+        if (el.matches("[data-game=locate]")) return focus(step.querySelector(".wz-game") || fields[0] || next);
+        if (empty) return focus(empty);
+        next.click();
+      }, 60);
+      return;
+    }
     if (el.classList.contains("acct-row")) {
       el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       return;
@@ -170,7 +238,10 @@
     }
     const b = document.getElementById("browser");
     if (b && !b.hidden) return closeBrowser(null);
+    if (open("dlg-bug")) return document.getElementById("bug-cancel").click();
     if (open("dlg-exit")) return document.getElementById("exit-cancel").click();
+    const stop = document.getElementById("busy-cancel");
+    if (open("phase-busy") && stop && !stop.hidden) return stop.click();
     if (document.body.classList.contains("signin-open")) return document.getElementById("select-cancel").click();
     const sheet = document.getElementById("sheet");
     if (sheet && !sheet.hidden) {
@@ -218,6 +289,9 @@
         return;
       }
       case "start": {
+        if (open("dlg-bug")) return document.getElementById("bug-send").click();
+        const wz = document.getElementById("sheet-wizard");
+        if (wz && !wz.hidden && layer() === document.getElementById("sheet") && !document.body.classList.contains("signin-open")) return document.getElementById("wz-next").click();
         const form = document.getElementById("phase-select");
         if (document.body.classList.contains("signin-open") && layer() === form) return form.requestSubmit();
         const play = document.getElementById("play");
@@ -270,11 +344,13 @@
   const sheetCard = () => [...document.querySelectorAll("#sheet > .card")].find((c) => !c.hidden && c.getClientRects().length);
   function context() {
     if (document.querySelector(".dd-list")) return "dialog";
+    if (open("dlg-bug")) return open("dlg-bug").classList.contains("sending") ? "bugSending" : "bug";
     if (open("dlg-exit")) return "exit";
-    if (open("phase-busy")) return "busy";
+    if (open("phase-busy")) return document.getElementById("busy-cancel")?.hidden ? "busy-wait" : "busy";
     if (open("phase-otp")) return "dialog";
     if (document.body.classList.contains("signin-open")) return "signin";
     const card = !document.getElementById("sheet").hidden && sheetCard();
+    if (card && (card.id === "sheet-portrait" || card.id === "sheet-wallpaper")) return "picker";
     if (card && card.id === "sheet-wizard") {
       const step = document.querySelector("#sheet-wizard .wz-step:not([hidden])")?.dataset.step;
       return "wizard-" + (step || "server");
@@ -287,26 +363,30 @@
     return view;
   }
   const SETS = {
+    picker: [["ud lr", "Choose"], ["a", "Pick"], ["b", "Done"]],
     menu: [["ud", "Choose"], ["a", "Open"], ["lb rb", "Section"], ["b", "Exit"]],
     accounts: [["ud", "Choose"], ["a", "Sign in"], ["x", "Actions"], ["y", "Add"], ["lb rb", "Section"], ["b", "Menu"]],
     settings: [["ud", "Choose"], ["lr", "Change"], ["y", "Default"], ["lb rb", "Section"], ["b", "Menu"]],
     addons: [["ud", "Choose"], ["a", "On / off"], ["x", "Actions"], ["lb rb", "Ashita / Windower"], ["b", "Menu"]],
     phone: [["lb rb", "Section"], ["b", "Menu"]],
     settingsList: [["ud", "Choose"], ["a", "Open"], ["b", "Menu"]],
-    "wizard-server": [["ud", "Choose"], ["a", "Next"], ["b", "Cancel"]],
-    "wizard-game": [["ud", "Choose"], ["a", "Next"], ["b", "Back"]],
+    "wizard-server": [["ud", "Choose"], ["a", "Select"], ["start", "Next"], ["b", "Cancel"]],
+    "wizard-game": [["ud", "Choose"], ["a", "Select"], ["start", "Next"], ["b", "Back"]],
     "wizard-signin": [["ud", "Choose"], ["a", "Type or toggle"], ["start", "Next"], ["b", "Back"]],
-    "wizard-mods": [["ud", "Choose"], ["a", "Next"], ["b", "Back"]],
-    "wizard-summary": [["ud", "Choose"], ["a", "Add account"], ["b", "Back"]],
+    "wizard-mods": [["ud", "Choose"], ["a", "Select"], ["start", "Next"], ["b", "Back"]],
+    "wizard-summary": [["ud", "Choose"], ["a", "Change"], ["start", "Add account"], ["b", "Back"]],
     busy: [["b", "Cancel"]],
+    "busy-wait": [],
+    bug: [["ud", "Choose"], ["a", "Select"], ["start", "Send"], ["b", "Cancel"]],
+    bugSending: [],
     exit: [["a", "Exit"], ["b", "Cancel"]],
     dialog: [["ud", "Choose"], ["a", "Select"], ["b", "Cancel"]],
   };
   let painted = "";
   // The buttons on screen carry the pad button that presses them, as in the handheld designs.
   const BTN = {
-    "exit-ok": "a", "wz-next": "a", play: "start",
-    "select-cancel": "b", "otp-cancel": "b", "exit-cancel": "b", "wz-cancel": "b", "wz-back": "b", "sign-out": "b",
+    "exit-ok": "a", "bug-send": "start", "bug-cancel": "b", "wz-next": "start", play: "start",
+    "busy-cancel": "b", "select-cancel": "b", "otp-cancel": "b", "exit-cancel": "b", "wz-cancel": "b", "wz-back": "b", "sign-out": "b",
   };
   function decorate() {
     for (const [id, role] of Object.entries(BTN)) {

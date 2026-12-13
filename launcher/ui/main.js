@@ -292,6 +292,11 @@ function render() {
   setShown($("#phase-otp"), !!(a && phase === "otp"));
   setShown($("#phase-busy"), !!(a && phase === "busy"));
   setShown($("#phase-ready"), !!(a && phase === "ready"));
+  if (phase === "busy") {
+    // the sign-in dialog goes at once, so it is never seen over the status dialog
+    document.body.classList.remove("signin-open");
+    $("#phase-select").classList.remove("leaving");
+  }
   if (a && phase === "select") renderSelect(a);
   if (a && phase === "otp") renderOtp(a);
   if (a && phase === "ready") $("#ready-line").textContent = readyLine;
@@ -426,7 +431,9 @@ function setError(msg) {
 
 async function refreshInstall(a) {
   if (!a || !a.game_path) return;
-  installs[a.game_path] = await invoke("install_info", { gamePath: a.game_path });
+  // what was read last time shows at once; the hash of the game's files is read in the background
+  const path = a.game_path;
+  installs[path] = await invoke("install_info", { gamePath: path });
   render();
   // may ask GitHub for main's runtime.json, so it fills in after
   runtimes[a.game_path] = await invoke("client_status", { gamePath: a.game_path }).catch(() => undefined);
@@ -457,6 +464,7 @@ async function pick(id) {
 
 // --- signing in and playing -------------------------------------------------------------------------
 function busy(title, line) {
+  allowCancel(false);
   phase = "busy";
   $("#busy-title").textContent = title;
   $("#busy-right").textContent = "";
@@ -464,6 +472,18 @@ function busy(title, line) {
   showUpdate(null);
   render();
 }
+
+// Stopping a game install: the download stops and what it wrote is deleted (install_game)
+function allowCancel(on) {
+  const b = $("#busy-cancel");
+  b.hidden = !on;
+  b.disabled = false;
+}
+$("#busy-cancel").addEventListener("click", () => {
+  $("#busy-cancel").disabled = true;
+  $("#busy-line").textContent = "Stopping and removing the files…";
+  invoke("install_cancel", { id: null });
+});
 
 // An update's two bars: files checked against the patch server's list, then files updated. null
 // goes back to the plain busy bar.
@@ -510,7 +530,9 @@ async function signIn(otp) {
     pending[a.id] = { password: pw.password || pending[a.id]?.password, second_password: pw.secondPassword || pending[a.id]?.second_password };
     await remember(a, done.saved);
     readyLine = "Signed in · " + (isProv(a) ? hook("readyNote", a, "") : a.server);
-    phase = "ready";
+    // the Play screen is skipped when signing in goes straight into the game; showing it for an
+    // instant would flash a second dialog over the status one
+    if (a.otp_required) phase = "ready";
     notify("signedIn", a);
   } catch (err) {
     phase = "select";
@@ -518,6 +540,9 @@ async function signIn(otp) {
   }
   $("#ask-password").value = "";
   $("#ask-second-password").value = "";
+  // signing in starts the game, without showing the ready screen; a one-time code account asks for a
+  // fresh code at Play
+  if (phase === "busy" && !a.otp_required) return play("");
   render();
   if (phase === "select") replay($("#phase-select"), "shake");
 }
@@ -594,7 +619,7 @@ listen("game-state", ({ payload }) => {
   } else if (payload.state === "running") {
     busy(payload.message, "The launcher steps aside while the game runs");
   } else if (payload.state === "exited") {
-    phase = "ready";
+    phase = "select";
     readyLine = payload.message;
     render();
     refreshInstall(a); // Play may have rebuilt the client
@@ -615,6 +640,7 @@ listen("game-state", ({ payload }) => {
 
 listen("update-progress", ({ payload }) => {
   if (phase !== "busy") return;
+  allowCancel(false);
   $("#busy-title").textContent = "Updating FINAL FANTASY XI";
   $("#busy-line").textContent = payload.message;
   barLabels("Checking files", "Updating files");
@@ -629,7 +655,12 @@ function barLabels(first, second) {
   b.textContent = second;
 }
 listen("install-progress", ({ payload: p }) => showSteps("Installing the client", p));
-listen("game-files-progress", ({ payload: p }) => showSteps("Installing FINAL FANTASY XI", p));
+listen("game-files-progress", ({ payload: p }) => {
+  const stopping = phase === "busy" && $("#busy-cancel").disabled;
+  showSteps("Installing FINAL FANTASY XI", p);
+  if (stopping) return;
+  allowCancel(true);
+});
 function showSteps(title, p) {
   if (phase !== "busy") busy(title, "");
   $("#busy-title").textContent = title;

@@ -381,6 +381,19 @@ body:not(.signin-open) #phase-select { display: none; }
 .dlg-label { font-weight: 700; font-size: 13px; }
 .dlg .ask { width: 100%; }
 .dlg .ask input { text-align: left; height: 40px; border-radius: 999px; padding: 0 14px; font: 15px var(--mono); }
+.dlg textarea, .bug-input {
+  width: 100%; box-sizing: border-box; background: #fffbe6; color: var(--pol-ink); border: 2px solid #9aa6ae;
+  border-radius: 12px; padding: 8px 12px; font: 14px var(--mono); resize: none;
+}
+.bug-input { height: 36px; border-radius: 999px; }
+.dlg textarea:focus, .bug-input:focus { outline: none; border-color: var(--pol-action); box-shadow: 0 0 0 4px rgba(71,102,169,.28); }
+.bug-list { list-style: none; margin: 0; padding: 6px 10px; max-height: 110px; overflow: auto; background: #fff; border: 1px solid #9aa6ae; border-radius: 8px; font: 12px var(--mono); }
+.bug-list li { display: flex; justify-content: space-between; gap: 12px; }
+.bug-list li span:last-child { color: var(--dim); }
+.bug-list:empty { display: none; }
+#bug-line.bad { color: #a3201a; font-weight: 700; }
+#bug-line.ok { color: #1d6b2c; font-weight: 700; }
+#dlg-bug { width: 500px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 4px; }
 .dlg .otp { justify-content: center; }
 .dlg .bar { height: 14px; border-radius: 7px; background: #222; border: 1px solid #111; }
@@ -863,3 +876,79 @@ html.pad .set-row:focus-within .switch { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #
 /* less air under the tab on the right-hand panels */
 #sheet-settings .card-head, #sheet-addons .card-head, #sheet-phone .card-head { padding: 0 20px; min-height: 12px; }
 #sheet-settings[data-level=list] #settings-nav { padding-top: 4px; }
+
+/* ---- the account wizard with a controller: big rows, one choice at a time ---- */
+html.pad .wizard-card { width: min(860px, 94vw); max-height: min(720px, calc(100vh - 110px)); }
+html.pad .wizard-card .wz-body { padding: 8px 30px 12px; }
+html.pad .wizard-card h2 { font-size: 26px; margin: 10px 0 12px; }
+html.pad .wizard-card .wz-help, html.pad .wizard-card .note { font-size: 16px; line-height: 1.45; }
+html.pad .wz-dot .t { font-size: 13px; }
+html.pad .wz-dot { pointer-events: none; }
+html.pad .wz-choices, html.pad .wz-choices.two { display: flex; flex-direction: column; gap: 10px; }
+html.pad .wz-choice, html.pad .wz-game {
+  min-height: 76px; padding: 12px 56px 12px 24px; border-radius: 14px; font-size: 20px; display: flex; flex-direction: column; justify-content: center; gap: 4px;
+  background: rgba(7,45,89,.07);
+}
+html.pad .wz-choice b { font-size: 21px; }
+html.pad .wz-choice span, html.pad .wz-game .found { font-size: 15px; }
+html.pad .wz-choice::after, html.pad .wz-game::after { display: none; }
+html.pad .wz-choice::before, html.pad .wz-game::before { display: none !important; }
+/* chosen: a tick only. The band belongs to the focus. */
+html.pad .wz-choice.on, html.pad .wz-game.on { padding-left: 24px; background: rgba(7,45,89,.07); }
+html.pad .wz-choice.on::after, html.pad .wz-game.on::after {
+  display: block; content: ""; position: absolute; right: 22px; left: auto; top: 50%; width: 22px; height: 12px; margin-top: -9px;
+  border: 0 solid #1b2a5e; border-width: 0 0 5px 5px; border-radius: 0; background: none; transform: rotate(-45deg);
+}
+html.pad .wz-choice:focus, html.pad .wz-game:focus, html.pad .wz-choice.pad-focus, html.pad .wz-game.pad-focus {
+  box-shadow: inset 0 0 0 3px #fff, 0 0 0 3px #4766a9; background: var(--pol-band);
+}
+/* a text field is a row: its name, and the value at the right; A opens the keyboard */
+html.pad .wz-field { display: flex; align-items: center; justify-content: space-between; gap: 20px; font-size: 19px; font-weight: 700; min-height: 64px; }
+html.pad .wz-field input, html.pad .wizard-card .ports input { width: 440px; height: 52px; font-size: 19px; padding: 0 22px; }
+html.pad .wz-field input:focus, html.pad .wizard-card .ports input:focus { border-color: #4766a9; box-shadow: 0 0 0 4px rgba(71,102,169,.4), 0 0 0 7px #fff; }
+html.pad .wz-field .dim { font-weight: 400; }
+/* a tick box is a switch row */
+html.pad .wz-check { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 64px; font-size: 18px; font-weight: 600; }
+html.pad .wz-check input {
+  appearance: none; -webkit-appearance: none; flex: none; order: 2; width: 64px; height: 36px; margin: 0; border-radius: 18px; background: #232832; position: relative;
+  transition: background var(--pol-base) var(--pol-out);
+}
+html.pad .wz-check input::after {
+  content: ""; position: absolute; top: 4px; left: 4px; width: 28px; height: 28px; border-radius: 50%; background: #fff;
+  transition: transform var(--pol-base) var(--pol-spring);
+}
+html.pad .wz-check input:checked { background: var(--pol-action); }
+html.pad .wz-check input:checked::after { transform: translateX(28px); }
+html.pad .wz-check input:focus { box-shadow: 0 0 0 3px #fff, 0 0 0 6px #4766a9; }
+html.pad .wizard-card .button { min-height: 52px; font-size: 19px; padding: 0 26px; }
+html.pad .wz-foot { padding: 14px 30px; gap: 12px; }
+html.pad #wz-cancel { display: none; }
+html.pad .wz-summary > div { min-height: 56px; font-size: 18px; }
+html.pad .wz-dat, html.pad .wz-games > * { min-height: 64px; }
+
+/* even padding on both sides of the wizard, with room for the scroll bar */
+.wizard-card .wz-head { padding: 0 18px 8px; }
+.wizard-card .wz-steps { padding: 0; }
+.wizard-card .wz-body { margin-right: 6px; }
+.wizard-card .wz-foot { padding-right: 18px; padding-left: 18px; }
+html.pad .wizard-card .wz-body { padding: 8px 24px 12px 28px; }
+html.pad .wizard-card .wz-foot { padding: 14px 28px; }
+html.pad .wz-field { flex-direction: row; text-align: left; }
+html.pad .wz-field input { flex: none; margin: 0; }
+html.pad .wz-check { margin: 0; }
+
+/* reordering lives in an account's cog menu, not in Edit */
+#edit-order { display: none !important; }
+
+/* the portrait and wallpaper pickers with a controller: the cursor is a ring round the picture and its name */
+html.pad .portrait-picker .choice, html.pad .wall-picker .choice { padding: 6px; border-radius: 12px; }
+html.pad .choice:focus .swatch, html.pad .choice.pad-focus .swatch {
+  transform: translateY(-3px) scale(1.06); border-color: #fff;
+  box-shadow: 0 0 0 4px #4766a9, 0 0 0 7px #fff, 0 10px 22px rgba(0,0,0,.4);
+}
+html.pad .choice:focus .name, html.pad .choice.pad-focus .name { color: var(--pol-ink); font-weight: 700; }
+html.pad .picker-card .card-head .done:focus, html.pad .picker-card .card-head .done.pad-focus {
+  box-shadow: 0 0 0 3px #fff, 0 0 0 6px #4766a9; border-radius: 999px;
+}
+
+#phase-select.leaving { display: none; }

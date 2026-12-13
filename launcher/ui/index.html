@@ -29,6 +29,7 @@
       <button id="addons-pill" class="pill">Addons</button>
       <button id="settings-pill" class="pill" hidden>Settings</button>
       <button id="phone-pill" class="pill" hidden>Phone</button>
+      <button id="bug-pill" class="pill">Report a bug</button>
       <button id="exit-pill" class="pill">Exit</button>
     </nav>
     <div class="window-controls">
@@ -103,6 +104,7 @@
         <div class="bar"><div id="update-bar"></div></div>
       </div>
       <span id="busy-line" class="dlg-sub"></span>
+      <div class="dlg-actions"><button type="button" id="busy-cancel" class="button" hidden>Cancel</button></div>
     </div>
 
     <div id="dlg-exit" class="dlg" hidden>
@@ -110,6 +112,19 @@
       <div class="dlg-sub">Close the launcher? The game keeps running if it is open.</div>
       <div class="dlg-actions"><button type="button" id="exit-cancel" class="button">Cancel</button><button type="button" id="exit-ok" class="button primary">Exit</button></div>
     </div>
+
+    <form id="dlg-bug" class="dlg" hidden>
+      <div class="dlg-title">Report a bug</div>
+      <label class="dlg-label" for="bug-what">What happened?</label>
+      <textarea id="bug-what" rows="4" maxlength="5000" placeholder="What you did, what you expected, what went wrong."></textarea>
+      <label class="dlg-label" for="bug-contact">Contact (optional)</label>
+      <input id="bug-contact" class="bug-input" maxlength="150" autocomplete="off" placeholder="An email or Discord name, if you want an answer">
+      <label class="wz-check"><input type="checkbox" id="bug-files" checked> Send these files, with passwords and tokens removed:</label>
+      <ul id="bug-list" class="bug-list"></ul>
+      <div id="bug-bar" class="bar" hidden><div class="indeterminate"></div></div>
+      <div id="bug-line" class="dlg-sub" role="status"></div>
+      <div class="dlg-actions"><button type="button" id="bug-cancel" class="button">Cancel</button><button type="submit" id="bug-send" class="button primary">Send</button></div>
+    </form>
 
     <div id="phase-ready" class="play-screen" hidden>
       <div class="play-body">
@@ -134,8 +149,8 @@
     <button data-op="edit" role="menuitem">Edit account…</button>
     <button data-op="portrait" role="menuitem">Change portrait…</button>
     <div class="menu-rule"></div>
-    <button data-op="earlier" role="menuitem">Move left</button>
-    <button data-op="later" role="menuitem">Move right</button>
+    <button data-op="earlier" role="menuitem">Move up</button>
+    <button data-op="later" role="menuitem">Move down</button>
     <div class="menu-rule"></div>
     <button data-op="delete" role="menuitem" class="danger">Delete…</button>
   </div>
@@ -368,6 +383,7 @@
   <script src="settings-data.js"></script>
   <script src="provider.js"></script>
   <script src="main.js"></script>
+  <script src="bugreport.js"></script>
   <script src="wizard.js"></script>
 </body>
 </html>

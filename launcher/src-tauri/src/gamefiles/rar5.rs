@@ -367,6 +367,9 @@ impl<'a> Pieces<'a> {
 impl Read for Pieces<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         loop {
+            if crate::installs::CANCEL.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(std::io::Error::other(super::STOPPED));
+            }
             if let Some(cur) = self.cur.as_mut() {
                 let n = cur.read(buf)?;
                 if n > 0 || buf.is_empty() {

@@ -47,8 +47,12 @@
     const a = el.getBoundingClientRect();
     const b = sc.getBoundingClientRect();
     const base = runs.get(sc)?.raf ? runs.get(sc).to : sc.scrollTop;
-    if (a.top < b.top + margin) glide(sc, base - (b.top + margin - a.top));
-    else if (a.bottom > b.bottom - margin) glide(sc, base + (a.bottom - (b.bottom - margin)));
+    // where the element will sit once a glide under way has landed
+    const left = base - sc.scrollTop;
+    const top = a.top - left;
+    const bottom = a.bottom - left;
+    if (top < b.top + margin) glide(sc, base - (b.top + margin - top));
+    else if (bottom > b.bottom - margin) glide(sc, base + (bottom - (b.bottom - margin)));
   };
 
   document.addEventListener(
