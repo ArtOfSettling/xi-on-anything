@@ -115,11 +115,10 @@ enum {
 
 typedef struct Pick {
 	uint32_t inst, env;
-	float world[16], inv[16], wvp[16];
+	float world[16], inv[16];
 	uint32_t light
 		[GFX_WORLD_LIGHTS]; /* pool entries (D3DLIGHT8 at +8), 0 none */
 	uint32_t flags; /* GFX_WORLD_NORMALIZE */
-	uint8_t has_wvp;
 } Pick;
 
 typedef struct List {
@@ -372,7 +371,7 @@ static struct zone_tex_slot g_ztex[ZTEX_SLOTS];
 static uint32_t g_zm_zone_key;
 static uint32_t g_batch_no = 1;
 static uint32_t g_pick_batch;
-static float g_pick_view[16], g_pick_proj[16], g_pick_vp[16];
+static float g_pick_vp[16];
 static int g_pick_vp_ok;
 
 static void zone_cache_clear(void)
@@ -942,14 +941,16 @@ static void slot_lights(uint32_t inst, uint32_t list, int deferred,
 
 static void pick_vp_load(uint32_t mgr)
 {
+	float view[16], proj[16];
+
 	g_pick_vp_ok = 0;
 	if (!mgr)
 		return;
-	read_mat(g_pick_view, mgr + MGR_VIEW);
-	read_mat(g_pick_proj, mgr + MGR_PROJ);
-	if (g_pick_proj[0] != 0.0f && g_pick_proj[5] != 0.0f &&
-	    (g_pick_proj[11] != 0.0f || g_pick_proj[15] != 0.0f)) {
-		mat_mul(g_pick_vp, g_pick_view, g_pick_proj);
+	read_mat(view, mgr + MGR_VIEW);
+	read_mat(proj, mgr + MGR_PROJ);
+	if (proj[0] != 0.0f && proj[5] != 0.0f &&
+	    (proj[11] != 0.0f || proj[15] != 0.0f)) {
+		mat_mul(g_pick_vp, view, proj);
 		g_pick_vp_ok = 1;
 	}
 }
@@ -1044,7 +1045,6 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 	if (!n)
 		return 0;
 	p.inst = inst, p.env = rd32(inst + INST_ENV), p.flags = 0;
-	p.has_wvp = 0;
 	read_mat(p.world, inst + INST_WORLD);
 	read_mat(p.inv, inst + INST_INV);
 	if (moving) {
@@ -1057,11 +1057,11 @@ uint32_t scene_zone_pick(uint32_t inst, uint32_t model, uint32_t lights,
 	float pl[6][4], apl[6][3];
 	int do_cull = g_cull && !moving && g_pick_vp_ok;
 
-	if (g_pick_vp_ok) {
-		mat_mul(p.wvp, p.world, g_pick_vp);
-		p.has_wvp = 1;
-		if (do_cull)
-			frustum_planes(p.wvp, pl, apl);
+	if (do_cull) {
+		float wvp[16];
+
+		mat_mul(wvp, p.world, g_pick_vp);
+		frustum_planes(wvp, pl, apl);
 	}
 	for (uint32_t i = 0; i < n; ++i) {
 		const struct zone_sub *sub = &subs[i];
@@ -2298,15 +2298,10 @@ static void flush(void)
 		g_lights =
 			(GfxWorldLight *)malloc(g_caplights * sizeof *g_lights);
 	}
-	float f_view[16], f_proj[16], vp_mat[16];
+	float f_view[16], f_proj[16];
 
 	read_mat(f_view, mgr + MGR_VIEW);
 	read_mat(f_proj, mgr + MGR_PROJ);
-	int same_vp = g_pick_vp_ok && mat_eq(f_view, g_pick_view) &&
-		      mat_eq(f_proj, g_pick_proj);
-
-	if (!same_vp)
-		mat_mul(vp_mat, f_view, f_proj);
 	static EnvLight envs[64];
 	uint32_t nenvs = 0, nlights = 0, seen[256];
 	for (uint32_t i = 0; i < g_npicks; ++i) {
@@ -2321,10 +2316,6 @@ static void flush(void)
 			env_light(ne, p->env, mgr);
 			e = ne;
 		}
-		if (same_vp && p->has_wvp)
-			memcpy(w->wvp, p->wvp, sizeof(w->wvp));
-		else
-			mat_mul(w->wvp, p->world, vp_mat);
 		memcpy(w->world, p->world, sizeof(w->world));
 		memcpy(w->world_inv, p->inv, sizeof w->world_inv);
 		memcpy(w->sun_dir, e->sun_dir, sizeof w->sun_dir),
@@ -2357,6 +2348,7 @@ static void flush(void)
 	memset(&f, 0, sizeof f);
 	memcpy(f.view, f_view, sizeof f_view);
 	memcpy(f.proj, f_proj, sizeof f_proj);
+	mat_mul(f.view_proj, f_view, f_proj);
 	memcpy(f.vp, vp, sizeof vp);
 	f.pixel[0] = gvp[2] ? 1.0f / (float)gvp[2] : 0.0f,
 	f.pixel[1] = gvp[3] ? 1.0f / (float)gvp[3] : 0.0f;
@@ -2390,9 +2382,7 @@ static void flush(void)
 		gfx_chars_draw(
 			&cf); /* characters after the zone, as the game does */
 	if (total || (have_chars && cf.nitem))
-		d3d8_world_scene(
-			f_view, f_proj,
-			vp); /* the effects' scene: the game's draws in view */
+		d3d8_world_scene(f_view, f_proj, vp, total);
 	++g_count.flushes;
 done:
 	/*

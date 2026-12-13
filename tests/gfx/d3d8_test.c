@@ -16,6 +16,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <SDL3/SDL.h>
+#endif
+
 #include "../../runtime/portable/winapi/d3d8.h"
 #include "gfx.h"
 #include "gthread.h"
@@ -140,6 +144,46 @@ typedef struct {
 	uint32_t c;
 	float u, v;
 } UiVert;
+
+/* The zone-in veil on Vulkan and Metal marks the chosen world target. */
+static void test_world_target(void)
+{
+#if !defined(_WIN32) && !defined(FFXI_ANDROID_VULKAN)
+	const float view[16] = {
+		1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1
+	};
+	const float proj[16] = { 1, 0, 0, 0, 0, 1, 0,	  0,
+				 0, 0, 1, 1, 0, 0, -0.5f, 0 };
+	const uint32_t vp[6] = { 0, 0, W, H, 0, 0x3f800000 };
+	float veil = gfx_fx_get("scene_veil");
+	uint32_t tex, surf;
+
+	if (!gfx_world_supported())
+		return;
+	call(g_dev, D_CreateTexture, 7, W, H, 1, 1, 21, 0, g_out);
+	tex = rd32(g_out);
+	call(tex, T_GetSurfaceLevel, 2, 0, g_out);
+	surf = rd32(g_out);
+	/* One zone batch, then more character batches on a scratch target. */
+	clear(0xffffffff);
+	d3d8_world_scene(view, proj, vp, 1);
+	call(g_dev, D_SetRenderTarget, 2, surf, g_ds);
+	clear(0);
+	d3d8_world_scene(view, proj, vp, 0);
+	d3d8_world_scene(view, proj, vp, 0);
+	call(g_dev, D_SetRenderTarget, 2, g_bb, g_ds);
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+
+	gfx_fx_set("scene_veil", 0);
+	clear(0xffffffff);
+	d3d8_world_scene(view, proj, vp, 1);
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	CHECK(pixel(16, 16) == 0, "veil missed the zone: %06x", pixel(16, 16));
+	gfx_fx_set("scene_veil", veil);
+	call(surf, S_Release, 0);
+	call(tex, D_Release, 0);
+#endif
+}
 
 static void test_clear_and_lock(void)
 {
@@ -978,6 +1022,14 @@ static void test_disintegrate(void)
 
 int main(void)
 {
+#if defined(__linux__) && !defined(__ANDROID__)
+	/* SDL loads Vulkan through its video driver even without a window. */
+	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+	if (!SDL_Init(SDL_INIT_VIDEO)) {
+		printf("no video driver: %s\n", SDL_GetError());
+		return 1;
+	}
+#endif
 	if (!gwin_init()) {
 		printf("cannot reserve the guest window\n");
 		return 1;
@@ -1030,6 +1082,7 @@ int main(void)
 	test_water_layers(0);
 	gfx_fx_set("fix_ps2", ps2);
 	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	test_world_target();
 	printf(g_fails ? "d3d8_test: %d failed\n" : "d3d8_test: ok\n", g_fails);
 	return g_fails != 0;
 }

@@ -8511,9 +8511,9 @@ int gfx_rt_supported(void)
  */
 static const char WORLD_GLSL[] =
 	"#define sat(x) clamp(x, 0.0, 1.0)\n"
-	"layout(std140, set = 0, binding = 0) uniform WF { mat4 vp; vec4 params; vec4 pbr_env; vec4 pbr_cam; } F;\n" /* params: alpha ref 0..255, pixel-centre fixup; pbr_env: water_y, has_water_y, time, hdr; pbr_cam: cam xyz, global */
+	"layout(std140, set = 0, binding = 0) uniform WF { mat4 vp; vec4 params; vec4 pbr_env; vec4 pbr_cam; } F;\n" /* params: alpha ref 0..255, pixel-centre fixup, tone map; pbr_env: water_y, has_water_y, time, PBR; pbr_cam: cam xyz, global */
 	"struct WL { vec4 pos, diffuse, ambient, att; };\n"
-	"struct WI { mat4 wvp, world, world_inv; vec4 sun_dir, sun_col, sun2_dir, sun2_col, ambient, fog, fog_col; ivec4 light; };\n"
+	"struct WI { mat4 world, world_inv; vec4 sun_dir, sun_col, sun2_dir, sun2_col, ambient, fog, fog_col; ivec4 light; };\n"
 	"layout(std430, set = 0, binding = 1) readonly buffer WIB { WI I[]; };\n"
 	"layout(std430, set = 0, binding = 2) readonly buffer WLB { WL L[]; };\n"
 	"layout(push_constant) uniform WD { uint inst, flags, tex_id, samp_id, pbr_ids, pbr_flags, pbr_pack, pbr_orig; vec4 pbr_ext; vec4 pbr_em; } D;\n" WFX_GLSL
@@ -8593,7 +8593,14 @@ static const char WORLD_GLSL[] =
 	"  vec4 wp = I[D.inst].world * vec4(pos, 1.0);\n"
 	"  vec3 n = (vec4(nrm, 0.0) * I[D.inst].world_inv).xyz;\n"
 	"  if ((D.flags & 32u) != 0u) n = normalize(n);\n"
-	"  gl_Position = I[D.inst].wvp * vec4(pos, 1.0);\n"
+	/*
+	 * Rotated terrain tiles miss their shared grid lines by up to
+	 * 0.00023 units in Qufim. Join them before the common projection.
+	 */
+	"  vec3 grid = round(wp.xyz);\n"
+	"  bvec3 edge = lessThan(abs(wp.xyz - grid), vec3(0.0005));\n"
+	"  wp.xyz = mix(wp.xyz, grid, edge);\n"
+	"  gl_Position = F.vp * wp;\n"
 	"  o_z = gl_Position.w;\n"
 	"  gl_Position.x += gl_Position.w * F.params.y;\n" /* D3D's pixel centres, as the generated functions' fixup */
 	"  gl_Position.y -= gl_Position.w * F.params.z;\n"
@@ -8796,7 +8803,13 @@ static const char WORLD_GLSL[] =
 	"#elif W_PIXEL || W_AO\n"
 	"  c = sat(c + sun);\n"
 	"#endif\n"
-	"  vec4 o = vec4(sat(2.0 * tx.rgb * c), oa);\n" /* MODULATE2X, MODULATE4X */
+	/* Keep texture detail above white. HDR has its own tone map. */
+	"  vec3 rgb = 2.0 * tx.rgb * c;\n"
+	"  if (F.params.w == 0.0) {\n"
+	"    vec3 hi = max(rgb - 0.75, 0.0);\n"
+	"    rgb = min(rgb, 0.75) + hi / (1.0 + 4.0 * hi);\n"
+	"  }\n"
+	"  vec4 o = vec4(rgb, oa);\n"
 	"#if W_PBR && W_PIXEL && W_BINDLESS\n"
 	"  if (pbr_on) {\n"
 	"    vec3 Nn = normalize(N), V = normalize(F.pbr_cam.xyz - i_wpos);\n"
@@ -13340,9 +13353,11 @@ static int world_draw(const GfxWorldFrame *f)
 	int has_wy = g_pbr.has_water_y || g_pbr.zone_water_has ||
 		     g_pbr.auto_water_has;
 
-	gfx_mat_mul(fu.vp, f->view, f->proj);
+	memcpy(fu.vp, f->view_proj, sizeof(fu.vp));
 	fu.params[0] = f->alpha_ref, fu.params[1] = f->pixel[0],
-	fu.params[2] = f->pixel[1], fu.params[3] = 0.0f;
+	fu.params[2] = f->pixel[1];
+	fu.params[3] = g_rt->vf == VK_FORMAT_R16G16B16A16_SFLOAT &&
+		       g_fxs.tonemap > 0.0f;
 	fu.pbr_env[0] = g_pbr.has_water_y    ? g_pbr.water_y :
 			g_pbr.zone_water_has ? g_pbr.zone_water_y :
 					       g_pbr.auto_water_y;
@@ -13395,7 +13410,6 @@ static int world_draw(const GfxWorldFrame *f)
 
 			memcpy(id_inst.world, idm, 64);
 			memcpy(id_inst.world_inv, idm, 64);
-			memcpy(id_inst.wvp, fu.vp, 64);
 			memcpy(dst + (size_t)slot * sizeof(GfxWorldInst),
 			       &id_inst, sizeof(id_inst));
 			slot++;
@@ -13406,7 +13420,6 @@ static int world_draw(const GfxWorldFrame *f)
 			GfxWorldInst wi = *src;
 
 			gfx_mat_mul(wi.world, ov->local, src->world);
-			gfx_mat_mul(wi.wvp, ov->local, src->wvp);
 			if (!gfx_mat_inverse(wi.world_inv, wi.world))
 				memcpy(wi.world_inv, src->world_inv, 64);
 			memcpy(dst + (size_t)slot * sizeof(GfxWorldInst), &wi,

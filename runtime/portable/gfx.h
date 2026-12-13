@@ -543,7 +543,6 @@ typedef struct GfxWorldLight {
 	float att[4]; /* attenuation 0, 1, 2 */
 } GfxWorldLight;
 typedef struct GfxWorldInst {
-	float wvp[16]; /* world x view x projection, multiplied as d3d8.c does for the game's draws */
 	float world[16];
 	float world_inv[16];
 	float sun_dir[4]; /* toward the light; w = 1 when there is one */
@@ -569,6 +568,8 @@ typedef struct GfxWorldItem {
 } GfxWorldItem;
 typedef struct GfxWorldFrame {
 	float view[16], proj[16];
+	/* Project shared edges with the same matrix for every instance. */
+	float view_proj[16];
 	uint32_t vp[6]; /* D3DVIEWPORT8 */
 	float pixel[2]; /* 1 / the viewport's width and height in the game's pixels: D3D's pixel centres (the
                             * generated functions' position fixup, gfx_msl.c) */
