@@ -30,8 +30,9 @@
 
   function fill(el, text, title) {
     const long = text.length > SHORT || text.split("\n").length > 3;
-    el.querySelector(".toast-title").textContent = title || "";
-    el.querySelector(".toast-title").hidden = !title;
+    const t = el.querySelector(".toast-title");
+    t.textContent = title || (el.classList.contains("error") ? "Something went wrong" : el.classList.contains("ok") ? "Done" : "Note");
+    t.hidden = false;
     el.querySelector(".toast-text").textContent = long ? text.slice(0, SHORT).split("\n").slice(0, 3).join("\n").trimEnd() + "…" : text;
     const more = el.querySelector(".toast-more");
     more.hidden = !long;

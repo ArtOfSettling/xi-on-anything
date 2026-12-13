@@ -1,7 +1,9 @@
 // The window with a controller (deck.rs sends its buttons as `pad` events): the d-pad or stick moves
 // the focus to the nearest control that way, A presses it (a text field gets Steam's on-screen
 // keyboard), B goes back (closes the browser, the sheet, the provider's panel), LB and RB step through
-// the title row's buttons, Start plays. The arrow keys move the same way when no text field has the
+// the menu (the Settings sections inside Settings), X edits, Y adds (resets a setting in Settings),
+// Start plays or signs in. Left and right also cross between the menu and the panel, and the prompt
+// bar at the bottom shows the buttons of the pad in hand. The arrow keys move the same way when no text field has the
 // focus. On a Steam Deck in Game Mode the window is the whole screen and folders are picked with
 // the browser here (pickFolder), not the system's dialog.
 (() => {
@@ -29,9 +31,18 @@
     return st.visibility !== "hidden" && st.display !== "none" && st.pointerEvents !== "none";
   };
   // the layer on top: the folder browser, a sheet, else the whole window
+  const open = (id) => {
+    const e = document.getElementById(id);
+    return e && !e.hidden && e.getClientRects().length ? e : null;
+  };
   const layer = () => {
+    const dd = document.querySelector(".dd-list");
+    if (dd) return dd;
     const b = document.getElementById("browser");
     if (b && !b.hidden) return b;
+    const d = open("dlg-exit") || open("phase-otp") || open("phase-busy") ||
+      (document.body.classList.contains("signin-open") && open("phase-select"));
+    if (d) return d;
     const sheet = document.getElementById("sheet");
     if (sheet && !sheet.hidden) return sheet;
     return document.body;
@@ -46,19 +57,40 @@
     if (marked) marked.classList.remove("pad-focus");
     (marked = el).classList.add("pad-focus");
     el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (window.smoothScrollIntoView) window.smoothScrollIntoView(el);
+    else el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // the account list: the focused row is the selected one, so Sign in acts on what shows
+    if (el.matches(".acct-row:not(.on)")) el.click();
   }
 
   // the nearest control the way dir goes: the gap to it that way, plus four times the gap across (none
   // when the two overlap across), so a wide field straight below beats a small box off to the side
+  const inMenu = (el) => !!el && !!el.closest(".pills");
+  const menuPill = () => document.querySelector(".pills .pill.on") || document.querySelector(".pills .pill");
+  const panelStart = () => {
+    const all = targets().filter((e) => !inMenu(e));
+    return all.find((e) => e.matches(".acct-row.on")) || all[0];
+  };
+  const isBase = () => layer() === document.body || layer() === document.getElementById("sheet");
   function move(dir) {
+    const base = isBase();
     const all = targets();
     const cur = document.activeElement;
-    if (!cur || cur === document.body || !all.includes(cur)) {
+    if (!cur || cur === document.body || (!all.includes(cur) && !inMenu(cur))) {
       const play = document.getElementById("play");
-      focus(all.includes(play) ? play : all[0]);
+      focus(all.includes(play) ? play : base ? panelStart() || menuPill() : all[0]);
       return;
     }
+    // the menu and the panel are two zones: right enters the panel, left comes back
+    if (base && inMenu(cur)) {
+      if (dir === "right") return focus(panelStart() || cur);
+      if (dir === "left") return;
+      const ps = [...document.querySelectorAll(".pills .pill")].filter(shown);
+      const next = ps[ps.indexOf(cur) + (dir === "down" ? 1 : -1)];
+      if (next) focus(next);
+      return;
+    }
+    if (!all.includes(cur)) return;
     const a = cur.getBoundingClientRect();
     const vertical = dir === "up" || dir === "down";
     let best = null, score = Infinity;
@@ -76,6 +108,31 @@
       if (s < score) (score = s), (best = el);
     }
     if (best) focus(best);
+    else if (base && dir === "left") focus(menuPill());
+  }
+
+  // a setting changes in place: left and right step its value
+  function step(el, d) {
+    if (el.tagName === "SELECT") {
+      const i = Math.max(0, Math.min(el.options.length - 1, el.selectedIndex + d));
+      if (i !== el.selectedIndex) {
+        el.selectedIndex = i;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    } else if (el.type === "range" || el.type === "number") {
+      d > 0 ? el.stepUp() : el.stepDown();
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (el.type === "checkbox" && el.checked !== d > 0) {
+      el.click();
+    }
+  }
+  function lateral(dir) {
+    const el = document.activeElement;
+    if (el && el.closest && el.closest(".set-row") && el.matches(".dd, select, input[type=range], input[type=number], input[type=checkbox]")) {
+      return step(el.matches(".dd") ? el.previousElementSibling : el, dir === "right" ? 1 : -1);
+    }
+    move(dir);
   }
 
   function press() {
@@ -103,50 +160,151 @@
   }
 
   function back() {
-    const b = document.getElementById("browser");
-    if (b && !b.hidden) return closeBrowser(null);
-    const sheet = document.getElementById("sheet");
-    if (sheet && !sheet.hidden) {
+    if (document.querySelector(".dd-list")) {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       return;
     }
-    if (typeof PROV !== "undefined") PROV.hooks.padBack?.();
+    const b = document.getElementById("browser");
+    if (b && !b.hidden) return closeBrowser(null);
+    if (open("dlg-exit")) return document.getElementById("exit-cancel").click();
+    if (document.body.classList.contains("signin-open")) return document.getElementById("select-cancel").click();
+    const sheet = document.getElementById("sheet");
+    if (sheet && !sheet.hidden) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      requestAnimationFrame(() => focus(menuPill()));
+      return;
+    }
+    if (typeof PROV !== "undefined" && PROV.hooks.padBack) return PROV.hooks.padBack();
+    // home: the panel goes back to the menu, the menu to the exit question
+    if (inMenu(document.activeElement)) return document.getElementById("exit-pill").click();
+    focus(menuPill());
   }
 
-  // LB / RB: the title row's buttons in turn
+  // LB / RB: the next menu item, or in Settings the next section
   function pills(step) {
-    const ps = [...document.querySelectorAll(".pills .pill")].filter(shown);
-    if (!ps.length || layer() !== document.body) return;
-    const at = ps.indexOf(document.activeElement);
-    const next = ps[(at + step + ps.length) % ps.length];
+    if (!isBase()) return;
+    if (document.body.dataset.view === "settings" && document.getElementById("sheet-settings").dataset.level === "section") return window.settingsStep(step);
+    const order = ["accounts-pill", "addons-pill", "settings-pill"].map((i) => document.getElementById(i));
+    const at = Math.max(0, order.findIndex((p) => p.classList.contains("on")));
+    const next = order[(at + step + order.length) % order.length];
+    next.click();
     focus(next);
   }
 
   function handle(button) {
     html.classList.add("pad");
     switch (button) {
-      case "up": case "down": case "left": case "right": return move(button);
+      case "up": case "down": return move(button);
+      case "left": case "right": return lateral(button);
       case "a": return press();
       case "b": return back();
       case "lb": return pills(-1);
       case "rb": return pills(1);
+      case "x": {
+        const e = document.getElementById("acct-edit-btn");
+        if (document.body.dataset.view === "accounts" && layer() === document.body && e && shown(e)) e.click();
+        return;
+      }
       case "start": {
+        const form = document.getElementById("phase-select");
+        if (document.body.classList.contains("signin-open") && layer() === form) return form.requestSubmit();
         const play = document.getElementById("play");
         if (layer() === document.body && play && shown(play)) play.click();
         return;
       }
       case "y": {
-        if (typeof PROV !== "undefined") PROV.hooks.padY?.();
+        if (typeof PROV !== "undefined" && PROV.hooks.padY) return PROV.hooks.padY();
+        const row = document.activeElement?.closest?.(".set-row");
+        if (row) return row.querySelector(".set-reset")?.click();
+        const add = document.getElementById("acct-add");
+        if (document.body.dataset.view === "accounts" && layer() === document.body && add && shown(add)) add.click();
         return;
       }
     }
   }
 
+  /* --- the prompt bar: the buttons of the pad in hand ---------------------------------------------- */
+  let kind = "xbox";
+  const ring = (d, c) => `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" stroke="${c}" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const disc = (inner, color, bg) => `<span class="gl" style="color:${color || "#fff"};background:${bg || "#1b1f26"}">${inner}</span>`;
+  const cap = (t) => `<span class="gl cap">${t}</span>`;
+  // roles are places on the pad: a south, b east, x west, y north
+  const PS = {
+    a: ring("M3.5 3.5l9 9M12.5 3.5l-9 9", "#7ea8ff"),
+    b: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" stroke="#ff6b6b" fill="none" stroke-width="2.4"/></svg>',
+    x: ring("M3.5 3.5h9v9h-9z", "#f08cc8"),
+    y: ring("M8 2.5l6 10.5H2z", "#5fd6a0"),
+  };
+  const XB = { a: ["A", "#6ec24a"], b: ["B", "#e5473a"], x: ["X", "#3b8fe5"], y: ["Y", "#f0c230"] };
+  // the Switch names its buttons by place: A is the right one, B the bottom, X the top, Y the left
+  const SWF = { a: "A", b: "B", x: "Y", y: "X" };
+  const arrows = (d) => disc(`<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" fill="#fff"/></svg>`);
+  function glyph(role) {
+    if (XB[role]) {
+      if (kind === "ps") return disc(PS[role]);
+      if (kind === "switch") return disc(SWF[role], "#fff", "#2c3038");
+      const [l, c] = XB[role];
+      return disc(l, c);
+    }
+    const sh = { lb: { xbox: "LB", ps: "L1", switch: "L", deck: "L1" }, rb: { xbox: "RB", ps: "R1", switch: "R", deck: "R1" } };
+    if (sh[role]) return cap(sh[role][kind]);
+    if (role === "start") {
+      return kind === "ps" ? cap("OPTIONS") : kind === "switch" ? disc(ring("M8 2.5v11M2.5 8h11", "#fff")) : disc(ring("M2.5 4.5h11M2.5 8h11M2.5 11.5h11", "#fff"));
+    }
+    if (role === "ud") return arrows("M8 2.5l3 3.5H5zM8 13.5l3-3.5H5z");
+    if (role === "lr") return arrows("M2.5 8l3.5-3v6zM13.5 8l-3.5-3v6z");
+    return "";
+  }
+  const sheetCard = () => [...document.querySelectorAll("#sheet > .card")].find((c) => !c.hidden && c.getClientRects().length);
+  function context() {
+    if (open("dlg-exit") || open("phase-otp") || open("phase-busy")) return "dialog";
+    if (document.body.classList.contains("signin-open")) return "signin";
+    const card = !document.getElementById("sheet").hidden && sheetCard();
+    if (card && card.id === "sheet-wizard") return "wizard";
+    const br = document.getElementById("browser");
+    if (br && !br.hidden) return "dialog";
+    if (inMenu(document.activeElement)) return "menu";
+    return document.body.dataset.view || "accounts";
+  }
+  const SETS = {
+    menu: [["ud", "Choose"], ["a", "Open"], ["lb rb", "Section"], ["b", "Exit"]],
+    accounts: [["ud", "Choose"], ["a", "Select"], ["x", "Edit"], ["y", "Add"], ["lb rb", "Section"], ["b", "Menu"]],
+    settings: [["ud", "Choose"], ["lr", "Change"], ["y", "Default"], ["lb rb", "Section"], ["b", "Menu"]],
+    addons: [["ud", "Choose"], ["a", "Select"], ["lb rb", "Section"], ["b", "Menu"]],
+    phone: [["lb rb", "Section"], ["b", "Menu"]],
+    wizard: [["ud", "Choose"], ["a", "Select"], ["b", "Back"]],
+    signin: [["a", "Type"], ["ud", "Next field"], ["start", "Play"], ["b", "Cancel"]],
+    dialog: [["ud", "Choose"], ["a", "Select"], ["b", "Cancel"]],
+  };
+  let painted = "";
+  function paint() {
+    const bar = document.getElementById("prompts");
+    if (!bar || !html.classList.contains("pad")) return;
+    const ctx = context();
+    const key = kind + "|" + ctx;
+    if (key === painted) return;
+    painted = key;
+    bar.innerHTML = (SETS[ctx] || SETS.accounts)
+      .map(([roles, label]) => `<span class="pr"><span class="gs">${roles.split(" ").map(glyph).join("")}</span>${label}</span>`)
+      .join("");
+  }
+  new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ["class", "data-view"] });
+  document.addEventListener("focusin", paint);
+  document.addEventListener("click", () => setTimeout(paint, 0));
+
   listen("pad", (e) => {
     // the game has the controller while the launcher is hidden
     if (document.hidden || !document.hasFocus()) return;
-    handle(e.payload.button);
+    drive(e.payload.button, e.payload.kind);
   });
+  function drive(button, k) {
+    if (k && k !== kind) (kind = k), (painted = "");
+    // gilrs names buttons by place; the Switch's A is the right one, its East
+    if (kind === "switch" && (button === "a" || button === "b")) button = button === "a" ? "b" : "a";
+    handle(button);
+    paint();
+  }
+  window.__padFake = drive;
   document.addEventListener("keydown", (e) => {
     if (typing(document.activeElement)) return;
     const dir = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" }[e.key];
