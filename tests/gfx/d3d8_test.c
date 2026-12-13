@@ -15,6 +15,13 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef __linux__
+#include <SDL3/SDL.h>
+#endif
+#ifdef XI_HEADLESS_VK
+#include <stdlib.h>
+#include <unistd.h>
+#endif
 
 #include "../../runtime/portable/winapi/d3d8.h"
 #include "gfx.h"
@@ -1080,8 +1087,63 @@ static void test_shadow_retire(void)
 	gfx_buf_destroy(uv);
 }
 
+#ifdef XI_HEADLESS_VK
+static void test_capture(void)
+{
+	char path[] = "build/capture-XXXXXX";
+	int fd = mkstemp(path);
+	uint32_t w, h, fmt, serial;
+	int ok;
+
+	CHECK(fd >= 0, "create capture file");
+	if (fd < 0)
+		return;
+	close(fd);
+	serial = d3d8_capture_result(&w, &h, &fmt, &ok);
+	d3d8_capture(path);
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	CHECK(d3d8_capture_result(&w, &h, &fmt, &ok) == serial,
+	      "captured a skipped frame");
+
+	test_up_texture();
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	CHECK(d3d8_capture_result(&w, &h, &fmt, &ok) == serial + 1 && ok &&
+		      w == W && h == H && fmt == 22,
+	      "missing capture");
+	FILE *f = fopen(path, "rb");
+	uint32_t data[4 + W * H];
+
+	CHECK(f && fread(data, sizeof(data), 1, f) == 1 &&
+		      !memcmp(data, "XIF1", 4) &&
+		      (data[4 + 2 * W + 2] & 0xffffff) == 0xffff00,
+	      "wrong captured frame");
+	if (f)
+		fclose(f);
+	unlink(path);
+
+	clear(0xff123456);
+	CHECK(pixel(2, 2) == 0xffff00, "drawing continued after capture");
+	d3d8_capture(".");
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	clear(0xff336699);
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	CHECK(d3d8_capture_result(&w, &h, &fmt, &ok) == serial + 2 && !ok,
+	      "missing capture error");
+	clear(0xff123456);
+	CHECK(pixel(2, 2) == 0x336699, "drawing continued after failure");
+}
+#endif
+
 int main(void)
 {
+#ifdef __linux__
+	/* SDL loads Vulkan through its video driver even without a window. */
+	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+	if (!SDL_Init(SDL_INIT_VIDEO)) {
+		printf("no video driver: %s\n", SDL_GetError());
+		return 1;
+	}
+#endif
 	if (!gwin_init()) {
 		printf("cannot reserve the guest window\n");
 		return 1;
@@ -1112,6 +1174,12 @@ int main(void)
 	call(g_dev, D_GetDepthStencilSurface, 1, g_out);
 	g_ds = rd32(g_out);
 	CHECK(g_ds != 0, "the device's depth surface");
+
+#ifdef XI_HEADLESS_VK
+	test_capture();
+	printf("d3d8 headless capture: %d failed\n", g_fails);
+	return g_fails != 0;
+#endif
 
 	test_clear_and_lock();
 	test_up_texture();

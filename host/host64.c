@@ -1918,9 +1918,11 @@ static void present_hook(void)
 	fix_draw_distance();
 	lod_frame();
 	cull_prime_frame();
+#ifndef XI_HEADLESS_VK
 	gfx_cpu_enter(GFX_CPU_HOOK_SCENE);
 	scene_frame();
 	gfx_cpu_leave(GFX_CPU_HOOK_SCENE);
+#endif
 	kzpose_frame();
 	mathfast_frame();
 	kzdraw_frame();
@@ -2341,6 +2343,16 @@ int main(int argc, char **argv)
 	 * the executable's name, and guess.
 	 */
 	SDL_SetAppMetadata("FINAL FANTASY XI", NULL, XI_APP_ID);
+#ifdef XI_GFX_NULL
+	/* Keep window events and sizes without a display server. */
+	SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy",
+				SDL_HINT_OVERRIDE);
+#elif defined(XI_HEADLESS_VK)
+	SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen",
+				SDL_HINT_OVERRIDE);
+	/* Keep the capture request and its frame on the same thread. */
+	setenv("FFXI_D3D_WORKER", "0", 1);
+#endif
 #endif
 #if !defined(FFXI_UWP) && !defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
 	pref_migrate();
@@ -2680,6 +2692,11 @@ int main(int argc, char **argv)
 	const int private_pol = have_session && server_name;
 	if (!addon_harness && !have_session &&
 	    !(lsb.user && (lsb.password || lsb.login_token))) {
+#if defined(XI_GFX_NULL) || defined(XI_HEADLESS_VK)
+		fputs("Headless sign-in needs --user and FFXI_PASSWORD.\n",
+		      stderr);
+		return 2;
+#endif
 		/*
 		 * Nothing on the command line signs in, so show the sign-in
 		 * screen. Its window becomes the game's.
@@ -3133,7 +3150,10 @@ int main(int argc, char **argv)
 	ps2fix_setup();
 	texload_setup();
 	texcache_setup(data_dir);
+#ifndef XI_HEADLESS_VK
+	/* The scene renderer bypasses the D3D8 draw calls we skip. */
 	scene_setup();
+#endif
 	kzpose_setup();
 	mathfast_setup();
 	kzdraw_setup();
