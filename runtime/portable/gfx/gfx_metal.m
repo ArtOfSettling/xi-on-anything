@@ -13518,6 +13518,12 @@ static uint64_t mono_ns(void)
 	return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
 }
 
+/* The iOS SDK's headers leave these out of MTLDrawable; the objects have them. */
+@protocol XIShownDrawable <MTLDrawable>
+@property (nonatomic, readonly) CFTimeInterval presentedTime;
+- (void)addPresentedHandler:(void (^)(id<XIShownDrawable>))block;
+@end
+
 /*
  * Tells the host when the display shows this drawable: for frame pacing
  * (gfx_present_tag's frame) and for a frame trace. asked is mono_ns before
@@ -13538,7 +13544,8 @@ static void tell_shown(id<CAMetalDrawable> drawable, uint64_t asked)
 		return;
 	uint64_t called = mono_ns();
 
-	[drawable addPresentedHandler:^(id<MTLDrawable> d) {
+	[(id<XIShownDrawable>)drawable addPresentedHandler:^(
+					       id<XIShownDrawable> d) {
 		CFTimeInterval t = d.presentedTime;
 
 		if (t <= 0.0)
