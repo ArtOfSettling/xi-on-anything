@@ -1095,13 +1095,13 @@ function openAddInstall(after, back, kind) {
     ];
     $("#add-inst", body).innerHTML = `
       <div class="sheet-head"><h1>Add an install</h1>${back ? '<button class="chip" data-act="back">Back</button>' : '<button class="chip" data-act="cancel">Cancel</button>'}</div>
+      ${from && from !== "squareenix" ? `<label class="field"><span>Name <span class="dim">(optional)</span></span><input name="name" placeholder="e.g. the server's name" value="${esc(name)}"></label>` : ""}
       <h2 class="wz-q">Where is the game coming from?</h2>
       <div class="wz-choices">${choices.map(([k, t, s]) => `<button class="choice ${k === from ? "on" : ""}" data-from="${k}"><span class="title">${t}</span><span class="sub">${esc(s)}</span></button>`).join("")}</div>
       ${from === "mirror"
         ? `<label class="field"><span>Web address</span><input name="url" class="mono" type="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://example.com/client.zip" value="${esc(url)}"></label>
            <p class="note">The server's website gives it. A server that answers ranges lets a .zip carry on where it stopped; a listing always does.</p>`
         : ""}
-      ${from && from !== "squareenix" ? `<label class="field"><span>Name <span class="dim">(optional)</span></span><input name="name" placeholder="e.g. the server's name" value="${esc(name)}"></label>` : ""}
       ${from === "squareenix" ? `<p class="note">Needs ${gameDefs ? gb(gameDefs.needed_bytes) : "about 16 GB"} free${gameDefs?.free_bytes != null ? ` · ${gb(gameDefs.free_bytes)} free now` : ""}. Use Wi-Fi.</p>` : ""}
       <div class="sheet-actions">${
         from === "squareenix"
