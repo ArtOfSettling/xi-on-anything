@@ -745,7 +745,7 @@ function openEditor(id) {
           ${cfg.installs
             .map((i) => `<button class="choice ${samePath(d.game_path, i.path) ? "on" : ""}" data-inst="${esc(i.id)}"><span class="title">${esc(i.name)}</span><span class="sub">${esc(SOURCE_NAMES[i.source] || "")} · ${job?.id === i.id ? "installing now" : esc(versionLine(installs[i.path]))}</span></button>`)
             .join("")}
-          <button class="choice" data-act="add-inst"><span class="title">Add an install…</span><span class="sub">From Square Enix, ${where === "horizon" ? "HorizonXI, " : ""}a server's mirror, an SD card, a USB drive or the phone's storage</span></button>
+          <button class="choice" data-act="add-inst"><span class="title">Add an install…</span><span class="sub">From Square Enix, HorizonXI, a server's mirror, an SD card, a USB drive or the phone's storage</span></button>
         </div>`;
     },
     mods: () => {
@@ -839,7 +839,7 @@ function openEditor(id) {
         openAddInstall((inst) => {
           d.game_path = inst ? inst.path : "";
           reopen();
-        }, reopen, where)
+        }, reopen)
       );
       for (const i of cfg.installs) if (!installs[i.path]) refreshInstall(i.path).then(() => WZ[step][0] === "game" && $("#wz", body)?.isConnected && draw());
     }
@@ -1076,7 +1076,7 @@ function renderGame() {
 
 // Adding one: where it comes from, then what that needs. `after(inst)`, when given, is called once
 // the install is listed (being installed, or there): the account setup goes back to its step.
-function openAddInstall(after, back, kind) {
+function openAddInstall(after, back) {
   let from = null;
   let name = "", url = "";
   const body = openSheet(`<div id="add-inst"></div>`);
@@ -1084,7 +1084,7 @@ function openAddInstall(after, back, kind) {
     const hasSe = !!seInstall() || !!gameJob;
     const choices = [
       ...(hasSe ? [] : [["squareenix", "Square Enix", `The game as Square Enix ships it (${gameDefs ? gb(gameDefs.download_bytes) : "7.7 GB"} to download), kept up to date: for the official servers and most private ones`]]),
-      ...(kind === "horizon" ? [["horizon", "HorizonXI", `HorizonXI's own client and updates, downloaded by torrent (a 9.4 GB download, about 26 GB free while it installs). Use Wi-Fi.`]] : []),
+      ["horizon", "HorizonXI", `HorizonXI's own client and updates, downloaded by torrent (a 9.4 GB download, about 26 GB free while it installs). Use Wi-Fi.`],
       ["mirror", "A mirror", "A private server's client from a web address: a .zip, .tar or .tar.gz of the game's folder, or a folder of it served as a listing"],
       IOS
         ? ["device", "Files", "A FINAL FANTASY XI folder in Files (on this iPhone, iCloud Drive, a USB drive or card reader): copied into this app, where the game can read it"]
@@ -1122,7 +1122,7 @@ function openAddInstall(after, back, kind) {
       askFolder("Installer files", "The folder holding FFXIFullSetup_US.part1.exe and its parts.", gameDefs?.download_dir || "", (dir) => {
         installGame(dir);
         after ? after(null) : showTab("game");
-      }, () => openAddInstall(after, back, kind))
+      }, () => openAddInstall(after, back))
     );
     $('[data-act="go"]', body)?.addEventListener("click", async () => {
       keep();
