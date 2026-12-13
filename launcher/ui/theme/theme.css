@@ -780,3 +780,16 @@ body:not([data-view="addons"]):not([data-view="settings"]):not([data-view="phone
 .addon.skel:nth-child(2) { animation-delay: 30ms; } .addon.skel:nth-child(3) { animation-delay: 60ms; } .addon.skel:nth-child(4) { animation-delay: 90ms; } .addon.skel:nth-child(5) { animation-delay: 120ms; }
 @keyframes pol-skel { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel-bar { animation: none; } }
+
+/* Steam Deck: the handheld sizes from the design. Bigger prompt bar, rows and buttons for a 7-inch screen. */
+html[data-pad="deck"].pad .prompts { height: 72px; font-size: 19px; gap: 26px; }
+html[data-pad="deck"].pad .gl { width: 30px; height: 30px; }
+html[data-pad="deck"].pad .acct-row { min-height: 84px; }
+html[data-pad="deck"].pad .settings-nav .group { min-height: 70px; }
+html[data-pad="deck"].pad .set-row { min-height: 58px; }
+html[data-pad="deck"].pad .addon { min-height: 74px; }
+html[data-pad="deck"].pad .button { min-height: 48px; font-size: 19px; }
+html[data-pad="deck"].pad .pill { height: 50px; font-size: 21px; border-radius: 0 25px 25px 0; }
+html[data-pad="deck"].pad .set-ctl .dd { min-height: 42px; font-size: 19px; }
+html[data-pad="deck"].pad .addons-foot .button { font-size: 15px; white-space: nowrap; padding-left: 14px; padding-right: 14px; }
+html[data-pad="deck"].pad .addons-foot { gap: 8px; }

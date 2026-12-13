@@ -184,6 +184,12 @@
   function pills(step) {
     if (!isBase()) return;
     if (document.body.dataset.view === "settings" && document.getElementById("sheet-settings").dataset.level === "section") return window.settingsStep(step);
+    if (document.body.dataset.view === "addons" && !inMenu(document.activeElement)) {
+      const tabs = [...document.querySelectorAll("#sheet-addons [data-kind]")].filter((b) => !b.hidden);
+      const on = Math.max(0, tabs.findIndex((b) => b.classList.contains("on")));
+      tabs[(on + step + tabs.length) % tabs.length]?.click();
+      return;
+    }
     const order = ["accounts-pill", "addons-pill", "settings-pill"].map((i) => document.getElementById(i));
     const at = Math.max(0, order.findIndex((p) => p.classList.contains("on")));
     const next = order[(at + step + order.length) % order.length];
@@ -201,6 +207,8 @@
       case "lb": return pills(-1);
       case "rb": return pills(1);
       case "x": {
+        const cog = document.activeElement?.closest?.(".addon")?.querySelector(".addon-cog");
+        if (document.body.dataset.view === "addons" && cog) return cog.click();
         const e = document.getElementById("acct-edit-btn");
         if (document.body.dataset.view === "accounts" && layer() === document.body && e && shown(e)) e.click();
         return;
@@ -257,23 +265,37 @@
   }
   const sheetCard = () => [...document.querySelectorAll("#sheet > .card")].find((c) => !c.hidden && c.getClientRects().length);
   function context() {
-    if (open("dlg-exit") || open("phase-otp") || open("phase-busy")) return "dialog";
+    if (document.querySelector(".dd-list")) return "dialog";
+    if (open("dlg-exit")) return "exit";
+    if (open("phase-busy")) return "busy";
+    if (open("phase-otp")) return "dialog";
     if (document.body.classList.contains("signin-open")) return "signin";
     const card = !document.getElementById("sheet").hidden && sheetCard();
-    if (card && card.id === "sheet-wizard") return "wizard";
+    if (card && card.id === "sheet-wizard") {
+      const step = document.querySelector("#sheet-wizard .wz-step:not([hidden])")?.dataset.step;
+      return "wizard-" + (step || "server");
+    }
     const br = document.getElementById("browser");
     if (br && !br.hidden) return "dialog";
     if (inMenu(document.activeElement)) return "menu";
-    return document.body.dataset.view || "accounts";
+    const view = document.body.dataset.view || "accounts";
+    if (view === "settings" && document.getElementById("sheet-settings").dataset.level === "list") return "settingsList";
+    return view;
   }
   const SETS = {
     menu: [["ud", "Choose"], ["a", "Open"], ["lb rb", "Section"], ["b", "Exit"]],
     accounts: [["ud", "Choose"], ["a", "Select"], ["x", "Edit"], ["y", "Add"], ["lb rb", "Section"], ["b", "Menu"]],
     settings: [["ud", "Choose"], ["lr", "Change"], ["y", "Default"], ["lb rb", "Section"], ["b", "Menu"]],
-    addons: [["ud", "Choose"], ["a", "Select"], ["lb rb", "Section"], ["b", "Menu"]],
+    addons: [["ud", "Choose"], ["a", "On / off"], ["x", "Actions"], ["lb rb", "Ashita / Windower"], ["b", "Menu"]],
     phone: [["lb rb", "Section"], ["b", "Menu"]],
-    wizard: [["ud", "Choose"], ["a", "Select"], ["b", "Back"]],
-    signin: [["a", "Type"], ["ud", "Next field"], ["start", "Play"], ["b", "Cancel"]],
+    settingsList: [["ud", "Choose"], ["a", "Open"], ["b", "Menu"]],
+    "wizard-server": [["ud", "Choose"], ["a", "Next"], ["b", "Cancel"]],
+    "wizard-game": [["ud", "Choose"], ["a", "Next"], ["b", "Back"]],
+    "wizard-signin": [["ud", "Choose"], ["a", "Type or toggle"], ["start", "Next"], ["b", "Back"]],
+    "wizard-mods": [["ud", "Choose"], ["a", "Next"], ["b", "Back"]],
+    "wizard-summary": [["ud", "Choose"], ["a", "Add account"], ["b", "Back"]],
+    busy: [["b", "Cancel"]],
+    exit: [["a", "Exit"], ["b", "Cancel"]],
     dialog: [["ud", "Choose"], ["a", "Select"], ["b", "Cancel"]],
   };
   let painted = "";
@@ -298,7 +320,7 @@
     drive(e.payload.button, e.payload.kind);
   });
   function drive(button, k) {
-    if (k && k !== kind) (kind = k), (painted = "");
+    if (k && k !== kind) (kind = k), (painted = ""), (html.dataset.pad = k);
     // gilrs names buttons by place; the Switch's A is the right one, its East
     if (kind === "switch" && (button === "a" || button === "b")) button = button === "a" ? "b" : "a";
     handle(button);
