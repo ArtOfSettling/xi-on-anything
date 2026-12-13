@@ -336,17 +336,24 @@ void xi_keep_awake(int on)
 // only when the app is not on screen. Asking permission is cheap after the first time.
 void xi_notify_request(void)
 {
-    [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
-                                                                       completionHandler:^(BOOL granted, NSError *error){
-                                                                       }];
+	[UNUserNotificationCenter.currentNotificationCenter
+		requestAuthorizationWithOptions:UNAuthorizationOptionAlert |
+						UNAuthorizationOptionSound
+			      completionHandler:^(BOOL granted, NSError *error){
+			      }];
 }
 
 void xi_notify(const char *title, const char *body)
 {
-    UNMutableNotificationContent *c = [UNMutableNotificationContent new];
-    c.title = @(title);
-    c.body = @(body);
-    c.sound = UNNotificationSound.defaultSound;
-    UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:c trigger:nil];
-    [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:r withCompletionHandler:nil];
+	UNMutableNotificationContent *c = [UNMutableNotificationContent new];
+	c.title = @(title);
+	c.body = @(body);
+	c.sound = UNNotificationSound.defaultSound;
+	UNNotificationRequest *r = [UNNotificationRequest
+		requestWithIdentifier:NSUUID.UUID.UUIDString
+			      content:c
+			      trigger:nil];
+	[UNUserNotificationCenter.currentNotificationCenter
+		addNotificationRequest:r
+		 withCompletionHandler:nil];
 }
