@@ -16,14 +16,14 @@ const WZ_STEPS = [
 ];
 let draft = null; // the account being set up, a copy
 let draftIsNew = false;
-let editTab = null; // the provider's kind, lsb, or a preset (phoenix, cexi): kind lsb with that profile
+let editTab = null; // the provider's kind, lsb, or a preset (phoenix, cexi, horizon): kind lsb with that profile
 let wzStep = 0;
 let wzSeen = 0; // the furthest step reached: the step list jumps up to it (to any step when editing)
 let wzGameMode = "locate"; // the game step's choice: install | locate
 
 const tabOf = (a) => (a.kind === "lsb" && preset(a.profile) ? a.profile : a.kind);
 const kindLabel = (tab) =>
-  tab === PROV.kind ? PROV.label : ({ phoenix: "Phoenix XI", cexi: "CatsEyeXI", lsb: "A private server" })[tab];
+  tab === PROV.kind ? PROV.label : ({ phoenix: "Phoenix XI", cexi: "CatsEyeXI", horizon: "HorizonXI", lsb: "A private server" })[tab];
 const provTab = () => !!PROV.kind && editTab === PROV.kind;
 
 // The provider's fields join the steps once, from its templates (docs/provider.md).
@@ -210,10 +210,19 @@ function installLine(info) {
 }
 async function renderGameStep() {
   wizard.querySelectorAll("[data-game]").forEach((b) => b.classList.toggle("on", b.dataset.game === wzGameMode));
-  wizard.querySelectorAll("[data-for-game]").forEach((e) => (e.hidden = e.dataset.forGame !== wzGameMode));
+  // HorizonXI's own download replaces Square Enix's for its accounts
+  wizard.querySelectorAll("[data-for-game]").forEach(
+    (e) => (e.hidden = e.dataset.forGame !== wzGameMode || (e.dataset.forKind ? e.dataset.forKind !== editTab : e.dataset.forGame === "install" && editTab === "horizon"))
+  );
   const state = $("#wz-game-state");
   state.className = "wz-state";
   state.textContent = draft.game_path ? `Using: ${draft.game_path}` : "";
+  const horizon = editTab === "horizon";
+  $("#wz-install-title").textContent = horizon ? "Install from HorizonXI" : "Install from Square Enix";
+  if (wzGameMode === "install" && horizon) {
+    $("#wz-install-size").textContent = "Download HorizonXI's game files (about 9.4 GB, plus updates) and set them up.";
+    return;
+  }
   if (wzGameMode === "install") {
     const defs = await invoke("game_files_defaults");
     $("#wz-install-size").textContent = `Download the game from Square Enix (${(defs.download_bytes / 1e9).toFixed(1)} GB, about 15 GB once installed) and set it up.`;
@@ -310,6 +319,37 @@ async function installGameFiles(from) {
   if (failed) toast(failed, { kind: "error", key: "wizard" });
   if (stopped) toast("Install cancelled. The files were removed.", { key: "wizard" });
 }
+// HorizonXI's client (horizon.rs): its updates by torrent, one over the last. Brings its DATs folder
+// along as the account's overlay.
+async function installHorizon() {
+  const d = draft;
+  const was = phase;
+  let failed = "";
+  $("#sheet").hidden = true;
+  setError("");
+  busy("Installing HorizonXI", "");
+  allowCancel(true);
+  try {
+    const got = await invoke("install_horizon", { id: "horizonxi" });
+    d.game_path = got.game;
+    delete installs[d.game_path];
+    if (got.dats && !d.dats.includes(got.dats)) d.dats.unshift(got.dats);
+  } catch (err) {
+    failed = String(err);
+  }
+  const stopped = failed === "Stopped.";
+  if (stopped) failed = "";
+  phase = was;
+  render();
+  if (draft !== d) return;
+  openSheet("wizard");
+  wzGameMode = d.game_path ? "locate" : "install";
+  gamesListed = null;
+  wzGo(wzStep);
+  if (failed) toast(failed, { kind: "error", key: "wizard" });
+  if (stopped) toast("Install stopped. Start it again to carry on.", { key: "wizard" });
+}
+$("#wz-horizon").addEventListener("click", installHorizon);
 $("#wz-download").addEventListener("click", () => installGameFiles(null));
 $("#wz-from-installer").addEventListener("click", async () => {
   const dir = await pickFolder();

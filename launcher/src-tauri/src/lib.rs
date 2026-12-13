@@ -15,6 +15,8 @@ mod discord;
 mod game;
 mod gamefiles;
 mod gfx;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod horizon;
 mod installer;
 #[cfg(target_os = "ios")]
 mod ios_build;
@@ -540,6 +542,34 @@ async fn install_from_url(app: AppHandle, id: String, url: String) -> Result<Str
         }
     }
     result?
+}
+
+/// Installs or updates HorizonXI's client (horizon.rs) as install `id`. Progress goes out as
+/// game-files-progress, as the Square Enix install does. Returns { game, dats, version }.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+async fn install_horizon(app: AppHandle, id: String) -> Result<serde_json::Value, String> {
+    let dest = installs::dir_of(&id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _awake = Awake::new();
+        let mut report = |p: installer::Progress| {
+            let _ = app.emit("game-files-progress", p);
+        };
+        let got = horizon::install(&dest, &mut report)?;
+        Ok(serde_json::json!({
+            "game": got.game.to_string_lossy(),
+            "dats": got.dats.map(|d| d.to_string_lossy().into_owned()),
+            "version": got.version,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command]
+async fn install_horizon(_id: String) -> Result<serde_json::Value, String> {
+    Err("HorizonXI installs on a computer.".into())
 }
 
 /// Android's folder picker, then the folder copied in as install `id` (FolderCopy.kt). Returns at
@@ -1256,6 +1286,7 @@ pub fn run() {
             install_remove,
             install_locate,
             install_from_url,
+            install_horizon,
             install_from_device,
             signing_status,
             signing_import,

@@ -49,6 +49,10 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+librqbit = "9.1.0"
+tokio = { version = "1.54.2", features = ["time"] }
+
 [profile.release]
 codegen-units = 1
 lto = true

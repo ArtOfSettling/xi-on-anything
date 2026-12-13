@@ -32,6 +32,7 @@ const CEXI_WALL = "CatsEyeXI.jpeg";
 const PRESETS = {
   phoenix: { name: "Phoenix XI", server: "game.phoenix-xi.com", wall: DEFAULT_WALL, dats: "" },
   cexi: { name: "CatsEyeXI", server: "server.catseyexi.com", wall: CEXI_WALL, dats: "its launcher's Ashita/polplugins/DATs" },
+  horizon: { name: "HorizonXI", server: "play.horizonxi.com", wall: DEFAULT_WALL, dats: "polplugins/DATs in its Ashita folder; the launcher's install has it" },
 };
 const preset = (profile) => (profile && profile !== "none" ? PRESETS[profile] : null);
 // an account's wallpaper when it has chosen none: its server's, for a server the launcher knows
@@ -657,7 +658,7 @@ function barLabels(first, second) {
 listen("install-progress", ({ payload: p }) => showSteps("Installing the client", p));
 listen("game-files-progress", ({ payload: p }) => {
   const stopping = phase === "busy" && $("#busy-cancel").disabled;
-  showSteps("Installing FINAL FANTASY XI", p);
+  showSteps(/HorizonXI/.test(p.label) ? "Installing HorizonXI" : "Installing FINAL FANTASY XI", p);
   if (stopping) return;
   allowCancel(true);
 });
