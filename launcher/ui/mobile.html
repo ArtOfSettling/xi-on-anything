@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="mobile.css">
   <link rel="stylesheet" href="toast.css">
+  <link rel="stylesheet" href="mobile-theme/theme.css">
 </head>
 <!-- The launcher on a phone (Android: tauri.android.conf.json opens this page, not index.html). The
      same Rust commands as the desktop window, laid out for a phone: four tabs (Play, Game, Addons,
@@ -14,26 +15,18 @@
 <body>
   <!-- the account's wallpaper behind every tab, as the desktop window has it behind all -->
   <div class="wall"></div>
+  <canvas id="glow" aria-hidden="true"></canvas>
+  <div id="brand" aria-label="XI on Anything"><span class="logo-word">XI on Anything</span><span class="logo-rule"></span><span class="logo-tag">FINAL FANTASY XI</span></div>
+  <div id="panel-label">Play</div>
   <main id="tabs">
-    <!-- Play: the account, what is ready, and the one button -->
+    <!-- Play: the accounts; tapping one signs in -->
     <section id="tab-play" class="tab">
       <header class="top">
         <span class="brand">XI on Anything</span>
       </header>
-      <!-- the account: tap for the others -->
-      <button id="account-card" class="hero">
-        <span id="hero-portrait" class="portrait"></span>
-        <span class="hero-text">
-          <span id="hero-name" class="hero-name"></span>
-          <span id="hero-sub" class="hero-sub mono"></span>
-        </span>
-        <svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
-      </button>
-      <ul id="play-status" class="rows"></ul>
-      <div class="bottom">
-        <p id="play-line" class="line"></p>
-        <button id="play" class="primary big">Play</button>
-      </div>
+      <!-- the accounts: tap one to sign in and play -->
+      <p id="play-line" class="line"></p>
+      <ul id="play-accounts" class="rows accounts"></ul>
     </section>
 
     <!-- Game: getting the game, keeping it up to date, where it is -->
@@ -52,10 +45,10 @@
       </header>
       <!-- the desktop window's: a tab per kind, then what to show of it -->
       <div class="segmented" id="addon-kinds" style="margin-top:0">
-        <button data-kind="ashita">Ashita</button><button data-kind="windower">Windower</button><button data-kind="xi">XI on Anything</button>
+        <button data-kind="ashita">Ashita</button><button data-kind="windower">Windower</button>
       </div>
       <div class="chips" id="addon-show">
-        <button class="chip" data-show="installed">Installed</button><button class="chip" data-show="popular">Popular</button><button class="chip" data-show="all">All</button><button class="chip" data-show="updates">Updates</button>
+        <button class="chip" data-show="installed">Installed</button><button class="chip" data-show="all">All</button><button class="chip" data-show="updates">Updates</button>
       </div>
       <input id="addons-search" type="search" placeholder="Search addons" autocomplete="off">
       <p id="addons-note" class="note"></p>
@@ -93,6 +86,7 @@
     </div>
   </div>
 
+  <script src="mobile-theme/glow.js"></script>
   <script src="provider.js"></script>
   <script src="toast.js"></script>
   <script src="settings-data.js"></script>

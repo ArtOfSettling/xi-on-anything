@@ -1,6 +1,6 @@
 [package]
 name = "ffxi-launcher"
-version = "0.4.19"
+version = "0.4.20"
 description = "Signs in and runs the recompiled FINAL FANTASY XI (host64)"
 edition = "2021"
 publish = false
@@ -35,6 +35,7 @@ zip = { version = "8", default-features = false, features = ["deflate"] }
 gilrs = "0.11"
 msi = "0.8"
 miniz_oxide = "0.8"
+tauri-plugin-opener = "2"
 
 # Android: starting the game's activity (android_game.rs), through the VM Tauri's activity runs in
 [target.'cfg(target_os = "android")'.dependencies]

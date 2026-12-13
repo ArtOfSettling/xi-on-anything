@@ -97,14 +97,21 @@ function paintPortrait(el, a) {
 }
 
 // --- tabs -----------------------------------------------------------------------------------------------
+const TAB_TITLES = { play: "Play", game: "Installs", addons: "Addons", settings: "Settings" };
 function showTab(name) {
   tab = name;
+  document.body.dataset.tab = name;
   for (const t of ["play", "game", "addons", "settings"]) $("#tab-" + t).hidden = t !== name;
   const shown = $("#tab-" + name);
   shown.classList.remove("enter");
   void shown.offsetWidth;
   shown.classList.add("enter");
   document.querySelectorAll("#tabbar button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  const label = $("#panel-label");
+  label.textContent = TAB_TITLES[name];
+  label.classList.remove("swap");
+  void label.offsetWidth;
+  label.classList.add("swap");
   render();
   if (name === "addons" && !addonCat) loadAddons(false);
 }
@@ -142,46 +149,118 @@ function render() {
 
 // --- Play -----------------------------------------------------------------------------------------------
 function renderPlay() {
+  const list = $("#play-accounts");
+  list.innerHTML = "";
+  notify("render", account());
   const a = account();
-  const status = $("#play-status");
-  status.innerHTML = "";
-  notify("render", a);
-  if (!a) {
-    $("#hero-portrait").style.background = "var(--raised)";
-    $("#hero-portrait").textContent = "+";
-    $("#hero-name").textContent = "Add an account";
-    $("#hero-sub").textContent = PROV.kind ? `${PROV.label} or a private server` : "A private server";
-    $("#play").textContent = "Add an account";
-    $("#play-line").textContent = "";
-    return;
-  }
-  paintPortrait($("#hero-portrait"), a);
-  $("#hero-name").textContent = label(a);
-  $("#hero-sub").textContent = sub(a);
-
-  const info = installs[gamePath(a)];
-  const row = (state, title, subline, end = "") =>
-    `<li><span class="state ${state}"></span><span class="grow"><span class="title">${esc(title)}</span>${subline ? `<span class="sub">${esc(subline)}</span>` : ""}</span><span class="end">${esc(end)}</span></li>`;
-  let ready = false;
-  if (gameJob) status.insertAdjacentHTML("beforeend", row("warn", "Installing the game", gameJob.progress?.label || "Starting", "Game tab"));
-  else if (!info) status.insertAdjacentHTML("beforeend", row("", "Looking for the game", ""));
-  else if (!info.found) status.insertAdjacentHTML("beforeend", row("bad", "No game yet", job ? "Installing: see the Game tab" : "Add an install in the Game tab, then choose it for this account"));
-  else if (!info.supported)
-    status.insertAdjacentHTML("beforeend", row("warn", "Another game version", `This install is ${info.version || "?"}; this app knows game versions up to ${info.plays || "?"}: a newer app may play it`));
-  else {
-    ready = true;
-    status.insertAdjacentHTML("beforeend", row("ok", "Game ready", info.version ? "Version " + info.version : "", ""));
-  }
-  status.insertAdjacentHTML("beforeend", row("", kindName(a), isProv(a) ? hook("playLine", a, "") : a.server));
-  if (addonCat) {
-    const on = addonCat.addons.filter((x) => x.installed && x.enabled).length;
-    status.insertAdjacentHTML("beforeend", row("", on ? `${on} addon${on === 1 ? "" : "s"} on` : "No addons on", "", ""));
-  }
-  $("#play").textContent = ready ? "Play" : gameJob ? "Installing…" : "Get the game";
-  $("#play").classList.toggle("ready", ready);
+  const info = a && installs[gamePath(a)];
+  // what keeps the chosen account from playing, said once above the list
+  $("#play-line").textContent = !a ? "" : gameJob ? "Installing the game: see the Game tab." : info?.found && !info.supported ? `This install is ${info.version || "?"}; a newer app may play it.` : "";
+  cfg.accounts.forEach((x, i) => {
+    const li = document.createElement("li");
+    li.className = "acct";
+    li.innerHTML = `
+      <div class="swipe-l"><button data-mv="-1" aria-label="Move up"${i === 0 ? " disabled" : ""}><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 15l7-7 7 7"/></svg></button><button data-mv="1" aria-label="Move down"${i === cfg.accounts.length - 1 ? " disabled" : ""}><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button></div>
+      <div class="swipe-r"><button data-edit>Edit</button><button class="danger" data-del>Delete</button></div>
+      <button class="grow row"><span class="portrait" data-face="${esc(x.id)}"></span><span class="grow"><span class="title">${esc(label(x))}</span><span class="sub">${esc(kindName(x))}</span></span></button>`;
+    paintPortrait($(".portrait", li), x);
+    const row = $(".row", li);
+    row.addEventListener("click", () => (swipeOpen ? closeSwipe() : playAccount(x.id)));
+    swipeable(li, row);
+    $("[data-edit]", li).addEventListener("click", () => { closeSwipe(); openEditor(x.id); });
+    $("[data-del]", li).addEventListener("click", () => { closeSwipe(); deleteAccount(x); });
+    li.querySelectorAll("[data-mv]").forEach((b) => b.addEventListener("click", () => moveAccount(i, +b.dataset.mv)));
+    list.append(li);
+  });
+  const add = document.createElement("li");
+  add.innerHTML = `<button class="grow" data-act="add"><span class="title">${cfg.accounts.length ? "Add account" : "Add an account"}</span><span class="sub">${esc(PROV.kind ? `${PROV.label} or a private server` : "A private server")}</span></button>`;
+  $("button", add).addEventListener("click", () => openEditor(null));
+  list.append(add);
 }
 
-$("#account-card").addEventListener("click", () => (account() ? openSwitcher() : openEditor(null)));
+// Swipe an account row left for Edit and Delete, right for Up and Down.
+const SWIPE_W = 168;
+let swipeOpen = null;
+function closeSwipe() {
+  if (swipeOpen) {
+    swipeOpen.style.transform = "";
+    swipeOpen.parentElement.classList.remove("sw-l", "sw-r");
+  }
+  swipeOpen = null;
+}
+function swipeable(li, row) {
+  let x0 = 0, y0 = 0, base = 0, dx = 0, mode = "";
+  row.addEventListener("pointerdown", (e) => {
+    if (swipeOpen && swipeOpen !== row) closeSwipe();
+    x0 = e.clientX; y0 = e.clientY; dx = 0; mode = "";
+    base = swipeOpen === row ? Number(row.dataset.x) : 0;
+  });
+  row.addEventListener("pointermove", (e) => {
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!mode && Math.hypot(mx, my) > 8) {
+      mode = Math.abs(mx) > Math.abs(my) ? "x" : "y";
+      if (mode === "x") row.setPointerCapture(e.pointerId);
+    }
+    if (mode !== "x") return;
+    dx = Math.max(-SWIPE_W, Math.min(SWIPE_W, base + mx));
+    row.style.transition = "none";
+    row.style.transform = `translateX(${dx}px)`;
+    li.classList.toggle("sw-l", dx > 0);
+    li.classList.toggle("sw-r", dx < 0);
+  });
+  const end = () => {
+    row.style.transition = "";
+    if (mode !== "x") return;
+    const to = dx < -SWIPE_W / 3 ? -SWIPE_W : dx > SWIPE_W / 3 ? SWIPE_W : 0;
+    row.dataset.x = to;
+    row.style.transform = to ? `translateX(${to}px)` : "";
+    swipeOpen = to ? row : null;
+    if (!to) li.classList.remove("sw-l", "sw-r");
+    row.dataset.moved = "1";
+    setTimeout(() => delete row.dataset.moved, 0);
+  };
+  row.addEventListener("pointerup", end);
+  row.addEventListener("pointercancel", end);
+  row.addEventListener("click", (e) => { if (row.dataset.moved) e.stopImmediatePropagation(); }, true);
+}
+
+async function moveAccount(i, by) {
+  const j = i + by;
+  if (j < 0 || j >= cfg.accounts.length) return;
+  [cfg.accounts[i], cfg.accounts[j]] = [cfg.accounts[j], cfg.accounts[i]];
+  swipeOpen = null;
+  await save();
+  renderPlay();
+}
+
+async function deleteAccount(a) {
+  if (!(await ask(`Delete ${label(a)}? Its remembered password goes too.`, "Delete"))) return;
+  await invoke("forget_password", { accountId: a.id }).catch(() => {});
+  cfg.accounts = cfg.accounts.filter((x) => x.id !== a.id);
+  delete pending[a.id];
+  if (selected === a.id) selected = cfg.accounts[0]?.id ?? null;
+  cfg.last_account = selected ?? "";
+  await save();
+  render();
+}
+
+// a tap on an account signs in to it: the game must be ready first, else an error says why
+async function playAccount(id) {
+  if (id !== selected) {
+    selected = id;
+    cfg.last_account = id;
+    addonCat = null;
+    await save();
+    await refreshInstall(gamePath(account()));
+    render();
+  }
+  const a = account();
+  const info = installs[gamePath(a)];
+  if (gameJob) return oops("The game is still installing. See the Game tab.");
+  if (!info?.found) return oops(`${label(a)} has no game install. Go to the Game tab to add one.`);
+  if (!info.supported) return oops(`${label(a)}'s install is ${info.version || "an unknown version"}, which this app can't play. Go to the Game tab to change it.`);
+  play(a);
+}
 
 async function pickAccount(id) {
   selected = id;
@@ -264,14 +343,6 @@ function openLook(a, which = "portrait") {
     }
   }
 }
-$("#play").addEventListener("click", () => {
-  const a = account();
-  if (!a) return openEditor(null);
-  const info = installs[gamePath(a)];
-  if (!info?.found || !info.supported || gameJob) return showTab("game");
-  play(a);
-});
-
 const oops = (text) => toast(text, { kind: "error" });
 
 // Errors show as a toast (toast.js). "" takes it away again, as a new try starts.
@@ -429,10 +500,10 @@ function openSwitcher() {
     <div class="sheet-head"><h1>Accounts</h1><button class="chip" data-act="manage">Edit</button></div>
     <ul class="rows">${cfg.accounts
       .map(
-        (a) => `<li><button class="grow" data-pick="${esc(a.id)}" style="display:flex;gap:12px;align-items:center">
+        (a) => `<li class="${a.id === selected ? "cur" : ""}"><button class="grow" data-pick="${esc(a.id)}" style="display:flex;gap:12px;align-items:center">
           <span class="portrait" data-face="${esc(a.id)}" style="width:36px;height:54px;font-size:22px"></span>
           <span class="grow"><span class="title">${esc(label(a))}</span><span class="sub">${esc(kindName(a))} · ${esc(sub(a))}</span></span>
-          ${a.id === selected ? '<span class="state ok"></span>' : ""}</button></li>`
+          </button></li>`
       )
       .join("")}</ul>
     <div class="sheet-actions"><button class="secondary" data-act="add">Add account</button></div>`);
@@ -1236,7 +1307,7 @@ async function loadAddons(refresh) {
     if (!refresh && !addonCat.addons.some((x) => x.kind === addonKind && x.installed)) {
       const k = Object.keys(KIND_NAMES).find((k) => addonCat.addons.some((x) => x.kind === k && x.installed));
       if (k) addonKind = k;
-      else addonShow = "popular";
+      else addonShow = "all";
     }
   } catch (err) {
     addonSaid = String(err);
@@ -1405,10 +1476,6 @@ function renderSettings() {
   const sections = gameDefaults ? phoneSections() : [];
   const changed = (s) => s.rows.some(rowChanged);
   box.innerHTML = `
-    <h2>Accounts</h2>
-    <ul class="rows">${cfg.accounts
-      .map((a, i) => `<li><span class="portrait" data-face="${esc(a.id)}" style="width:30px;height:45px;font-size:18px;border-radius:6px"></span><button class="grow" data-edit="${esc(a.id)}"><span class="title">${esc(label(a))}</span><span class="sub">${esc(kindName(a))} · ${esc(sub(a))}</span></button>${i ? `<button class="icon small" data-up="${i}" aria-label="Move up">↑</button>` : ""}</li>`)
-      .join("")}<li><button class="grow" data-act="add"><span class="title" style="color:var(--blue)">Add account</span></button></li></ul>
     <h2>Game</h2>
     <ul class="rows">${sections
       .map((s) => `<li><button class="grow" data-section="${s.id}"><span class="title">${esc(s.title)}${changed(s) ? ' <span class="changed-dot"></span>' : ""}</span><span class="sub">${esc(s.rows.filter((r) => !r.head).map((r) => r.label).join(", "))}</span></button><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></li>`)
@@ -1416,20 +1483,18 @@ function renderSettings() {
     ${sections.some(changed) ? '<button class="secondary" data-act="reset-all" style="margin-top:12px">Reset all game settings</button>' : ""}
     ${IOS ? `<h2>Game on this ${/iPad/.test(navigator.userAgent) ? "iPad" : "iPhone"}</h2><ul class="rows" id="signing-rows"><li><span class="grow"><span class="sub">…</span></span></li></ul>` : ""}
     <h2>About</h2>
-    <ul class="rows"><li><span class="grow"><span class="title">XI on Anything</span><span class="sub">Launcher ${esc(about?.version || "")}</span></span></li></ul>`;
-  box.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openEditor(b.dataset.edit)));
-  box.querySelectorAll("[data-face]").forEach((el) => paintPortrait(el, cfg.accounts.find((a) => a.id === el.dataset.face)));
-  // the accounts' order: the switcher's and the desktop window's cards
-  box.querySelectorAll("[data-up]").forEach((b) =>
-    b.addEventListener("click", async () => {
-      const i = +b.dataset.up;
-      [cfg.accounts[i - 1], cfg.accounts[i]] = [cfg.accounts[i], cfg.accounts[i - 1]];
-      await save();
-      renderSettings();
+    <ul class="rows">
+      <li><a class="grow" href="https://github.com/ff-on-anything/xi-on-anything"><span class="title">XI on Anything</span><span class="sub">Launcher ${esc(about?.version || "")} · GitHub</span></a></li>
+      <li><a class="grow" href="https://discord.gg/4vUKPgyvEp"><span class="title">Join the Discord</span><span class="sub">Questions, help and news</span></a></li>
+    </ul>`;
+  if (IOS) renderSigning();
+  // the phone's web view drops links to other sites: the system opens them
+  box.querySelectorAll("a[href]").forEach((a) =>
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      invoke("plugin:opener|open_url", { url: a.href }).catch((err) => oops(String(err)));
     })
   );
-  $('[data-act="add"]', box).addEventListener("click", () => openEditor(null));
-  if (IOS) renderSigning();
   box.querySelectorAll("[data-section]").forEach((b) => b.addEventListener("click", () => openSection(b.dataset.section)));
   $('[data-act="reset-all"]', box)?.addEventListener("click", async () => {
     if (!(await ask("Put every game setting back to its default?", "Reset"))) return;
