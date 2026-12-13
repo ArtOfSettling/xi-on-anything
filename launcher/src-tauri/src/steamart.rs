@@ -28,6 +28,10 @@ const ART: [(&str, &[u8]); 4] = [
 ];
 const ICON: &[u8] = include_bytes!("../../resources/steam/icon.png");
 
+/// Raise this when the art in resources/steam changes, so a launcher of the same version sets it
+/// again over the old art.
+const REVISION: u32 = 2;
+
 /// What the stamp file (in the launcher's config folder) records: the version that set the art, and
 /// the shortcuts it set it for (<user folder>/<appid>).
 const STAMP: &str = "steam-art";
@@ -35,6 +39,7 @@ const STAMP: &str = "steam-art";
 /// Sets the art for every Steam user's launcher shortcut, unless this version already has. Nothing
 /// when Steam is not installed or the launcher was not added to it.
 pub fn apply(config_dir: &Path, version: &str) {
+    let version = &format!("{version}+art{REVISION}");
     let stamp_path = config_dir.join(STAMP);
     let stamp = fs::read_to_string(&stamp_path).unwrap_or_default();
     let mut lines = stamp.lines();

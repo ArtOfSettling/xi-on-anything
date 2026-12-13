@@ -952,3 +952,5 @@ html.pad .picker-card .card-head .done:focus, html.pad .picker-card .card-head .
 }
 
 #phase-select.leaving { display: none; }
+
+#phase-busy .dlg-actions { order: 5; }
