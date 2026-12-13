@@ -240,7 +240,7 @@ h2 { color: #1d3a6a; font-size: 12px; font-weight: 700; letter-spacing: .08em; t
 }
 @keyframes pol-sheet { from { transform: translateY(100%); } }
 .grip { width: 36px; height: 4px; background: #9aa6ae; margin: 0 auto 10px; }
-.sheet-head { position: relative; min-height: 34px; gap: 10px; }
+.sheet-head { position: sticky; background: #e6e8ea; min-height: 34px; gap: 10px; }
 .sheet-head h1, .busy-title {
   flex: 1; text-align: center; padding: 5px 16px; border-radius: 999px; font-size: 15px; font-weight: 700; color: #fff; text-shadow: none;
   background: linear-gradient(180deg, #5a5a5a, #333 45%, #222); box-shadow: inset 0 1px 0 rgba(255,255,255,.25);
