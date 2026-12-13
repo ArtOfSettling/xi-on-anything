@@ -74,7 +74,7 @@ const account = () => cfg?.accounts.find((a) => a.id === selected) ?? null;
 const label = (a) => a.name || a.login || "New account";
 const initial = (a) => (label(a).trim()[0] || "?").toUpperCase();
 const color = (a) => a.color || COLORS[Math.max(0, cfg.accounts.indexOf(a)) % COLORS.length];
-const kindName = (a) => (isProv(a) ? hook("kindName", a, PROV.label) : a.profile === "cexi" ? "CatsEyeXI" : a.profile === "phoenix" ? "Phoenix XI" : "Private server");
+const kindName = (a) => (isProv(a) ? hook("kindName", a, PROV.label) : a.profile === "cexi" ? "CatsEyeXI" : a.profile === "phoenix" ? "Phoenix XI" : a.profile === "horizon" ? "HorizonXI" : "Private server");
 const sub = (a) => (isProv(a) ? hook("sub", a, a.login || "") : `${a.login || "?"} @ ${a.server || "?"}`);
 // the install an account plays: its own folder, else the one this app installs into
 const gamePath = (a) => (a && a.game_path) || gameDefs?.game || "";
@@ -596,10 +596,12 @@ function askPassword(a) {
 const PRESETS = {
   phoenix: { name: "Phoenix XI", server: "game.phoenix-xi.com", dats: "" },
   cexi: { name: "CatsEyeXI", server: "server.catseyexi.com", dats: "its launcher's Ashita/polplugins/DATs" },
+  horizon: { name: "HorizonXI", server: "play.horizonxi.com", dats: "polplugins/DATs in its Ashita folder; the launcher's install has it" },
 };
 const WHERE = [
   ["phoenix", "Phoenix XI", "A free, community-run server. Make an account on its website first."],
   ["cexi", "CatsEyeXI", "A free, community-run server with its own items and story"],
+  ["horizon", "HorizonXI", "A free, community-run server set in 2003's Vana'diel. The app installs and updates its game files."],
   ["lsb", "Another private server", "Any other community server, or one you run yourself"],
 ];
 // the provider's kind joins the choices once it has said what it is (provider.js)
@@ -838,6 +840,13 @@ function openEditor(id) {
       for (const i of cfg.installs) if (!installs[i.path]) refreshInstall(i.path).then(() => WZ[step][0] === "game" && $("#wz", body)?.isConnected && draw());
     }
     if (name === "mods") {
+      // HorizonXI's install has its DATs folder: it comes with the account
+      if (where === "horizon" && d.game_path && !d.dats.length)
+        invoke("horizon_dats", { gamePath: d.game_path }).then((p) => {
+          if (!p || d.dats.length) return;
+          d.dats.push(p);
+          if (WZ[step][0] === "mods" && $("#wz", body)?.isConnected) draw();
+        });
       drawDats(d, $("#dats", body));
       $('[data-act="add-dats"]', body).addEventListener("click", () =>
         askFolder("DAT overlay", "A folder with an overlay's ROM folders, or a folder of overlays (XIPivot's DATs).", datsHome(), (dir) => {
@@ -949,7 +958,7 @@ async function drawDats(d, box) {
 // The game's copies on this phone (cfg.installs, config.rs Install): Square Enix's, kept up to date; a private server's client from a mirror (installs.rs); one copied from an SD card,
 // a USB drive or the phone's storage (FolderCopy.kt); or one already in this app's storage, used where
 // it is. An account plays one by its folder. Those the launcher made it can delete; others it forgets.
-const SOURCE_NAMES = { squareenix: "From Square Enix", mirror: "From a mirror", device: "Copied from a folder", folder: "In this app's storage" };
+const SOURCE_NAMES = { squareenix: "From Square Enix", horizon: "From HorizonXI", mirror: "From a mirror", device: "Copied from a folder", folder: "In this app's storage" };
 let job = null; // a mirror's or a folder's install under way: { id, kind: mirror | device, progress, fresh }
 
 // a mirror's install named after what it fetches: client.zip on example.com is "client (example.com)"
@@ -1013,7 +1022,8 @@ function renderGame() {
            ${inst.owned ? "" : `<div class="sub path">${esc(placeName(inst.path))}</div>`}
            <div class="sub">${users.length ? "Played by " + esc(users.map(label).join(", ")) : "No account plays it yet"}</div>
            <div class="actions">
-             ${unfinished && inst.source === "mirror" ? '<button class="primary" data-act="resume">Continue</button>' : ""}
+             ${unfinished && (inst.source === "mirror" || inst.source === "horizon") ? '<button class="primary" data-act="resume">Continue</button>' : ""}
+             ${!unfinished && inst.source === "horizon" ? '<button class="secondary" data-act="resume">Check for updates</button>' : ""}
              ${unfinished && inst.source === "device" ? '<button class="primary" data-act="resume">Pick the folder again</button>' : ""}
              <button class="secondary" data-act="rename">Rename</button>
              <button class="secondary danger" data-act="remove">${inst.owned ? "Delete" : "Forget"}</button>
@@ -1048,7 +1058,7 @@ function renderGame() {
   box.querySelectorAll("[data-inst]").forEach((el) => {
     const inst = cfg.installs.find((i) => i.id === el.dataset.inst);
     $('[data-act="stop"]', el)?.addEventListener("click", () => invoke("install_cancel", { id: inst.id }));
-    $('[data-act="resume"]', el)?.addEventListener("click", () => (inst.source === "mirror" ? runMirror(inst, false) : runDevice(inst, false)));
+    $('[data-act="resume"]', el)?.addEventListener("click", () => (inst.source === "mirror" ? runMirror(inst, false) : inst.source === "horizon" ? runHorizon(inst, false) : runDevice(inst, false)));
     $('[data-act="rename"]', el)?.addEventListener("click", async () => {
       const name = prompt("Name of this install", inst.name);
       if (!name?.trim()) return;
@@ -1070,6 +1080,7 @@ function openAddInstall(after, back) {
     const hasSe = !!seInstall() || !!gameJob;
     const choices = [
       ...(hasSe ? [] : [["squareenix", "Square Enix", `The game as Square Enix ships it (${gameDefs ? gb(gameDefs.download_bytes) : "7.7 GB"} to download), kept up to date: for the official servers and most private ones`]]),
+      ["horizon", "HorizonXI", `HorizonXI's own client and updates, downloaded by torrent (a 9.4 GB download, about 26 GB free while it installs). Use Wi-Fi.`],
       ["mirror", "A mirror", "A private server's client from a web address: a .zip, .tar or .tar.gz of the game's folder, or a folder of it served as a listing"],
       IOS
         ? ["device", "Files", "A FINAL FANTASY XI folder in Files (on this iPhone, iCloud Drive, a USB drive or card reader): copied into this app, where the game can read it"]
@@ -1129,7 +1140,7 @@ function openAddInstall(after, back) {
       }
       const inst = {
         id,
-        name: name || (from === "mirror" ? mirrorName(url) : "FINAL FANTASY XI"),
+        name: name || (from === "mirror" ? mirrorName(url) : from === "horizon" ? "HorizonXI" : "FINAL FANTASY XI"),
         source: from, origin: from === "mirror" ? url : "", path: `${filesDir()}/Installs/${id}`, owned: true,
       };
       cfg.installs.push(inst);
@@ -1137,7 +1148,7 @@ function openAddInstall(after, back) {
       closeSheet();
       if (after) after(inst);
       else showTab("game");
-      from === "mirror" ? runMirror(inst, true) : runDevice(inst, true);
+      from === "mirror" ? runMirror(inst, true) : from === "horizon" ? runHorizon(inst, true) : runDevice(inst, true);
     });
     wireSheet(body);
   };
@@ -1172,6 +1183,20 @@ async function runMirror(inst, fresh) {
   let error = "";
   try {
     await invoke("install_from_url", { id: inst.id, url: inst.origin });
+  } catch (e) {
+    error = String(e);
+  }
+  await settle(inst, fresh, error);
+}
+// HorizonXI's client and its updates (horizon.rs); its DATs folder goes to the accounts that play it
+async function runHorizon(inst, fresh) {
+  job = { id: inst.id, kind: "horizon", progress: null };
+  render();
+  let error = "";
+  try {
+    const got = await invoke("install_horizon", { id: inst.id });
+    for (const a of cfg.accounts)
+      if (a.profile === "horizon" && samePath(a.game_path, got.game) && got.dats && !a.dats.includes(got.dats)) a.dats.unshift(got.dats);
   } catch (e) {
     error = String(e);
   }
