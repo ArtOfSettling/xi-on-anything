@@ -202,6 +202,7 @@ label.field > span { font-weight: 700; color: var(--pol-ink); }
 .card .title { font-weight: 700; font-size: 16px; }
 .card .sub { color: var(--pol-sub); }
 .card.install .actions > * { height: 44px; }
+#game-body > .actions { padding: 0 14px; }
 .tab .choice, .choice { background: transparent; border: 1px solid transparent; border-radius: 8px; position: relative; padding-left: 14px; }
 .choice.on, .tab .choice.on { background: var(--pol-band); border-color: transparent; padding-left: 34px; }
 .choice.on::before {
