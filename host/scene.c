@@ -298,6 +298,19 @@ static void read_mat(float *m, uint32_t a)
 #endif
 }
 
+#if defined(HAVE_SCENE) || defined(HAVE_CHARS)
+static uint64_t scene_fnv1a(uint64_t h, const void *data, size_t n)
+{
+	const uint8_t *p = (const uint8_t *)data;
+
+	for (size_t i = 0; i < n; ++i) {
+		h ^= p[i];
+		h *= 1099511628211ull;
+	}
+	return h;
+}
+#endif
+
 #ifdef HAVE_SCENE
 static uint32_t shadow_zone_key(uint32_t mgr);
 
@@ -477,17 +490,6 @@ static GfxTex *zone_tex_resolve(uint32_t iface, GfxSampler *samp_out)
 	e->samp = s;
 	*samp_out = s;
 	return t;
-}
-
-static uint64_t scene_fnv1a(uint64_t h, const void *data, size_t n)
-{
-	const uint8_t *p = (const uint8_t *)data;
-
-	for (size_t i = 0; i < n; ++i) {
-		h ^= p[i];
-		h *= 1099511628211ull;
-	}
-	return h;
 }
 
 static int sub_box_get(uint32_t vb, uint32_t prim, uint32_t count,
