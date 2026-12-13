@@ -44,6 +44,22 @@
     const done = document.querySelector(".sheet:not([hidden]) .done");
     if (done) done.click();
   });
+  $("#add-pill").addEventListener("click", () => $("#first-account").click());
+  // a click outside a dialog closes it
+  document.addEventListener("mousedown", (e) => {
+    const t = e.target;
+    if (t.closest(".dd-list, #acct-menu")) return;
+    const otp = $("#phase-otp");
+    if (document.body.classList.contains("signin-open") && !t.closest("#phase-select")) return $("#select-cancel").click();
+    if (!otp.hidden && !t.closest("#phase-otp")) return $("#otp-cancel").click();
+    if (!$("#dlg-exit").hidden && !t.closest("#dlg-exit")) return $("#exit-cancel").click();
+    const sheet = $("#sheet");
+    if (!sheet.hidden && t === sheet) {
+      const card = sheet.querySelector(".card:not([hidden])");
+      if (!card || card.matches("#sheet-settings, #sheet-addons, #sheet-phone")) return;
+      (card.querySelector(".done") || card.querySelector("#wz-cancel"))?.click();
+    }
+  });
   const ask = $("#dlg-exit");
   $("#exit-pill").addEventListener("click", () => { ask.hidden = false; });
   $("#exit-cancel").addEventListener("click", () => { ask.hidden = true; });

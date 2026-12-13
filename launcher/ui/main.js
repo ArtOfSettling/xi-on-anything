@@ -298,6 +298,8 @@ function render() {
   renderStatus(a);
 }
 
+const COG_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zm5.6 3.6l1.3 1-1.4 2.4-1.5-.6a5 5 0 0 1-1.3.8L10.4 14H7.6l-.3-1.6a5 5 0 0 1-1.3-.8l-1.5.6L3.1 9.8l1.3-1a5 5 0 0 1 0-1.6l-1.3-1L4.5 3.8l1.5.6a5 5 0 0 1 1.3-.8L7.6 2h2.8l.3 1.6a5 5 0 0 1 1.3.8l1.5-.6 1.4 2.4-1.3 1a5 5 0 0 1 0 1.6z" transform="translate(-1.5 0) scale(1.05)"/></svg>';
+
 // the account list in the home panel: one row per account, the selected one banded
 function renderList(a) {
   const list = $("#acct-list");
@@ -331,6 +333,29 @@ function renderList(a) {
       e.preventDefault();
       if (phase === "select") openAcctMenu(x.id, e.clientX, e.clientY);
     });
+    // a double click or Enter signs in
+    const signIn = () => {
+      if (phase !== "select") return;
+      if (x.id !== selected) pick(x.id);
+      $("#acct-signin").click();
+    };
+    r.addEventListener("dblclick", signIn);
+    r.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.target !== r) return;
+      e.preventDefault();
+      signIn();
+    });
+    const cog = document.createElement("span");
+    cog.className = "acct-cog";
+    cog.setAttribute("role", "button");
+    cog.title = "Actions";
+    cog.innerHTML = COG_SVG;
+    cog.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (phase !== "select") return;
+      openAcctActions(x.id, cog);
+    });
+    r.append(cog);
     list.append(r);
   }
   $("#acct-add").hidden = false;
@@ -663,6 +688,24 @@ async function moveAccount(id, by) {
   [cfg.accounts[i], cfg.accounts[j]] = [cfg.accounts[j], cfg.accounts[i]];
   await save();
   render();
+}
+
+// The cog on an account row: the same actions as the right-click menu, in the themed list.
+function openAcctActions(id, anchor) {
+  if (id !== selected) pick(id);
+  const i = cfg.accounts.findIndex((a) => a.id === id);
+  const last = cfg.accounts.length - 1;
+  const move = async (by) => {
+    await moveAccount(id, by);
+    document.querySelector(`.acct-row[data-id="${id}"]`)?.focus({ preventScroll: false });
+  };
+  window.openMenu(anchor, [
+    { text: "Edit account", run: () => openEdit(id) },
+    { text: "Change portrait", run: () => openPortrait() },
+    { text: "Move up", disabled: i <= 0, run: () => move(-1) },
+    { text: "Move down", disabled: i >= last, run: () => move(1) },
+    { text: "Delete account", danger: true, run: () => deleteAccount(id) },
+  ]);
 }
 
 // A card's right-click menu: edit, portrait, move, delete. Opening it selects the card.
@@ -1244,7 +1287,7 @@ function renderAddons(fresh) {
       cog.title = "Actions";
       cog.setAttribute("aria-label", `Actions for ${x.title}`);
       cog.disabled = busy;
-      cog.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zm5.6 3.6l1.3 1-1.4 2.4-1.5-.6a5 5 0 0 1-1.3.8L10.4 14H7.6l-.3-1.6a5 5 0 0 1-1.3-.8l-1.5.6L3.1 9.8l1.3-1a5 5 0 0 1 0-1.6l-1.3-1L4.5 3.8l1.5.6a5 5 0 0 1 1.3-.8L7.6 2h2.8l.3 1.6a5 5 0 0 1 1.3.8l1.5-.6 1.4 2.4-1.3 1a5 5 0 0 1 0 1.6z" transform="translate(-1.5 0) scale(1.05)"/></svg>';
+      cog.innerHTML = COG_SVG;
       cog.addEventListener("click", () => {
         const rows = [];
         if (x.update) rows.push({ text: "Update", run: () => addonDo("addons_install", { kind: x.kind, name: x.name }, `Updating ${x.title}…`) });
@@ -1740,3 +1783,10 @@ invoke("platform_info")
     $("#phone-pill").hidden = false;
   })
   .catch(() => {});
+
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a.ext");
+  if (!a) return;
+  e.preventDefault();
+  invoke("phone_open_link", { url: a.dataset.url }).catch(() => {});
+});

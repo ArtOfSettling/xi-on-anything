@@ -25,6 +25,7 @@
     <nav class="pills">
       <button id="update-pill" class="pill on" hidden></button>
       <button id="accounts-pill" class="pill on">Accounts</button>
+      <button id="add-pill" class="pill">Add account</button>
       <button id="addons-pill" class="pill">Addons</button>
       <button id="settings-pill" class="pill" hidden>Settings</button>
       <button id="phone-pill" class="pill" hidden>Phone</button>
@@ -59,7 +60,7 @@
     <div id="acct-panel" class="acct-panel">
       <div id="acct-list" class="acct-list"></div>
       <div id="acct-foot" class="acct-foot">
-        <button type="button" id="acct-add" class="button">Add an account</button>
+        <button type="button" id="acct-add" class="button" title="Add an account" aria-label="Add an account">Add an account</button>
         <button type="button" id="acct-edit-btn" class="button" hidden>Edit</button>
         <button type="button" id="acct-signin" class="button primary" hidden>Sign in</button>
       </div>
@@ -304,8 +305,8 @@
         <div class="guide-col">
           <h3>iPhone and iPad</h3>
           <ol>
-            <li>Get <b>XI-on-Anything.ipa</b> from the latest release at <span class="sel">github.com/ff-on-anything/xi-on-anything/releases/latest</span>.</li>
-            <li>Install <b>Sideloadly</b> (<span class="sel">sideloadly.io</span>) on this computer.</li>
+            <li>Get <b>XI-on-Anything.ipa</b> from the latest release at <a href="#" class="ext" data-url="https://github.com/ff-on-anything/xi-on-anything/releases/latest">github.com/ff-on-anything/xi-on-anything/releases/latest</a>.</li>
+            <li>Install <b>Sideloadly</b> (<a href="#" class="ext" data-url="https://sideloadly.io">sideloadly.io</a>) on this computer.</li>
             <li>Connect the iPhone, open the .ipa in Sideloadly and sign in with your Apple Account. A free one works, but its apps run for 7 days, then you install again.</li>
             <li>On the iPhone, trust the account in Settings &gt; General &gt; VPN &amp; Device Management. Turn on Developer Mode in Settings &gt; Privacy &amp; Security if it asks.</li>
             <li>Open the app and add your game and signing certificate there.</li>
@@ -314,7 +315,7 @@
         <div class="guide-col">
           <h3>Android</h3>
           <ol>
-            <li>Get the <b>.apk</b> from the latest release at <span class="sel">github.com/ff-on-anything/xi-on-anything/releases/latest</span>, on the phone or on this computer.</li>
+            <li>Get the <b>.apk</b> from the latest release at <a href="#" class="ext" data-url="https://github.com/ff-on-anything/xi-on-anything/releases/latest">github.com/ff-on-anything/xi-on-anything/releases/latest</a>, on the phone or on this computer.</li>
             <li>On the phone, allow installs from the app you opened it with (Settings &gt; Apps &gt; Special access &gt; Install unknown apps).</li>
             <li>Open the .apk and tap Install. From a computer, you can also run <span class="sel mono">adb install</span> with USB debugging on.</li>
             <li>Open the app and add your game there.</li>

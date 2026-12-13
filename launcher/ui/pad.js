@@ -143,6 +143,10 @@
       invoke("show_keyboard");
       return;
     }
+    if (el.classList.contains("acct-row")) {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      return;
+    }
     if (el.tagName === "SELECT") {
       // a step through its options: the system's list is awkward with a controller
       const n = el.options.length;
@@ -209,8 +213,8 @@
       case "x": {
         const cog = document.activeElement?.closest?.(".addon")?.querySelector(".addon-cog");
         if (document.body.dataset.view === "addons" && cog) return cog.click();
-        const e = document.getElementById("acct-edit-btn");
-        if (document.body.dataset.view === "accounts" && layer() === document.body && e && shown(e)) e.click();
+        const row = document.activeElement?.closest?.(".acct-row");
+        if (document.body.dataset.view === "accounts" && layer() === document.body && row) row.querySelector(".acct-cog")?.click();
         return;
       }
       case "start": {
@@ -224,8 +228,8 @@
         if (typeof PROV !== "undefined" && PROV.hooks.padY) return PROV.hooks.padY();
         const row = document.activeElement?.closest?.(".set-row");
         if (row) return row.querySelector(".set-reset")?.click();
-        const add = document.getElementById("acct-add");
-        if (document.body.dataset.view === "accounts" && layer() === document.body && add && shown(add)) add.click();
+        const add = document.getElementById("add-pill");
+        if (document.body.dataset.view === "accounts" && layer() === document.body && add) add.click();
         return;
       }
     }
@@ -284,7 +288,7 @@
   }
   const SETS = {
     menu: [["ud", "Choose"], ["a", "Open"], ["lb rb", "Section"], ["b", "Exit"]],
-    accounts: [["ud", "Choose"], ["a", "Select"], ["x", "Edit"], ["y", "Add"], ["lb rb", "Section"], ["b", "Menu"]],
+    accounts: [["ud", "Choose"], ["a", "Sign in"], ["x", "Actions"], ["y", "Add"], ["lb rb", "Section"], ["b", "Menu"]],
     settings: [["ud", "Choose"], ["lr", "Change"], ["y", "Default"], ["lb rb", "Section"], ["b", "Menu"]],
     addons: [["ud", "Choose"], ["a", "On / off"], ["x", "Actions"], ["lb rb", "Ashita / Windower"], ["b", "Menu"]],
     phone: [["lb rb", "Section"], ["b", "Menu"]],
@@ -299,6 +303,28 @@
     dialog: [["ud", "Choose"], ["a", "Select"], ["b", "Cancel"]],
   };
   let painted = "";
+  // The buttons on screen carry the pad button that presses them, as in the handheld designs.
+  const BTN = {
+    "exit-ok": "a", "wz-next": "a", play: "start",
+    "select-cancel": "b", "otp-cancel": "b", "exit-cancel": "b", "wz-cancel": "b", "wz-back": "b", "sign-out": "b",
+  };
+  function decorate() {
+    for (const [id, role] of Object.entries(BTN)) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      let g = el.querySelector(":scope > .btn-gl");
+      if (!g) {
+        g = document.createElement("span");
+        g.className = "btn-gl";
+        el.prepend(g);
+      }
+      g.innerHTML = `<span class="gs">${glyph(role)}</span>`;
+    }
+    // Cancel and Back can both show: only one of them gets the button
+    const back = document.getElementById("wz-back");
+    const cancel = document.getElementById("wz-cancel");
+    if (cancel) cancel.querySelector(":scope > .btn-gl").hidden = !!(back && back.offsetParent);
+  }
   function paint() {
     const bar = document.getElementById("prompts");
     if (!bar || !html.classList.contains("pad")) return;
@@ -306,7 +332,10 @@
     const key = kind + "|" + ctx;
     if (key === painted) return;
     painted = key;
+    decorate();
+    const next = document.getElementById("wz-next")?.textContent.trim();
     bar.innerHTML = (SETS[ctx] || SETS.accounts)
+      .map(([roles, label]) => [roles, ctx === "wizard-summary" && label === "Add account" && next ? next : label])
       .map(([roles, label]) => `<span class="pr"><span class="gs">${roles.split(" ").map(glyph).join("")}</span>${label}</span>`)
       .join("");
   }

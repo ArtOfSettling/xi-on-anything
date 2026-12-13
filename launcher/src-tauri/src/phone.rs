@@ -453,10 +453,19 @@ pub fn copy_game(device_id: &str, bundle_id: &str, game: &Path, report: &mut dyn
     Ok("The game's files are on the phone.".into())
 }
 
-/// Opens a check's link: the App Store's, or the Android SDK's license (android.rs). The window can't
-/// hand it anything else.
+/// Pages the Phone instructions link to.
+const HELP_LINKS: [&str; 2] = [
+    "https://github.com/ff-on-anything/xi-on-anything/releases/latest",
+    "https://sideloadly.io",
+];
+
+/// Opens a check's link: the App Store's, the Android SDK's license (android.rs), or a page from the
+/// Phone instructions. The window can't hand it anything else.
 pub fn open_link(url: &str) -> Result<(), String> {
-    if !url.starts_with("macappstore://apps.apple.com/") && url != crate::android::LICENSE_URL {
+    if !url.starts_with("macappstore://apps.apple.com/")
+        && url != crate::android::LICENSE_URL
+        && !HELP_LINKS.contains(&url)
+    {
         return Err("not a link this window opens".into());
     }
     let mut cmd = if cfg!(target_os = "macos") {
