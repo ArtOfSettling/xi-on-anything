@@ -208,7 +208,7 @@ pub fn game_state(p: &serde_json::Value) {
         if state == "error" {
             notify_done("The update did not finish", message);
         } else if CHANGED.swap(false, Ordering::SeqCst) {
-            notify_done("FINAL FANTASY XI is up to date", "Ready to play.");
+            notify_done("FINAL FANTASY XI update complete", "The game is ready to play.");
         }
     }
 }
