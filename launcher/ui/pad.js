@@ -16,7 +16,10 @@
   invoke("platform_info").then((p) => {
     html.classList.add("os-" + p.os);
     deck = p.deck;
-    if (deck) html.classList.add("deck", "pad");
+    if (deck) {
+      html.classList.add("deck", "pad");
+      html.dataset.pad = "deck";
+    }
   });
 
   const shown = (el) => {
@@ -429,7 +432,7 @@
     drive(e.payload.button, e.payload.kind);
   });
   function drive(button, k) {
-    if (k && k !== kind) (kind = k), (painted = ""), (html.dataset.pad = k);
+    if (k && k !== kind) (kind = k), (painted = ""), (html.dataset.pad = deck ? "deck" : k);
     // gilrs names buttons by place; the Switch's A is the right one, its East
     if (kind === "switch" && (button === "a" || button === "b")) button = button === "a" ? "b" : "a";
     handle(button);
@@ -445,7 +448,8 @@
       move(dir);
     }
   });
-  document.addEventListener("mousemove", () => html.classList.remove("pad"));
+  // The Deck always has the console layout, even when the touch screen or a trackpad moves the pointer.
+  document.addEventListener("mousemove", () => deck || html.classList.remove("pad"));
 
   /* --- the folder browser --------------------------------------------------------------------------- */
   let resolveBrowser = null;
