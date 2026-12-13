@@ -15,9 +15,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-
-#if defined(__linux__) && !defined(__ANDROID__)
+#ifdef __linux__
 #include <SDL3/SDL.h>
+#endif
+#ifdef XI_HEADLESS_VK
+#include <stdlib.h>
+#include <unistd.h>
 #endif
 
 #include "../../runtime/portable/winapi/d3d8.h"
@@ -1020,9 +1023,160 @@ static void test_disintegrate(void)
 	call(tex, D_Release, 0);
 }
 
+static void shadow_retire_flush(void)
+{
+}
+
+/*
+ * Releasing a D3D8 index buffer or texture mid-frame while the scene renderer
+ * is active must keep its GPU handles alive through gfx_shadow_begin and
+ * Present.
+ */
+static void test_shadow_retire(void)
+{
+	uint32_t pp = galloc(4);
+	uint32_t tex = solid_texture(0xFFFFFFFFu);
+	uint32_t ib, ibsize = 0, isize = 0;
+	uint16_t idx[3] = { 0, 1, 2 };
+	GfxBuf *gib, *vb, *uv;
+	GfxTex *gtex;
+	GfxCharVertex verts[3];
+	float uvs[6] = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+	float pal[16] = {
+		1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+	};
+	GfxCharState st;
+	GfxCharItem it;
+	GfxCharFrame cf;
+	GfxShadowFrame sf;
+
+	d3d8_set_world_flush(shadow_retire_flush);
+	call(g_dev, D_CreateIndexBuffer, 5, (uint32_t)sizeof(idx), 0, 101, 1,
+	     g_out);
+	ib = rd32(g_out);
+	call(ib, B_Lock, 4, 0, 0, pp, 0);
+	memcpy(GUEST_PTR(rd32(pp)), idx, sizeof(idx));
+	call(ib, B_Unlock, 0);
+
+	gib = d3d8_world_ibuf(ib, &ibsize, &isize);
+	gtex = d3d8_world_texture(tex);
+	CHECK(gib != NULL && gtex != NULL,
+	      "shadow_retire: expected live ib %p and tex %p", (void *)gib,
+	      (void *)gtex);
+
+	memset(verts, 0, sizeof(verts));
+	verts[0].a[3] = verts[1].a[3] = verts[2].a[3] = 1.0f;
+	verts[1].a[0] = 1.0f;
+	verts[2].a[1] = 1.0f;
+	vb = gfx_buf_create((uint32_t)sizeof(verts));
+	gfx_buf_upload(vb, verts, (uint32_t)sizeof(verts));
+	uv = gfx_buf_create((uint32_t)sizeof(uvs));
+	gfx_buf_upload(uv, uvs, (uint32_t)sizeof(uvs));
+
+	/* Release both objects mid-frame before the shadow pass uses them. */
+	call(ib, D_Release, 0);
+	call(tex, D_Release, 0);
+
+	memset(&st, 0, sizeof(st));
+	memcpy(st.world, pal, sizeof(pal));
+	memcpy(st.wvp, pal, sizeof(pal));
+	memset(&it, 0, sizeof(it));
+	it.vb = vb;
+	it.uv = uv;
+	it.ib = gib;
+	it.tex = gtex;
+	it.index_size = isize;
+	it.count = 1;
+	it.prim = GFX_TRIANGLELIST;
+	it.samp.addr_u = it.samp.addr_v = it.samp.addr_w = 1;
+	it.samp.mag = it.samp.min = 2;
+
+	memset(&cf, 0, sizeof(cf));
+	cf.vp[2] = W;
+	cf.vp[3] = H;
+	cf.palette = pal;
+	cf.nbones = 1;
+	cf.state = &st;
+	cf.nstate = 1;
+	cf.item = &it;
+	cf.nitem = 1;
+
+	memset(&sf, 0, sizeof(sf));
+	sf.size = 512;
+	sf.ncascades = 1;
+	sf.nchar = 1;
+	sf.redraw = -1;
+	sf.dir[1] = -1.0f;
+	sf.dir[3] = 1.0f;
+	sf.sdir[1] = -1.0f;
+	sf.sdir[3] = 1.0f;
+	sf.strength = 1.0f;
+	sf.c[0].valid = 1;
+	sf.c[0].radius = 16.0f;
+	sf.c[0].texel = 0.1f;
+	sf.c[0].depth = 32.0f;
+	memcpy(sf.c[0].lmat, pal, sizeof(pal));
+	sf.chars = &cf;
+
+	gfx_shadow_begin(&sf);
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	gfx_shadow_begin(NULL);
+
+	d3d8_set_world_flush(NULL);
+	gfx_buf_destroy(vb);
+	gfx_buf_destroy(uv);
+}
+
+#ifdef XI_HEADLESS_VK
+static void test_capture(void)
+{
+	char path[] = "build/capture-XXXXXX";
+	int fd = mkstemp(path);
+	uint32_t w, h, fmt, serial;
+	int ok;
+
+	CHECK(fd >= 0, "create capture file");
+	if (fd < 0)
+		return;
+	close(fd);
+	serial = d3d8_capture_result(&w, &h, &fmt, &ok);
+	d3d8_capture(path);
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	CHECK(d3d8_capture_result(&w, &h, &fmt, &ok) == serial,
+	      "captured a skipped frame");
+
+	test_up_texture();
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	CHECK(d3d8_capture_result(&w, &h, &fmt, &ok) == serial + 1 && ok &&
+		      w == W && h == H && fmt == 22,
+	      "missing capture");
+	FILE *f = fopen(path, "rb");
+	uint32_t data[4 + W * H];
+
+	CHECK(f && fread(data, sizeof(data), 1, f) == 1 &&
+		      !memcmp(data, "XIF1", 4) &&
+		      (data[4 + 2 * W + 2] & 0xffffff) == 0xffff00,
+	      "wrong captured frame");
+	if (f)
+		fclose(f);
+	unlink(path);
+
+	clear(0xff123456);
+	CHECK(pixel(2, 2) == 0xffff00, "drawing continued after capture");
+	d3d8_capture(".");
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	clear(0xff336699);
+	call(g_dev, D_Present, 4, 0, 0, 0, 0);
+	CHECK(d3d8_capture_result(&w, &h, &fmt, &ok) == serial + 2 && !ok,
+	      "missing capture error");
+	clear(0xff123456);
+	CHECK(pixel(2, 2) == 0x336699, "drawing continued after failure");
+}
+#endif
+
 int main(void)
 {
-#if defined(__linux__) && !defined(__ANDROID__)
+#ifdef __linux__
 	/* SDL loads Vulkan through its video driver even without a window. */
 	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
 	if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -1061,6 +1215,12 @@ int main(void)
 	g_ds = rd32(g_out);
 	CHECK(g_ds != 0, "the device's depth surface");
 
+#ifdef XI_HEADLESS_VK
+	test_capture();
+	printf("d3d8 headless capture: %d failed\n", g_fails);
+	return g_fails != 0;
+#endif
+
 	test_clear_and_lock();
 	test_up_texture();
 	test_buffers();
@@ -1075,6 +1235,7 @@ int main(void)
 	test_shine_sphere();
 	test_shine_spot();
 	test_disintegrate();
+	test_shadow_retire();
 	/* fix_ps2 0 (Config > Graphics > PS2 Accuracy: PC) turns every fix off from the next frame, its own setting on */
 	float ps2 = gfx_fx_get("fix_ps2");
 	gfx_fx_set("fix_ps2", 0.0f);

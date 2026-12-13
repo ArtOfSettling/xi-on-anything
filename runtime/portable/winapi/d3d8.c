@@ -909,6 +909,62 @@ static void buffer_changed(uint32_t iface, int released)
 		g_buffer_watch[i](iface, released);
 }
 
+static void (*g_world_flush)(void);
+
+/*
+ * Scene batches and accumulated shadow items hold D3D8 texture and buffer
+ * handles until Present finishes. Defer their destruction until after
+ * gfx_present() when the scene renderer runs on this thread.
+ */
+static GfxTex **g_retire_tex;
+static uint32_t g_nretire_tex, g_capretire_tex;
+static GfxBuf **g_retire_buf;
+static uint32_t g_nretire_buf, g_capretire_buf;
+
+static void d3d8_retire_tex(GfxTex *t)
+{
+	if (!t)
+		return;
+	if (g_nretire_tex == g_capretire_tex) {
+		uint32_t cap = g_capretire_tex ? g_capretire_tex * 2u : 64u;
+		GfxTex **nt = (GfxTex **)realloc(g_retire_tex,
+						 (size_t)cap * sizeof(*nt));
+
+		if (!nt)
+			return;
+		g_retire_tex = nt;
+		g_capretire_tex = cap;
+	}
+	g_retire_tex[g_nretire_tex++] = t;
+}
+
+static void d3d8_retire_buf(GfxBuf *b)
+{
+	if (!b)
+		return;
+	if (g_nretire_buf == g_capretire_buf) {
+		uint32_t cap = g_capretire_buf ? g_capretire_buf * 2u : 64u;
+		GfxBuf **nb = (GfxBuf **)realloc(g_retire_buf,
+						 (size_t)cap * sizeof(*nb));
+
+		if (!nb)
+			return;
+		g_retire_buf = nb;
+		g_capretire_buf = cap;
+	}
+	g_retire_buf[g_nretire_buf++] = b;
+}
+
+static void d3d8_retire_drain(void)
+{
+	for (uint32_t i = 0; i < g_nretire_tex; ++i)
+		gfx_tex_destroy(g_retire_tex[i]);
+	g_nretire_tex = 0;
+	for (uint32_t i = 0; i < g_nretire_buf; ++i)
+		gfx_buf_destroy(g_retire_buf[i]);
+	g_nretire_buf = 0;
+}
+
 static void obj_destroy(Obj *o)
 {
 	g_ws.destroys++;
@@ -930,8 +986,13 @@ static void obj_destroy(Obj *o)
 	}
 	free(o->subs);
 	scene_forget(o->gpu);
-	gfx_tex_destroy(o->gpu);
-	gfx_buf_destroy(o->gbuf);
+	if (g_world_flush && !g_w.threaded) {
+		d3d8_retire_tex(o->gpu);
+		d3d8_retire_buf(o->gbuf);
+	} else {
+		gfx_tex_destroy(o->gpu);
+		gfx_buf_destroy(o->gbuf);
+	}
 	if (o->mem)
 		gheap_free(o->mem);
 	if (o->fmem)
@@ -3121,11 +3182,18 @@ static void IDirect3D8_CreateDevice(Guest *g)
 	/* windowed devices ignore the presentation interval and wait for the display; so do we unless
      * a full-screen device asks for IMMEDIATE */
 	user32_set_fullscreen(d->hwnd, !d->pp[7]);
+#ifdef XI_HEADLESS_VK
+	/* A pipeline compiled a frame late would leave a hole in the shot. */
+	gfx_set_sync_pipelines(1);
+	if (!gfx_init(NULL, 0))
+		RET(D3DERR_NOTAVAILABLE, 7);
+#else
 	/* FFXI_VSYNC=0: never wait for the display (the Android host sets it, to measure past the refresh rate) */
 	int vsync = d->pp[7] || d->pp[12] != 0x80000000u;
 	if (getenv("FFXI_VSYNC") && getenv("FFXI_VSYNC")[0] == '0')
 		vsync = 0;
 	gfx_init(user32_sdl_window(d->hwnd), vsync);
+#endif
 	obj_addref(d->d3d);
 	d->guest = obj_new(O_DEVICE);
 	d->backbuffer = new_surface(d->pp[2], d->pp[0], d->pp[1],
@@ -3427,7 +3495,6 @@ void d3d8_set_present_hook(void (*fn)(void))
 
 /* the scene renderer (host/scene.c): its batch goes out before anything that comes after it draws, clears,
  * changes the targets, copies from them or shows them */
-static void (*g_world_flush)(void);
 void d3d8_set_world_flush(void (*fn)(void))
 {
 	g_world_flush = fn;
@@ -3559,6 +3626,12 @@ static int native_size(uint32_t w, uint32_t h, uint32_t *pw, uint32_t *ph);
 static char g_capture_path[1024];
 static uint32_t g_capture_serial, g_capture_w, g_capture_h, g_capture_fmt;
 static int g_capture_ok;
+
+#ifdef XI_HEADLESS_VK
+static int g_skip_frame = 1;
+#else
+static const int g_skip_frame;
+#endif
 
 void d3d8_capture(const char *path)
 {
@@ -3818,17 +3891,31 @@ static void IDirect3DDevice8_Present(Guest *g)
 	if (g_present_hook)
 		g_present_hook();
 	Obj *bb = obj(g_dev.backbuffer);
-	if (g_overlay && bb && bb->gpu)
+#ifdef XI_HEADLESS_VK
+	/* Finish the hook's UI before reading back the frame. */
+	UI_FLUSH(D3D8_UB_PRESENT);
+	PB_FLUSH();
+#endif
+	if (!g_skip_frame && g_overlay && bb && bb->gpu)
 		g_overlay(bb->gpu, bb->width, bb->height);
-	if (g_capture_path[0])
+	if (!g_skip_frame && g_capture_path[0])
 		capture_frame(bb);
+#ifdef XI_HEADLESS_VK
+	/*
+	 * The hook asks after the game's draws. Render the next frame,
+	 * then skip draws again even if writing the file failed.
+	 */
+	g_skip_frame = !g_capture_path[0];
+#else
 	/* (interface quads the present hook drew: this frame's) */
 	UI_FLUSH(D3D8_UB_PRESENT);
 	PB_FLUSH();
+#endif
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	z3_census_frame();
 #endif
 	gfx_present(bb ? bb->gpu : NULL);
+	d3d8_retire_drain();
 	targets_invalidate();
 	if (g_after_present) {
 		g_after_present();
@@ -4723,7 +4810,7 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 	Obj *d = obj(ARG(4));
 	if (!s || !d || s->format != d->format)
 		RET(D3DERR_INVALIDCALL, 6);
-	if (g_gpu_skip)
+	if (g_gpu_skip || (g_skip_frame && gpu_owned(s)))
 		RET(D3D_OK, 6);
 	Obj *dc = d->container_obj;
 	if (dc)
@@ -4894,7 +4981,7 @@ static void IDirect3DDevice8_Clear(Guest *g)
 	PB_FLUSH();
 	WORLD_FLUSH();
 	water_flush();
-	if (g_gpu_skip)
+	if (g_gpu_skip || g_skip_frame)
 		RET(D3D_OK, 7);
 	Obj *rt = cur_rt();
 	Obj *ct = rt ? rt->container_obj : NULL;
@@ -9833,6 +9920,8 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 		 uint32_t up_stride)
 {
 	g_ws.draws++;
+	if (g_skip_frame)
+		return;
 	WORLD_FLUSH();
 	uint32_t n = prim_vertices(prim, count);
 	if (!n)
@@ -10939,6 +11028,16 @@ static void lock_rect(Obj *s, uint32_t locked, uint32_t rect,
 				    s->height == 16,
 			    sky = probe && g_probe_sky;
 			int mode = forced ? forced : g_occlusion;
+#ifdef XI_HEADLESS_VK
+			/* A late sky probe would sample the previous shot. */
+			if (g_skip_frame) {
+				mode = 0;
+				sky = 0;
+			} else if (sky) {
+				mode = 2;
+				async = 0;
+			}
+#endif
 			if (probe)
 				g_probe_sky = 0;
 			/* (the worker running a probe's lock the game's thread answered: the sky's late read goes to its own memory,

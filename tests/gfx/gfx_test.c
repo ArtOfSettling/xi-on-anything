@@ -1958,7 +1958,19 @@ static void test_scene_effects(void)
 int main(int argc, char **argv)
 {
 	SDL_Window *win = NULL;
-	if (argc > 1 && !strcmp(argv[1], "--window")) {
+	int window = argc > 1 && !strcmp(argv[1], "--window");
+
+#ifdef __linux__
+	/* SDL loads Vulkan through its video driver even without a window. */
+	if (!window) {
+		SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+		if (!SDL_Init(SDL_INIT_VIDEO)) {
+			printf("no video driver: %s\n", SDL_GetError());
+			return 1;
+		}
+	}
+#endif
+	if (window) {
 		if (!SDL_Init(SDL_INIT_VIDEO) ||
 		    !(win = SDL_CreateWindow(
 			      "gfx_test", 640, 360,
@@ -1967,16 +1979,6 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	}
-#if defined(__linux__) && !defined(__ANDROID__)
-	/* SDL loads Vulkan through its video driver even without a window. */
-	if (!win) {
-		SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
-		if (!SDL_Init(SDL_INIT_VIDEO)) {
-			printf("no video driver: %s\n", SDL_GetError());
-			return 1;
-		}
-	}
-#endif
 	gfx_set_sync_pipelines(1);
 	setenv("FFXI_FX", "1",
 	       1); /* the scene effects run only where a test asks (test_scene_effects) */

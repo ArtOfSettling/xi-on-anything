@@ -76,7 +76,9 @@ def sdl_vulkan_flags():
     SDL includes "./khronos/vulkan/vulkan.h", which the vendored tree
     leaves out. A one-line header in build/third_party points it at the
     found headers. The Metal build gains the code but never makes a
-    Vulkan window.
+    Vulkan window. The headers' folder (often /opt/homebrew/include) is
+    searched last: it may hold another SDL3, whose headers would win over
+    the vendored ones.
     """
     inc = vulkan_headers() if sys.platform == 'darwin' else None
     if not inc:
@@ -92,7 +94,7 @@ def sdl_vulkan_flags():
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
-    return ['-DSDL_VIDEO_VULKAN=1', '-I' + shim, '-I' + inc]
+    return ['-DSDL_VIDEO_VULKAN=1', '-I' + shim, '-idirafter', inc]
 
 
 def flags(name):

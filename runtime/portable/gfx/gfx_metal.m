@@ -2445,7 +2445,7 @@ static id<MTLSamplerState> sampler(const GfxSampler *k)
 
 /*
  * The same, with mips picked bias levels finer (negative for the upscaler's
- * world). With bias 0, or on Metal without sampler bias (before macOS 26), this
+ * world). With bias 0, on Metal before macOS 26, or with an older SDK, this
  * is sampler().
  */
 static Map g_bsamplers;
@@ -2453,6 +2453,7 @@ static id<MTLSamplerState> sampler_bias(const GfxSampler *k, float bias)
 {
 	if (bias == 0.0f || k->mip == 0)
 		return sampler(k);
+#if defined(__MAC_26_0) || defined(__IPHONE_26_0)
 	if (@available(macOS 26.0, iOS 26.0, *)) {
 		struct {
 			GfxSampler k;
@@ -2489,6 +2490,7 @@ static id<MTLSamplerState> sampler_bias(const GfxSampler *k, float bias)
 		map_put(&g_bsamplers, &key, sizeof key, s);
 		return s;
 	}
+#endif
 	return sampler(k);
 }
 
@@ -13526,6 +13528,12 @@ static uint64_t mono_ns(void)
 	return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
 }
 
+/* The iOS SDK's headers leave these out of MTLDrawable; the objects have them. */
+@protocol XIShownDrawable <MTLDrawable>
+@property (nonatomic, readonly) CFTimeInterval presentedTime;
+- (void)addPresentedHandler:(void (^)(id<XIShownDrawable>))block;
+@end
+
 /*
  * Tells the host when the display shows this drawable: for frame pacing
  * (gfx_present_tag's frame) and for a frame trace. asked is mono_ns before
@@ -13546,7 +13554,8 @@ static void tell_shown(id<CAMetalDrawable> drawable, uint64_t asked)
 		return;
 	uint64_t called = mono_ns();
 
-	[drawable addPresentedHandler:^(id<MTLDrawable> d) {
+	[(id<XIShownDrawable>)drawable addPresentedHandler:^(
+					       id<XIShownDrawable> d) {
 		CFTimeInterval t = d.presentedTime;
 
 		if (t <= 0.0)

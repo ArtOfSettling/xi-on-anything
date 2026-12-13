@@ -1321,15 +1321,18 @@ static int chars_frame_of(GfxCharFrame *f, const uint32_t vp[6],
 static void chars_reset(void);
 static void chars_shadow_reset(void);
 static void chars_shadow_frame(GfxCharFrame *out, const GfxCharFrame *f);
+static void mesh_retire_drain(void);
 #define CHARS_FRAME(f, vp, gvp) chars_frame_of(f, vp, gvp)
 #define CHARS_RESET() chars_reset()
 #define CHARS_SHADOW_RESET() chars_shadow_reset()
 #define CHARS_SHADOW_FRAME(out, f) chars_shadow_frame(out, f)
+#define MESH_RETIRE_DRAIN() mesh_retire_drain()
 #else
 #define CHARS_FRAME(f, vp, gvp) 0
 #define CHARS_SHADOW_RESET() ((void)0)
 #define CHARS_SHADOW_FRAME(out, f) (*(out) = *(f))
 #define CHARS_RESET() ((void)0)
+#define MESH_RETIRE_DRAIN() ((void)0)
 #endif
 
 /*
@@ -2447,6 +2450,7 @@ struct Mesh {
 		n; /* the resource, its source vertices, vertices built */
 	uint32_t vbuf, cmd;
 	uint64_t mesh_hash; /* FNV-1a of rigid + weighted GfxCharVertex */
+	uint32_t used_frame;
 	GfxBuf *vb,
 		*uv; /* the vertices; their texture coordinates (the game's buffer is a dynamic one) */
 	struct char_op *ops;
@@ -2455,6 +2459,46 @@ struct Mesh {
 };
 enum { MESH_SLOTS = 4096 };
 static struct Mesh g_meshes[MESH_SLOTS];
+
+/*
+ * Evicted character mesh buffers wait one frame before destruction, so pending
+ * batches, accumulated shadow items, and the D3D8 worker finish reading them
+ * before their handles are freed.
+ */
+static GfxBuf **g_mesh_retire[2];
+static uint32_t g_nmesh_retire[2], g_capmesh_retire[2];
+static int g_mesh_retire_cur;
+
+static void mesh_retire_buf(GfxBuf *b)
+{
+	int cur = g_mesh_retire_cur;
+
+	if (!b)
+		return;
+	if (g_nmesh_retire[cur] == g_capmesh_retire[cur]) {
+		uint32_t cap = g_capmesh_retire[cur] ?
+				       g_capmesh_retire[cur] * 2u :
+				       64u;
+		GfxBuf **nb = (GfxBuf **)realloc(g_mesh_retire[cur],
+						 (size_t)cap * sizeof(*nb));
+
+		if (!nb)
+			return;
+		g_mesh_retire[cur] = nb;
+		g_capmesh_retire[cur] = cap;
+	}
+	g_mesh_retire[cur][g_nmesh_retire[cur]++] = b;
+}
+
+static void mesh_retire_drain(void)
+{
+	int prev = g_mesh_retire_cur ^ 1;
+
+	for (uint32_t i = 0; i < g_nmesh_retire[prev]; ++i)
+		gfx_buf_destroy(g_mesh_retire[prev][i]);
+	g_nmesh_retire[prev] = 0;
+	g_mesh_retire_cur = prev;
+}
 static int
 	g_chars_only; /* FFXI_SCENE_CHARS=1: the characters only (chars_flush) */
 static uint32_t
@@ -2558,11 +2602,13 @@ static struct Mesh *mesh_find(uint32_t res, uint32_t vbuf, uint32_t src,
 	for (uint32_t k = 0; k < 64; ++k) {
 		struct Mesh *m = &g_meshes[(h + k) % MESH_SLOTS];
 
-		if (m->res == res)
-			return m->vbuf == vbuf && m->src == src &&
-					       m->n == total ?
-				       m :
-				       NULL;
+		if (m->res == res) {
+			if (m->vbuf == vbuf && m->src == src && m->n == total) {
+				m->used_frame = g_frame_no;
+				return m;
+			}
+			return NULL;
+		}
 		if (!m->res)
 			return NULL;
 	}
@@ -2581,85 +2627,104 @@ static struct Mesh *mesh_build(uint32_t res, uint32_t vbuf, uint32_t total)
 		 nd = rd32(vbuf + 0x60), dup = rd32(vbuf + 0x5c);
 	uint32_t remap = (rd8(res + 0x32) & 0x80) ? rd32(res + 0x3c) : 0;
 	uint32_t h = (res >> 4) * 2654435761u % MESH_SLOTS;
+	struct Mesh *m = NULL;
+	struct Mesh *victim = NULL;
+	uint32_t best_age = 0;
+
 	for (uint32_t k = 0; k < 64; ++k) {
-		struct Mesh *m = &g_meshes[(h + k) % MESH_SLOTS];
+		struct Mesh *c = &g_meshes[(h + k) % MESH_SLOTS];
+		uint32_t age;
 
-		if (m->res == res && m->vbuf == vbuf && m->src == src &&
-		    m->n == total)
-			return m;
-		if (!m->res || m->res == res || k == 63) {
-			uint32_t uvsize = 0,
-				 uvmem = d3d8_world_vmem(rd32(vbuf + 0x4c),
-							 &uvsize);
-			if (!src || !desc || nr + nw + nd != total ||
-			    total > 65536 || (nd && !dup) || !uvmem ||
-			    uvsize < total * 8)
-				return NULL;
-			GfxCharVertex *v =
-				(GfxCharVertex *)calloc(total, sizeof *v);
-			for (uint32_t i = 0; i < nr; ++i) {
-				uint32_t r = src + 24 * i;
-				v[i].a[0] = rdf32(r), v[i].a[1] = rdf32(r + 4),
-				v[i].a[2] = rdf32(r + 8), v[i].a[3] = 1.0f;
-				v[i].na[0] = rdf32(r + 12),
-				v[i].na[1] = rdf32(r + 16),
-				v[i].na[2] = rdf32(r + 20);
-				uint16_t d = rd16(
-					desc +
-					4 * i); /* a descriptor is 4 bytes a vertex: a rigid one uses its first word */
-				cv_bones(&v[i], d, d, remap);
-			}
-			for (uint32_t i = 0; i < nw; ++i) {
-				uint32_t r = src + 24 * nr + 56 * i;
-				GfxCharVertex *o = &v[nr + i];
-				for (int c = 0; c < 4; ++c)
-					o->a[c] = rdf32(r + 8 * c),
-					o->b[c] = rdf32(r + 8 * c + 4);
-				for (int c = 0; c < 3; ++c)
-					o->na[c] = rdf32(r + 32 + 8 * c),
-					o->nb[c] = rdf32(r + 32 + 8 * c + 4);
-				cv_bones(o, rd16(desc + 4 * (nr + i)),
-					 rd16(desc + 4 * (nr + i) + 2), remap);
-			}
-			{
-				uint32_t hdr[2] = { nr, nw };
-				uint64_t mh =
-					scene_fnv1a(14695981039346656037ull,
-						    hdr, sizeof(hdr));
-
-				if (nr + nw > 0)
-					mh = scene_fnv1a(mh, v,
-							 (size_t)(nr + nw) *
-								 sizeof(*v));
-				m->mesh_hash = mh ? mh : 1ull;
-			}
-			for (uint32_t i = 0; i < nd; ++i) {
-				uint32_t s = rd16(dup + 2 * i);
-				v[nr + nw + i] = s < nr + nw ? v[s] : v[0];
-			}
-			if (m->vb)
-				gfx_buf_destroy(m->vb), gfx_buf_destroy(m->uv);
-			free(m->ops);
-			m->ops = NULL;
-			m->nops = 0;
-			m->cmd = 0;
-			m->plan_ok = 0;
-			m->vb = gfx_buf_create(total * (uint32_t)sizeof(*v));
-			gfx_buf_upload(m->vb, v, total * (uint32_t)sizeof(*v));
-			free(v);
-			m->uv = gfx_buf_create(total * 8);
-#ifdef FFXI_WII
-			upload_uv(m->uv, uvmem, total);
-#else
-			gfx_buf_upload(m->uv, GUEST_PTR(uvmem), total * 8);
-#endif
-			m->res = res, m->vbuf = vbuf, m->src = src,
-			m->n = total;
-			++g_ccount.built;
-			return m;
+		if (c->res == res && c->vbuf == vbuf && c->src == src &&
+		    c->n == total) {
+			c->used_frame = g_frame_no;
+			return c;
+		}
+		if (!c->res || c->res == res) {
+			m = c;
+			break;
+		}
+		age = g_frame_no - c->used_frame;
+		if (!victim || age > best_age) {
+			victim = c;
+			best_age = age;
 		}
 	}
-	return NULL;
+	if (!m)
+		m = victim;
+	if (!m)
+		return NULL;
+	uint32_t uvsize = 0;
+	uint32_t uvmem = d3d8_world_vmem(rd32(vbuf + 0x4c), &uvsize);
+
+	if (!src || !desc || nr + nw + nd != total || total > 65536 ||
+	    (nd && !dup) || !uvmem || uvsize < total * 8)
+		return NULL;
+	GfxCharVertex *v = (GfxCharVertex *)calloc(total, sizeof(*v));
+
+	for (uint32_t i = 0; i < nr; ++i) {
+		uint32_t r = src + 24 * i;
+		uint16_t d = rd16(desc + 4 * i);
+
+		v[i].a[0] = rdf32(r);
+		v[i].a[1] = rdf32(r + 4);
+		v[i].a[2] = rdf32(r + 8);
+		v[i].a[3] = 1.0f;
+		v[i].na[0] = rdf32(r + 12);
+		v[i].na[1] = rdf32(r + 16);
+		v[i].na[2] = rdf32(r + 20);
+		/* Rigid vertices use the first word of the 4-byte desc. */
+		cv_bones(&v[i], d, d, remap);
+	}
+	for (uint32_t i = 0; i < nw; ++i) {
+		uint32_t r = src + 24 * nr + 56 * i;
+		GfxCharVertex *o = &v[nr + i];
+
+		for (int c = 0; c < 4; ++c) {
+			o->a[c] = rdf32(r + 8 * c);
+			o->b[c] = rdf32(r + 8 * c + 4);
+		}
+		for (int c = 0; c < 3; ++c) {
+			o->na[c] = rdf32(r + 32 + 8 * c);
+			o->nb[c] = rdf32(r + 32 + 8 * c + 4);
+		}
+		cv_bones(o, rd16(desc + 4 * (nr + i)),
+			 rd16(desc + 4 * (nr + i) + 2), remap);
+	}
+	{
+		uint32_t hdr[2] = { nr, nw };
+		uint64_t mh =
+			scene_fnv1a(14695981039346656037ull, hdr, sizeof(hdr));
+
+		if (nr + nw > 0)
+			mh = scene_fnv1a(mh, v, (size_t)(nr + nw) * sizeof(*v));
+		m->mesh_hash = mh ? mh : 1ull;
+	}
+	for (uint32_t i = 0; i < nd; ++i) {
+		uint32_t s = rd16(dup + 2 * i);
+
+		v[nr + nw + i] = s < nr + nw ? v[s] : v[0];
+	}
+	mesh_retire_buf(m->vb);
+	mesh_retire_buf(m->uv);
+	free(m->ops);
+	m->ops = NULL;
+	m->nops = 0;
+	m->cmd = 0;
+	m->plan_ok = 0;
+	m->vb = gfx_buf_create(total * (uint32_t)sizeof(*v));
+	gfx_buf_upload(m->vb, v, total * (uint32_t)sizeof(*v));
+	free(v);
+	m->uv = gfx_buf_create(total * 8);
+#ifdef FFXI_WII
+	upload_uv(m->uv, uvmem, total);
+#else
+	gfx_buf_upload(m->uv, GUEST_PTR(uvmem), total * 8);
+#endif
+	m->res = res, m->vbuf = vbuf, m->src = src, m->n = total;
+	m->used_frame = g_frame_no;
+	++g_ccount.built;
+	return m;
 }
 
 /*
@@ -3942,6 +4007,8 @@ static void chars_only_frame(void)
 		d3d8_world_front() ? chars_send() : chars_flush();
 	++g_frame_no; /* chars_take's per-frame caches need it */
 	chars_reset();
+	chars_shadow_reset();
+	mesh_retire_drain();
 #if defined(FFXI_SCENE_CHAR_DRAW) && defined(FFXI_SCENE_CHAR_DRAW_END)
 	/*
 	 * The game's own character draws (meshes left to it) don't end the
@@ -4164,6 +4231,7 @@ void scene_frame(void)
 	batch_advance();
 	CHARS_RESET();
 	CHARS_SHADOW_RESET();
+	MESH_RETIRE_DRAIN();
 	g_slot_list = 0;
 	++g_frame_no;
 	float s = gfx_fx_get("scene");

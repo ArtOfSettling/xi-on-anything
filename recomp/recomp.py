@@ -34,16 +34,21 @@ address-to-function table for indirect calls). builds.json is
 recomp/meta/builds.json.
 """
 import argparse
+import bisect
 import collections
 import json
+import multiprocessing
 import os
 import sys
+import time
 
 import capstone
 import pefile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from x86c import FunctionTranslator  # noqa: E402
+import regs_across_calls  # noqa: E402  pylint: disable=wrong-import-position
+import x86c  # noqa: E402  pylint: disable=wrong-import-position
 import wii_prepass  # noqa: E402  pylint: disable=wrong-import-position
 
 # The MSVC CRT's _setjmp3, up to where it stores the return address:
@@ -77,11 +82,20 @@ class Program:
         self.patches = {}  # group -> {address: bytes} (--patches)
         self.overlay = None  # while translating a patched variant: {address: byte}
         self.relocs = self.text_relocations(pe)
+        self._sorted_relocs = None
         self.inner = self.add_data_entries(pe)
         self.inner |= self.add_branch_entries()
         self.setjmp = {e for e in self.entries if self.read(e, len(SETJMP3)) == SETJMP3}
         self.setjmp_sites = []  # the return address of every call to _setjmp3 translated
         wii_prepass.setup(self, pe)  # XI_TRANSLATE_WII's cuts (wii_cuts.py)
+
+    def relocs_in(self, at, n):
+        """Returns the .text relocation sites in [at, at + n), sorted."""
+        if self._sorted_relocs is None:
+            self._sorted_relocs = sorted(self.relocs)
+        lo = bisect.bisect_left(self._sorted_relocs, at)
+        hi = bisect.bisect_left(self._sorted_relocs, at + n)
+        return self._sorted_relocs[lo:hi]
 
     def add_data_entries(self, pe):
         """Adds entries for code that the image's data points at.
@@ -427,37 +441,12 @@ def main():
                     help='a second module (e.g. ffxi for FFXi.dll): functions are named <module>_XXXXXXXX, the '
                          'module has its own relocation delta, and table.c defines RtModule rt_module_<module> '
                          'instead of the rt_table/rt_image_* globals FFXiMain uses')
+    ap.add_argument('--jobs', type=int, default=0,
+                    help='translate in this many processes (default: one per '
+                         'CPU, up to 8; 1 = in this process)')
     args = ap.parse_args()
 
-    meta = json.load(open(args.meta))
-    prog = Program(meta, args.image)
-    prog.prefix = args.module + '_' if args.module else 'f_'
-    for h in filter(None, args.hooks.split(',')):
-        name, addr = h.split('=')
-        prog.hooks[int(addr, 16)] = name
-    for w in filter(None, args.wraps.split(',')):
-        name, addr = w.split('=')
-        a = int(addr, 16)
-        if a not in prog.entries:
-            raise SystemExit('--wraps: %s=%#x is not a function entry in the metadata' % (name, a))
-        prog.wraps[a] = name
-    patched = {}  # function entry -> [groups that patch it]
-    if args.patches:
-        with open(args.patches) as f:
-            for group, spots in json.load(f).items():
-                if not group.replace('_', '').isalnum():
-                    raise SystemExit('--patches: %r is not a C identifier' % group)
-                prog.patches[group] = {}
-                for addr, hexbytes in spots.items():
-                    a = int(addr, 16)
-                    data = bytes.fromhex(hexbytes)
-                    for i, v in enumerate(data):
-                        prog.patches[group][a + i] = v
-                    e = prog.function_of(a)
-                    if e is None:
-                        raise SystemExit('--patches: %s at %#x is in no function' % (group, a))
-                    if group not in patched.setdefault(e, []):
-                        patched[e].append(group)
+    prog, patched = setup(args)
 
     if args.all:
         todo = sorted(prog.entries)
@@ -469,33 +458,31 @@ def main():
             if e not in prog.entries:
                 raise SystemExit('%#x is not a function entry in the metadata' % e)
 
+    t0 = time.monotonic()
     if prog.wii:
-        wii_prepass.run(prog, patched, args.module)
+        wii_prepass.run(prog, patched, args.module,
+                        scan_parallel if use_processes(args, prog, closure)
+                        else None, args)
 
+    print(f'time prepass {time.monotonic() - t0:.1f}s', flush=True)
     done = {}
     unimpl = collections.Counter()
     unimpl_funcs = set()
-    queue = list(todo)
-    while queue:
-        e = queue.pop()
-        if e in done:
-            continue
-        prog.referenced = set()
-        t = FunctionTranslator(prog, e, prog.functions[e])
-        done[e] = t.translate()
-        variants = []
-        for group in patched.get(e, []):
-            prog.overlay = prog.patches[group]
-            v = FunctionTranslator(prog, e, prog.functions[e]).translate()
-            prog.overlay = None
-            variants.append((group, v))
-        if e in prog.wraps or variants:
-            done[e] = gate(prog, e, done[e], variants)
-        for addr, mn, why in t.unimpl:
-            unimpl[why if why.startswith('x87') else mn] += 1
-            unimpl_funcs.add(e)
-        if closure:
-            queue.extend(r for r in prog.referenced if r not in done)
+    if use_processes(args, prog, closure):
+        translate_parallel(args, prog, todo, done, unimpl, unimpl_funcs)
+    else:
+        queue = list(todo)
+        while queue:
+            e = queue.pop()
+            if e in done:
+                continue
+            prog.referenced = set()
+            done[e], bad = translate_one(prog, patched, e)
+            for mn, why in bad:
+                unimpl[why if why.startswith('x87') else mn] += 1
+                unimpl_funcs.add(e)
+            if closure:
+                queue.extend(r for r in prog.referenced if r not in done)
 
     wii_prepass.report(prog, done)
     os.makedirs(args.out, exist_ok=True)
@@ -620,6 +607,185 @@ def main():
         print('unimplemented instructions: %d' % total)
         for k, v in unimpl.most_common(40):
             print('  %7d  %s' % (v, k))
+
+
+def translate_one(prog, patched, e):
+    """One function's C lines and its unimplemented (mnemonic, why)s."""
+    t = FunctionTranslator(prog, e, prog.functions[e])
+    lines = t.translate()
+    variants = []
+    for group in patched.get(e, []):
+        prog.overlay = prog.patches[group]
+        v = FunctionTranslator(prog, e, prog.functions[e]).translate()
+        prog.overlay = None
+        variants.append((group, v))
+    if e in prog.wraps or variants:
+        lines = gate(prog, e, lines, variants)
+    return lines, [(mn, why) for _, mn, why in t.unimpl]
+
+
+MAX_JOBS = 8
+
+# What the whole-program passes leave on the Program for translation to read.
+SHARED = ('wii_opaque', 'flags_nf', 'flags_entry_live', 'flags_keep_ret',
+          'x87cmp', 'cc_reads', 'cc_keeps', 'x87_summaries', 'x87_abi',
+          'x87_unknown_callees', 'ftol_entry', 'ftol_regs', 'rdata',
+          'rdata_ranges', 'ftol_sum', 'regs_w', 'regs_u', 'regs_d')
+
+# Each worker builds its own Program, so this works with fork and spawn alike.
+_worker = None
+
+
+def _worker_init(args, shared):
+    global _worker
+    prog, patched = setup(args)
+    prog.__dict__.update(shared)
+    _worker = (prog, patched)
+
+
+def _begin(prog):
+    """Clears what a task adds to the Program, so it can report just that."""
+    prog.hooked = set()
+    prog.setjmp_sites = []
+    if prog.wii:
+        prog.x87cmp_stats = collections.Counter()
+        prog.rdata_folds = {}
+
+
+def _delta(prog):
+    return (prog.hooked, prog.setjmp_sites,
+            prog.x87cmp_stats if prog.wii else None,
+            prog.rdata_folds if prog.wii else None)
+
+
+def _merge(prog, delta):
+    hooked, sites, stats, folds = delta
+    prog.hooked |= hooked
+    prog.setjmp_sites += sites
+    if stats is not None:
+        prog.x87cmp_stats.update(stats)
+        prog.rdata_folds.update(folds)
+
+
+def _scan_run(entries):
+    prog, _ = _worker
+    _begin(prog)
+    scans, cc_uses = {}, {}
+    for e in entries:
+        t = wii_prepass.translator(prog, e)
+        scans[e] = t.x87_scan()
+        cc_uses[e] = getattr(t, 'cc_has_use', False)
+    return scans, cc_uses, _delta(prog)
+
+
+def _translate_run(entries):
+    prog, patched = _worker
+    _begin(prog)
+    out, bad = {}, []
+    for e in entries:
+        prog.referenced = set()
+        out[e], b = translate_one(prog, patched, e)
+        bad += [(e, mn, why) for mn, why in b]
+    return out, bad, _delta(prog)
+
+
+def use_processes(args, prog, closure):
+    return (not closure and args.jobs != 1 and (os.cpu_count() or 1) > 1
+            and bool(prog.entries))
+
+
+def shared_state(prog):
+    return {k: getattr(prog, k) for k in SHARED if hasattr(prog, k)}
+
+
+def run_in_pool(args, entries, task, shared):
+    """Yields each result of task over slices of entries, run in worker
+    processes that start with prog's shared state."""
+    # Each worker holds its own copy of the image, so cap the default.
+    jobs = args.jobs or min(os.cpu_count() or 1, MAX_JOBS)
+    size = max(1, len(entries) // (jobs * 16))
+    slices = [entries[k:k + size] for k in range(0, len(entries), size)]
+    with multiprocessing.Pool(jobs, _worker_init, (args, shared)) as pool:
+        yield from pool.imap_unordered(task, slices)
+
+
+def analyze_regs(prog):
+    """The whole-program register analysis takes most of a minute. Run it
+    once here and hand the result to the workers."""
+    if x86c.REGS_CALLS and getattr(prog, 'regs_w', None) is None:
+        t0 = time.monotonic()
+        regs_across_calls.analyze(prog, FunctionTranslator)
+        print(f'time registers {time.monotonic() - t0:.1f}s', flush=True)
+
+
+def scan_parallel(args, prog):
+    """wii_prepass.run's scan of every function, across processes."""
+    analyze_regs(prog)
+    t0 = time.monotonic()
+    scans, cc_uses = {}, {}
+    for s, c, delta in run_in_pool(args, sorted(prog.entries),
+                                   _scan_run, shared_state(prog)):
+        scans.update(s)
+        cc_uses.update(c)
+        _merge(prog, delta)
+    print(f'time scan {time.monotonic() - t0:.1f}s', flush=True)
+    return scans, cc_uses
+
+
+def translate_parallel(args, prog, todo, done, unimpl, unimpl_funcs):
+    """Translates every function in todo across processes, into done.
+
+    Functions do not depend on each other with --all, and the output
+    does not depend on the order, so the result matches the serial loop.
+    """
+    analyze_regs(prog)
+    t0 = time.monotonic()
+    for out, bad, delta in run_in_pool(args, todo, _translate_run,
+                                       shared_state(prog)):
+        done.update(out)
+        for e, mn, why in bad:
+            unimpl[why if why.startswith('x87') else mn] += 1
+            unimpl_funcs.add(e)
+        _merge(prog, delta)
+    print(f'time translate {time.monotonic() - t0:.1f}s', flush=True)
+
+
+def setup(args):
+    """The Program for these arguments, and {function entry: [patch groups]}."""
+    with open(args.meta, encoding='utf-8') as f:
+        meta = json.load(f)
+    prog = Program(meta, args.image)
+    prog.prefix = args.module + '_' if args.module else 'f_'
+    for h in filter(None, args.hooks.split(',')):
+        name, addr = h.split('=')
+        prog.hooks[int(addr, 16)] = name
+    for w in filter(None, args.wraps.split(',')):
+        name, addr = w.split('=')
+        a = int(addr, 16)
+        if a not in prog.entries:
+            raise SystemExit(f'--wraps: {name}={a:#x} is not a function '
+                             'entry in the metadata')
+        prog.wraps[a] = name
+    patched = {}  # function entry -> [groups that patch it]
+    if args.patches:
+        with open(args.patches, encoding='utf-8') as f:
+            for group, spots in json.load(f).items():
+                if not group.replace('_', '').isalnum():
+                    raise SystemExit(
+                        f'--patches: {group!r} is not a C identifier')
+                prog.patches[group] = {}
+                for addr, hexbytes in spots.items():
+                    a = int(addr, 16)
+                    data = bytes.fromhex(hexbytes)
+                    for i, v in enumerate(data):
+                        prog.patches[group][a + i] = v
+                    e = prog.function_of(a)
+                    if e is None:
+                        raise SystemExit(
+                            f'--patches: {group} at {a:#x} is in no function')
+                    if group not in patched.setdefault(e, []):
+                        patched[e].append(group)
+    return prog, patched
 
 
 if __name__ == '__main__':
