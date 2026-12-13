@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		409B7CEFA65F44D1710BA37A /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 455CEFB92986BF78A05406BF /* UIKit.framework */; };
+		7A1C0DE5B3A24F6E9D0C1A01 /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7A1C0DE5B3A24F6E9D0C1A02 /* UserNotifications.framework */; };
 		4644CF776D1838571A5B44A7 /* folder_copy.m in Sources */ = {isa = PBXBuildFile; fileRef = 5874C4EDEDD431B53E714805 /* folder_copy.m */; };
 		51AEB50D216EE2D3396A2FCE /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ABF9E86887673B12DF7B6FC5 /* Metal.framework */; };
 		8109832BBC87B528FE31E52D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 83BA414C39106CF018319578 /* LaunchScreen.storyboard */; };
@@ -33,6 +34,7 @@
 		247D4816C5706429F08A3E58 /* addons.rs */ = {isa = PBXFileReference; path = addons.rs; sourceTree = "<group>"; };
 		390139B9B772C00084853857 /* android.rs */ = {isa = PBXFileReference; path = android.rs; sourceTree = "<group>"; };
 		455CEFB92986BF78A05406BF /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		7A1C0DE5B3A24F6E9D0C1A02 /* UserNotifications.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotifications.framework; path = System/Library/Frameworks/UserNotifications.framework; sourceTree = SDKROOT; };
 		493E660A15397917A46CD898 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
 		5176ACD5FC4C951427B68887 /* steamart.rs */ = {isa = PBXFileReference; path = steamart.rs; sourceTree = "<group>"; };
 		56A134717607647A84156799 /* android_game.rs */ = {isa = PBXFileReference; path = android_game.rs; sourceTree = "<group>"; };
@@ -76,6 +78,7 @@
 				DA555C22A8FFD3479B1FDCA4 /* QuartzCore.framework in Frameworks */,
 				EA850E460687C870776278B8 /* Security.framework in Frameworks */,
 				409B7CEFA65F44D1710BA37A /* UIKit.framework in Frameworks */,
+				7A1C0DE5B3A24F6E9D0C1A01 /* UserNotifications.framework in Frameworks */,
 				C4A4915D616FAB680F9991E0 /* WebKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -151,6 +154,7 @@
 				94D912721B8B6659FF829C9F /* QuartzCore.framework */,
 				F4C48892D6FC954EF8D89076 /* Security.framework */,
 				455CEFB92986BF78A05406BF /* UIKit.framework */,
+				7A1C0DE5B3A24F6E9D0C1A02 /* UserNotifications.framework */,
 				E089B1A50373EE9EE494EEBD /* WebKit.framework */,
 			);
 			name = Frameworks;

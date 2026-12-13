@@ -8,6 +8,7 @@
 
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
+#import <UserNotifications/UserNotifications.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <sys/mount.h>
 
@@ -329,4 +330,30 @@ void xi_keep_awake(int on)
 	    else if (before > 0 && jobs == 0)
 		    silence_stop();
     });
+}
+
+// A local notification for an install or update that ended while the player was away. iOS shows it
+// only when the app is not on screen. Asking permission is cheap after the first time.
+void xi_notify_request(void)
+{
+	[UNUserNotificationCenter.currentNotificationCenter
+		requestAuthorizationWithOptions:UNAuthorizationOptionAlert |
+						UNAuthorizationOptionSound
+			      completionHandler:^(BOOL granted, NSError *error){
+			      }];
+}
+
+void xi_notify(const char *title, const char *body)
+{
+	UNMutableNotificationContent *c = [UNMutableNotificationContent new];
+	c.title = @(title);
+	c.body = @(body);
+	c.sound = UNNotificationSound.defaultSound;
+	UNNotificationRequest *r = [UNNotificationRequest
+		requestWithIdentifier:NSUUID.UUID.UUIDString
+			      content:c
+			      trigger:nil];
+	[UNUserNotificationCenter.currentNotificationCenter
+		addNotificationRequest:r
+		 withCompletionHandler:nil];
 }
