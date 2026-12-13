@@ -32,11 +32,11 @@ async function mountProvider() {
   if (wzMounted) return;
   await PROV.ready;
   wzMounted = true;
-  const put = (id, into) => {
+  const put = (id, into, first) => {
     const t = document.getElementById(id);
-    if (t) $(into).append(t.content.cloneNode(true));
+    if (t) $(into)[first ? "prepend" : "append"](t.content.cloneNode(true));
   };
-  put("xi-wizard-kind", "#wz-kinds");
+  put("xi-wizard-kind", "#wz-kinds", true); // the provider's kind leads the list
   put("xi-wizard-server", "#wz-prov-server");
   put("xi-wizard-signin", "#wz-prov-signin");
   wizard.querySelectorAll("#wz-kinds .wz-choice").forEach(bindKind);
@@ -283,18 +283,13 @@ $("#wz-browse").addEventListener("click", async () => {
 // player picks, or downloaded from Square Enix first. The setup steps aside meanwhile and comes back
 // with the new folder chosen.
 async function installGameFiles(from) {
-  const defs = await invoke("game_files_defaults");
-  const what = from
-    ? `Install FINAL FANTASY XI from the installer in ${from}`
-    : `Download FINAL FANTASY XI's installer from Square Enix (${(defs.download_bytes / 1e9).toFixed(1)} GB) into ${defs.download_dir} and install it`;
-  const ok = await dialog.ask(`${what}, into ${defs.game}? The game takes about 15 GB.`, { title: "Install the game", okLabel: "Install", cancelLabel: "Cancel" });
-  if (!ok) return;
   const d = draft;
   const was = phase;
   let failed = "";
   $("#sheet").hidden = true;
   setError("");
   busy("Installing FINAL FANTASY XI", "");
+  allowCancel(true);
   try {
     const got = await invoke("install_game", { from });
     d.game_path = got.game;
@@ -303,6 +298,8 @@ async function installGameFiles(from) {
   } catch (err) {
     failed = String(err);
   }
+  const stopped = failed === "Stopped.";
+  if (stopped) failed = "";
   phase = was;
   render();
   if (draft !== d) return;
@@ -311,6 +308,7 @@ async function installGameFiles(from) {
   gamesListed = null;
   wzGo(wzStep);
   if (failed) toast(failed, { kind: "error", key: "wizard" });
+  if (stopped) toast("Install cancelled. The files were removed.", { key: "wizard" });
 }
 $("#wz-download").addEventListener("click", () => installGameFiles(null));
 $("#wz-from-installer").addEventListener("click", async () => {

@@ -281,20 +281,94 @@ function render() {
     (middle.childElementCount ? after : middle).append(add);
   }
   moveCards(row, was);
+  renderList(a);
   $("#acct-label").textContent = a ? label(a) : "Welcome";
   $("#acct-edit").hidden = !a || phase === "busy";
   $("#acct-kind").textContent = a ? kindName(a) : "";
   $("#acct-sub").textContent = a ? sub(a) : "Add an account to sign in";
 
   $("#no-accounts").hidden = !!a;
-  $("#phase-select").hidden = !(a && phase === "select");
-  $("#phase-otp").hidden = !(a && phase === "otp");
-  $("#phase-busy").hidden = !(a && phase === "busy");
-  $("#phase-ready").hidden = !(a && phase === "ready");
+  setShown($("#phase-select"), !!(a && phase === "select"));
+  setShown($("#phase-otp"), !!(a && phase === "otp"));
+  setShown($("#phase-busy"), !!(a && phase === "busy"));
+  setShown($("#phase-ready"), !!(a && phase === "ready"));
+  if (phase === "busy") {
+    // the sign-in dialog goes at once, so it is never seen over the status dialog
+    document.body.classList.remove("signin-open");
+    $("#phase-select").classList.remove("leaving");
+  }
   if (a && phase === "select") renderSelect(a);
   if (a && phase === "otp") renderOtp(a);
   if (a && phase === "ready") $("#ready-line").textContent = readyLine;
   renderStatus(a);
+}
+
+const COG_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zm5.6 3.6l1.3 1-1.4 2.4-1.5-.6a5 5 0 0 1-1.3.8L10.4 14H7.6l-.3-1.6a5 5 0 0 1-1.3-.8l-1.5.6L3.1 9.8l1.3-1a5 5 0 0 1 0-1.6l-1.3-1L4.5 3.8l1.5.6a5 5 0 0 1 1.3-.8L7.6 2h2.8l.3 1.6a5 5 0 0 1 1.3.8l1.5-.6 1.4 2.4-1.3 1a5 5 0 0 1 0 1.6z" transform="translate(-1.5 0) scale(1.05)"/></svg>';
+
+// the account list in the home panel: one row per account, the selected one banded
+function renderList(a) {
+  const list = $("#acct-list");
+  // a click only moves the band: the rows are rebuilt when an account itself changed
+  const sig = cfg.accounts.map((x) => [x.id, label(x), x.portrait, kindName(x)].join("|")).join("\n");
+  const same = list.dataset.sig === sig;
+  list.dataset.sig = sig;
+  if (same) for (const r of list.children) r.classList.toggle("on", r.dataset.id === selected);
+  else list.replaceChildren();
+  for (const x of same ? [] : cfg.accounts) {
+    const r = document.createElement("button");
+    r.type = "button";
+    r.className = "acct-row" + (x.id === selected ? " on" : "");
+    r.dataset.id = x.id;
+    r.innerHTML = '<span class="acct-disc"></span><span class="acct-text"><b></b><small></small></span>';
+    const disc = r.querySelector(".acct-disc");
+    disc.textContent = label(x).trim().charAt(0).toUpperCase();
+    if (x.portrait) {
+      paintPortrait(disc, x);
+      disc.style.backgroundPosition = "center";
+      disc.classList.add("face");
+    }
+    r.querySelector("b").textContent = label(x);
+    r.querySelector("small").textContent = kindName(x) || sub(x);
+    r.addEventListener("click", () => {
+      if (phase !== "select") return;
+      for (const o of list.children) o.classList.toggle("on", o === r);
+      pick(x.id);
+    });
+    r.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (phase === "select") openAcctMenu(x.id, e.clientX, e.clientY);
+    });
+    // a double click or Enter signs in
+    const signIn = () => {
+      if (phase !== "select") return;
+      if (x.id !== selected) pick(x.id);
+      $("#acct-signin").click();
+    };
+    r.addEventListener("dblclick", signIn);
+    r.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.target !== r) return;
+      e.preventDefault();
+      signIn();
+    });
+    const cog = document.createElement("span");
+    cog.className = "acct-cog";
+    cog.setAttribute("role", "button");
+    cog.title = "Actions";
+    cog.innerHTML = COG_SVG;
+    cog.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (phase !== "select") return;
+      openAcctActions(x.id, cog);
+    });
+    r.append(cog);
+    list.append(r);
+  }
+  $("#acct-add").hidden = false;
+  $("#acct-signin").hidden = !a || phase !== "select";
+  $("#acct-edit-btn").hidden = !a || phase !== "select";
+  $("#dlg-sub").textContent = a ? `${label(a)} · ${kindName(a)}` : "";
+  $("#otp-sub").textContent = a ? `${label(a)} · ${kindName(a)}` : "";
+  $("#ready-who").textContent = a ? `${label(a)} on ${kindName(a)}` : "";
 }
 
 function renderSelect(a) {
@@ -341,13 +415,25 @@ function renderStatus(a) {
 
 // Errors on home show as a toast. "" takes it away again, as a new try starts.
 function setError(msg) {
-  if (msg) toast(msg, { kind: "error", key: "home" });
-  else toast.dismiss("home");
+  if (msg) {
+    toast(msg, { kind: "error", key: "home" });
+    // a wrong password or code: the open field shakes and its rim turns red
+    for (const f of document.querySelectorAll("#ask-password, #ask-second-password, #otp-input")) {
+      if (!f.offsetParent) continue;
+      f.classList.add("bad");
+      replay(f, "shake");
+      f.addEventListener("input", () => f.classList.remove("bad"), { once: true });
+    }
+  } else {
+    toast.dismiss("home");
+  }
 }
 
 async function refreshInstall(a) {
   if (!a || !a.game_path) return;
-  installs[a.game_path] = await invoke("install_info", { gamePath: a.game_path });
+  // what was read last time shows at once; the hash of the game's files is read in the background
+  const path = a.game_path;
+  installs[path] = await invoke("install_info", { gamePath: path });
   render();
   // may ask GitHub for main's runtime.json, so it fills in after
   runtimes[a.game_path] = await invoke("client_status", { gamePath: a.game_path }).catch(() => undefined);
@@ -378,6 +464,7 @@ async function pick(id) {
 
 // --- signing in and playing -------------------------------------------------------------------------
 function busy(title, line) {
+  allowCancel(false);
   phase = "busy";
   $("#busy-title").textContent = title;
   $("#busy-right").textContent = "";
@@ -385,6 +472,18 @@ function busy(title, line) {
   showUpdate(null);
   render();
 }
+
+// Stopping a game install: the download stops and what it wrote is deleted (install_game)
+function allowCancel(on) {
+  const b = $("#busy-cancel");
+  b.hidden = !on;
+  b.disabled = false;
+}
+$("#busy-cancel").addEventListener("click", () => {
+  $("#busy-cancel").disabled = true;
+  $("#busy-line").textContent = "Stopping and removing the files…";
+  invoke("install_cancel", { id: null });
+});
 
 // An update's two bars: files checked against the patch server's list, then files updated. null
 // goes back to the plain busy bar.
@@ -431,7 +530,9 @@ async function signIn(otp) {
     pending[a.id] = { password: pw.password || pending[a.id]?.password, second_password: pw.secondPassword || pending[a.id]?.second_password };
     await remember(a, done.saved);
     readyLine = "Signed in · " + (isProv(a) ? hook("readyNote", a, "") : a.server);
-    phase = "ready";
+    // the Play screen is skipped when signing in goes straight into the game; showing it for an
+    // instant would flash a second dialog over the status one
+    if (a.otp_required) phase = "ready";
     notify("signedIn", a);
   } catch (err) {
     phase = "select";
@@ -439,6 +540,9 @@ async function signIn(otp) {
   }
   $("#ask-password").value = "";
   $("#ask-second-password").value = "";
+  // signing in starts the game, without showing the ready screen; a one-time code account asks for a
+  // fresh code at Play
+  if (phase === "busy" && !a.otp_required) return play("");
   render();
   if (phase === "select") replay($("#phase-select"), "shake");
 }
@@ -515,7 +619,7 @@ listen("game-state", ({ payload }) => {
   } else if (payload.state === "running") {
     busy(payload.message, "The launcher steps aside while the game runs");
   } else if (payload.state === "exited") {
-    phase = "ready";
+    phase = "select";
     readyLine = payload.message;
     render();
     refreshInstall(a); // Play may have rebuilt the client
@@ -536,6 +640,7 @@ listen("game-state", ({ payload }) => {
 
 listen("update-progress", ({ payload }) => {
   if (phase !== "busy") return;
+  allowCancel(false);
   $("#busy-title").textContent = "Updating FINAL FANTASY XI";
   $("#busy-line").textContent = payload.message;
   barLabels("Checking files", "Updating files");
@@ -550,7 +655,12 @@ function barLabels(first, second) {
   b.textContent = second;
 }
 listen("install-progress", ({ payload: p }) => showSteps("Installing the client", p));
-listen("game-files-progress", ({ payload: p }) => showSteps("Installing FINAL FANTASY XI", p));
+listen("game-files-progress", ({ payload: p }) => {
+  const stopping = phase === "busy" && $("#busy-cancel").disabled;
+  showSteps("Installing FINAL FANTASY XI", p);
+  if (stopping) return;
+  allowCancel(true);
+});
 function showSteps(title, p) {
   if (phase !== "busy") busy(title, "");
   $("#busy-title").textContent = title;
@@ -580,7 +690,7 @@ function closeSheet() {
 }
 document.querySelectorAll(".sheet .done").forEach((b) => b.addEventListener("click", closeSheet));
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("#sheet").hidden) closeSheet();
+  if (e.key === "Escape" && !$("#sheet").hidden && !document.querySelector(".dd-list") && !settingsBack()) closeSheet();
 });
 
 // Add / Edit: the account setup, a step at a time, is in wizard.js (openEdit).
@@ -609,6 +719,24 @@ async function moveAccount(id, by) {
   [cfg.accounts[i], cfg.accounts[j]] = [cfg.accounts[j], cfg.accounts[i]];
   await save();
   render();
+}
+
+// The cog on an account row: the same actions as the right-click menu, in the themed list.
+function openAcctActions(id, anchor) {
+  if (id !== selected) pick(id);
+  const i = cfg.accounts.findIndex((a) => a.id === id);
+  const last = cfg.accounts.length - 1;
+  const move = async (by) => {
+    await moveAccount(id, by);
+    document.querySelector(`.acct-row[data-id="${id}"]`)?.focus({ preventScroll: false });
+  };
+  window.openMenu(anchor, [
+    { text: "Edit account", run: () => openEdit(id) },
+    { text: "Change portrait", run: () => openPortrait() },
+    { text: "Move up", disabled: i <= 0, run: () => move(-1) },
+    { text: "Move down", disabled: i >= last, run: () => move(1) },
+    { text: "Delete account", danger: true, run: () => deleteAccount(id) },
+  ]);
 }
 
 // A card's right-click menu: edit, portrait, move, delete. Opening it selects the card.
@@ -654,12 +782,51 @@ $("#acct-edit").addEventListener("click", () => selected && openEdit(selected));
 
 async function openSettings() {
   adv = await invoke("advanced_read").catch(() => ({ fx: {}, modern: {} }));
+  settingsLevel = "list";
   renderSettings();
   openSheet("settings");
   // asks the client itself (host64 --features), so it comes in after the sheet opens
   gfx = await invoke("gfx_backends").catch(() => gfx);
   renderSettings();
 }
+// the Settings panel has two levels, as in the design: the list of sections, then one section's rows
+let settingsLevel = "list";
+const SECTION_HINTS = {
+  display: "Window, resolution, frame rate",
+  quality: "Renderer, anti-aliasing, draw distance",
+  upscaling: "Render at fewer pixels, then fill in",
+  color: "Tone mapping, grading, saturation",
+  shadows: "Sun, moon and lamp shadows",
+  lighting: "Light and fog",
+  fog: "Distance fog and haze",
+  post: "Bloom, depth of field, effects on the whole screen",
+  water: "Water, sky and plants",
+  graphics: "The game's own graphics options",
+  textures: "Texture packs and sharpness",
+  audio: "Volume and sound",
+  interface: "Menus, text and the HUD",
+  menus: "Items of the game's own menus",
+  advanced: "The raw settings files",
+};
+function showSettingsSection(id) {
+  settingsSection = id;
+  settingsLevel = "section";
+  renderSettings();
+  replay($("#game-form"), "swap");
+  $("#game-form").scrollTop = 0;
+}
+// the section list again; true when it was in a section
+function settingsBack() {
+  if ($("#sheet-settings").hidden || settingsLevel === "list") return false;
+  settingsLevel = "list";
+  renderSettings();
+  return true;
+}
+// the next or previous section, from a controller's shoulder buttons
+window.settingsStep = (d) => {
+  const at = SECTIONS.findIndex((s) => s.id === settingsSection);
+  showSettingsSection(SECTIONS[(at + d + SECTIONS.length) % SECTIONS.length].id);
+};
 function renderSettings() {
   const nav = $("#settings-nav");
   nav.innerHTML = "";
@@ -667,21 +834,22 @@ function renderSettings() {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "group" + (s.id === settingsSection ? " on" : "");
-    b.innerHTML = '<span></span><span class="changed" title="Changed from the defaults"></span>';
-    b.firstChild.textContent = s.title;
-    b.lastChild.hidden = !s.rows.some(rowChanged);
-    b.addEventListener("click", () => {
-      settingsSection = s.id;
-      renderSettings();
-      replay($("#game-form"), "swap");
-      $("#game-form").scrollTop = 0;
-    });
+    b.innerHTML = '<span class="g-text"><b></b><small></small></span><span class="changed" title="Changed from the defaults"></span><i class="g-go"></i>';
+    b.querySelector("b").textContent = s.title;
+    b.querySelector("small").textContent = SECTION_HINTS[s.id] || "";
+    b.querySelector(".changed").hidden = !s.rows.some(rowChanged);
+    b.addEventListener("click", () => showSettingsSection(s.id));
     nav.append(b);
   }
   const sec = SECTIONS.find((s) => s.id === settingsSection);
+  $("#sheet-settings").dataset.level = settingsLevel;
+  $("#settings-title").textContent = settingsLevel === "list" ? "Settings" : sec.title;
   const form = $("#game-form");
   const top = form.scrollTop;
   form.innerHTML = `<h3>${sec.title}</h3>`;
+  const back = Object.assign(document.createElement("button"), { type: "button", className: "button set-back", textContent: "‹ Settings" });
+  back.addEventListener("click", settingsBack);
+  form.prepend(back);
   if (sec.note) form.insertAdjacentHTML("beforeend", `<p class="note set-note">${sec.note}</p>`);
   if (sec.id === "advanced") renderAdvanced(form);
   for (const r of sec.rows) form.append(r.head ? Object.assign(document.createElement("h4"), { textContent: r.head }) : settingRow(r));
@@ -970,6 +1138,7 @@ let addonBusy = ""; // what is under way, said in the footer
 let addonArmed = ""; // a Remove clicked once: "kind/name"
 let addonSaid = ""; // what the last file install did, until the next action
 
+const dayOf = (secs) => new Date(secs * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const ago = (secs) => {
   if (!secs) return "";
   const m = Math.round((Date.now() / 1000 - secs) / 60);
@@ -1132,38 +1301,54 @@ function renderAddons(fresh) {
     };
     if (x.installed) {
       const sw = document.createElement("label");
-      sw.className = "addon-on";
+      sw.className = "switch addon-on";
       sw.innerHTML = '<input type="checkbox"><span></span>';
       sw.title = `Loads with ${account() ? label(account()) + "'s" : "the"} game`;
       const box = sw.querySelector("input");
       box.checked = x.enabled;
       box.disabled = busy;
-      sw.lastChild.textContent = x.enabled ? "On" : "Off";
       box.addEventListener("change", () => addonDo("addons_enable", { name: x.name, on: box.checked }, ""));
       acts.append(sw);
-      if (x.update) button("Update", "button primary", () => addonDo("addons_install", { kind: x.kind, name: x.name }, `Updating ${x.title}…`));
       const open = (settings) => invoke("addons_open_folder", { kind: x.kind, name: x.name, settings })
         .catch((err) => toast(err, { kind: "error", title: "Addons" }));
-      button("Folder", "button", () => open(false)).title = "Open its folder";
-      if (x.settings) {
-        button("Settings", "button", () => open(true)).title = x.kind === "ashita"
-          ? "Open its settings folder (Ashita's config/addons)"
-          : "Open its data folder: its settings, and for GearSwap, your job files";
-      }
-      button(addonArmed === key ? "Remove?" : "Remove", "button danger", () => {
-        if (addonArmed !== key) {
-          addonArmed = key;
-          renderAddons();
-          return;
-        }
-        addonDo("addons_remove", { kind: x.kind, name: x.name }, `Removing ${x.title}…`);
+      // the rest of the actions sit in a list under a cog
+      const cog = document.createElement("button");
+      cog.type = "button";
+      cog.className = "addon-cog";
+      cog.title = "Actions";
+      cog.setAttribute("aria-label", `Actions for ${x.title}`);
+      cog.disabled = busy;
+      cog.innerHTML = COG_SVG;
+      cog.addEventListener("click", () => {
+        const rows = [];
+        if (x.update) rows.push({ text: "Update", run: () => addonDo("addons_install", { kind: x.kind, name: x.name }, `Updating ${x.title}…`) });
+        rows.push({ text: "Open its folder", run: () => open(false) });
+        if (x.settings) rows.push({ text: "Open its settings", run: () => open(true) });
+        rows.push({ text: "Remove", danger: true, confirm: "Remove it?", run: () => {
+          // the row folds away while the removal runs
+          row.style.height = row.offsetHeight + "px";
+          row.getBoundingClientRect();
+          row.classList.add("going");
+          row.style.height = "0px";
+          addonDo("addons_remove", { kind: x.kind, name: x.name }, `Removing ${x.title}…`);
+        } });
+        window.openMenu(cog, rows);
       });
+      acts.append(cog);
     } else if (x.listed) {
       button("Install", "button", () => addonDo("addons_install", { kind: x.kind, name: x.name }, `Installing ${x.title}…`));
     }
     list.append(row);
   }
-  if (!shown.length) {
+  if (!shown.length && !addonCat) {
+    // the registries are still loading: grey rows pulse where the addons will be
+    for (let i = 0; i < 5; i++) {
+      const sk = document.createElement("div");
+      sk.className = "addon skel";
+      sk.innerHTML = '<div class="addon-text"><span class="skel-bar w1"></span><span class="skel-bar w2"></span><span class="skel-bar w3"></span></div><span class="skel-bar sw"></span>';
+      list.append(sk);
+    }
+  } else if (!shown.length) {
     const empty = document.createElement("p");
     empty.className = "addon-empty";
     const kind = KIND_NAMES[addonKind];
@@ -1629,3 +1814,10 @@ invoke("platform_info")
     $("#phone-pill").hidden = false;
   })
   .catch(() => {});
+
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a.ext");
+  if (!a) return;
+  e.preventDefault();
+  invoke("phone_open_link", { url: a.dataset.url }).catch(() => {});
+});

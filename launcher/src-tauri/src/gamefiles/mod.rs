@@ -26,6 +26,12 @@ const GAME_MSI: &str = "FINAL_FANTASY_XI.msi";
 const VIEWER_MSI: &str = "PlayOnlineViewer.msi";
 /// in the install root while an install is under way: an install that stopped is redone over it
 const MARK: &str = ".xi-installing";
+/// What an install that the player stopped fails with (installs_cancel sets the flag).
+pub const STOPPED: &str = "Stopped.";
+
+fn stopped() -> bool {
+    crate::installs::CANCEL.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 /// One volume of the set Square Enix publishes on PlayOnline's download page
 /// (https://www.playonline.com/ff11us/download/media/install_win.html), with its size and MD5 (its
@@ -151,6 +157,9 @@ pub fn install(first: &Path, root: &Path, first_step: u32, steps: u32, consume: 
     }
     let mut gone = vec![false; archive.volumes().len()];
     for (i, (cab_name, entry)) in cabs.iter().enumerate() {
+        if stopped() {
+            return Err(STOPPED.into());
+        }
         let base = done;
         let written = stream_cab(&archive, entry, &game_pkg, &mut |n| {
             report(Progress { fraction: Some((base + n) as f32 / total as f32), detail: (*cab_name).clone(), ..step(1, label) })
@@ -304,6 +313,9 @@ pub fn download(dir: &Path, steps: u32, report: &mut dyn FnMut(Progress)) -> Res
         let step = i as u32 + 1;
         let path = dir.join(part.name);
         let checked = checked_mark(&path);
+        if stopped() {
+            return Err(STOPPED.into());
+        }
         if !(checked.is_file() && path.metadata().map(|m| m.len()).ok() == Some(part.size)) {
             let mut tries = 0;
             loop {
@@ -382,6 +394,19 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
 /// How far an install into `root` has come, for one that stopped (the app closed, the phone
 /// restarted): the volumes downloaded (whole, and the bytes of one under way), and whether the
 /// unpacking had begun. Install again picks up from it.
+/// Clears away what a stopped install left: the downloaded set (when this install downloaded it, not
+/// the player's own installer) and, if unpacking had begun, everything it unpacked.
+pub fn discard(root: &Path, downloaded: bool) {
+    if downloaded {
+        let _ = std::fs::remove_dir_all(default_download_dir(root));
+    }
+    if root.join(MARK).exists() {
+        let _ = std::fs::remove_dir_all(root);
+    } else {
+        let _ = std::fs::remove_dir_all(root.join(".xi-setup"));
+    }
+}
+
 /// Deletes what an install under `root` put there: the root (the game and the PlayOnline Viewer)
 /// and the installer set downloaded beside it, whole or in part. Returns the bytes freed.
 pub fn remove(root: &Path) -> Result<u64, String> {
@@ -456,6 +481,9 @@ fn fetch(part: &Part, path: &Path, on: &mut dyn FnMut(u64)) -> Result<(), Fetch>
     let mut buf = vec![0u8; 1 << 20];
     let mut last = std::time::Instant::now();
     loop {
+        if stopped() {
+            return Err(Fetch::Fail(STOPPED.into()));
+        }
         let n = body.read(&mut buf).map_err(|e| Fetch::Again(format!("{url}: {e}")))?;
         if n == 0 {
             break;
@@ -483,6 +511,9 @@ fn md5_of(path: &Path) -> Result<String, String> {
     let mut h = Md5::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
+        if stopped() {
+            return Err(STOPPED.into());
+        }
         let n = f.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
             break;

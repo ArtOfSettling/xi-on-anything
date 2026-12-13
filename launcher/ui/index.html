@@ -8,20 +8,29 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="wizard.css">
   <link rel="stylesheet" href="toast.css">
+  <link rel="stylesheet" href="theme/theme.css">
 </head>
 <body>
+  <canvas id="glow" aria-hidden="true"></canvas>
   <div id="wall"></div>
   <div class="shade"></div>
 
   <!-- the title row, drawn by the window (no native frame): on macOS the window's own buttons sit at
        its left (titleBarStyle Overlay); elsewhere ours sit at its right -->
+  <div class="logo" role="img" aria-label="XI on Anything"></div>
+  <div class="wordmark" aria-label="XI on Anything"><span class="logo-word">XI on Anything</span><span class="logo-rule"></span><span class="logo-tag">FINAL FANTASY XI</span></div>
+
   <header class="titlebar" data-tauri-drag-region>
     <span id="brand" class="brand" data-tauri-drag-region>XI on Anything</span>
     <nav class="pills">
       <button id="update-pill" class="pill on" hidden></button>
-      <button id="settings-pill" class="pill" hidden>Settings</button>
+      <button id="accounts-pill" class="pill on">Accounts</button>
+      <button id="add-pill" class="pill">Add account</button>
       <button id="addons-pill" class="pill">Addons</button>
+      <button id="settings-pill" class="pill" hidden>Settings</button>
       <button id="phone-pill" class="pill" hidden>Phone</button>
+      <button id="bug-pill" class="pill">Report a bug</button>
+      <button id="exit-pill" class="pill">Exit</button>
     </nav>
     <div class="window-controls">
       <button id="win-min" title="Minimise"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
@@ -49,27 +58,44 @@
       <span class="hint">Phoenix XI, CatsEyeXI or a private server</span>
     </div>
 
-    <form id="phase-select" class="stack" hidden>
+    <div id="acct-panel" class="acct-panel">
+      <div id="acct-list" class="acct-list"></div>
+      <div id="acct-foot" class="acct-foot">
+        <button type="button" id="acct-add" class="button" title="Add an account" aria-label="Add an account">Add an account</button>
+        <button type="button" id="acct-edit-btn" class="button" hidden>Edit</button>
+        <button type="button" id="acct-signin" class="button primary" hidden>Sign in</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- dialogs over the home panel: sign in, one-time code, progress, and the play screen -->
+  <div id="dialogs">
+    <form id="phase-select" class="dlg" hidden>
+      <div class="dlg-title">Sign in</div>
+      <div id="dlg-sub" class="dlg-sub"></div>
       <div id="ask-passwords" class="ask" hidden>
+        <span class="dlg-label">Password</span>
         <input id="ask-password" type="password" autocomplete="current-password">
         <input id="ask-second-password" type="password" autocomplete="off" placeholder="Second password">
       </div>
-      <button type="submit" class="glass-button">Sign in<span class="arrow">→</span></button>
-      <span id="select-hint" class="hint"></span>
+      <span id="select-hint" class="dlg-sub"></span>
+      <div class="dlg-actions"><button type="button" id="select-cancel" class="button">Cancel</button><button type="submit" class="button primary">Play</button></div>
     </form>
 
-    <form id="phase-otp" class="stack" hidden>
+    <form id="phase-otp" class="dlg" hidden>
+      <div class="dlg-title">One-time code</div>
+      <div id="otp-sub" class="dlg-sub"></div>
       <label class="otp">
         <span class="otp-box"></span><span class="otp-box"></span><span class="otp-box"></span>
         <span class="otp-box"></span><span class="otp-box"></span><span class="otp-box"></span>
         <input id="otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
       </label>
-      <span id="otp-hint" class="hint light"></span>
-      <div class="row-links"><button type="button" id="otp-cancel" class="link dim">Cancel</button><button type="submit" class="link strong">Verify</button></div>
+      <span id="otp-hint" class="dlg-sub"></span>
+      <div class="dlg-actions"><button type="button" id="otp-cancel" class="button">Cancel</button><button type="submit" class="button primary">Verify</button></div>
     </form>
 
-    <div id="phase-busy" class="glass busy" hidden>
-      <span class="busy-head"><span id="busy-title" class="strong"></span><span id="busy-right" class="mono dim"></span></span>
+    <div id="phase-busy" class="dlg busy" hidden>
+      <span class="busy-head"><span id="busy-title" class="dlg-title"></span><span id="busy-right" class="mono"></span></span>
       <div id="busy-plain" class="bar"><div class="indeterminate"></div></div>
       <div id="busy-update" class="update-bars" hidden>
         <div class="bar-row"><span class="bar-label">Checking files</span><span id="check-count" class="mono dim"></span></div>
@@ -77,15 +103,40 @@
         <div class="bar-row"><span class="bar-label">Updating files</span><span id="update-count" class="mono dim"></span></div>
         <div class="bar"><div id="update-bar"></div></div>
       </div>
-      <span id="busy-line" class="small dim"></span>
+      <span id="busy-line" class="dlg-sub"></span>
+      <div class="dlg-actions"><button type="button" id="busy-cancel" class="button" hidden>Cancel</button></div>
     </div>
 
-    <div id="phase-ready" class="stack" hidden>
-      <button id="play" class="play-button">Play<span class="arrow">→</span></button>
-      <span class="hint"><span id="ready-line"></span><span>·</span><button id="sign-out" class="link">Sign out</button></span>
+    <div id="dlg-exit" class="dlg" hidden>
+      <div class="dlg-title">Exit</div>
+      <div class="dlg-sub">Close the launcher? The game keeps running if it is open.</div>
+      <div class="dlg-actions"><button type="button" id="exit-cancel" class="button">Cancel</button><button type="button" id="exit-ok" class="button primary">Exit</button></div>
     </div>
 
-  </main>
+    <form id="dlg-bug" class="dlg" hidden>
+      <div class="dlg-title">Report a bug</div>
+      <label class="dlg-label" for="bug-what">What happened?</label>
+      <textarea id="bug-what" rows="4" maxlength="5000" placeholder="What you did, what you expected, what went wrong."></textarea>
+      <label class="dlg-label" for="bug-contact">Contact (optional)</label>
+      <input id="bug-contact" class="bug-input" maxlength="150" autocomplete="off" placeholder="An email or Discord name, if you want an answer">
+      <label class="wz-check"><input type="checkbox" id="bug-files" checked> Send these files, with passwords and tokens removed:</label>
+      <ul id="bug-list" class="bug-list"></ul>
+      <div id="bug-bar" class="bar" hidden><div class="indeterminate"></div></div>
+      <div id="bug-line" class="dlg-sub" role="status"></div>
+      <div class="dlg-actions"><button type="button" id="bug-cancel" class="button">Cancel</button><button type="submit" id="bug-send" class="button primary">Send</button></div>
+    </form>
+
+    <div id="phase-ready" class="play-screen" hidden>
+      <div class="play-body">
+        <p>Ready to start as <b id="ready-who"></b>.</p>
+        <p>The game files are up to date. Your passwords stay on this computer.</p>
+        <p>Close this window any time. The game keeps running.</p>
+        <span id="ready-line" hidden></span>
+        <div class="play-actions"><button id="play" class="hex">Play</button><button id="sign-out" class="hex dark">Back</button></div>
+      </div>
+      <div class="play-foot">Play FINAL FANTASY XI.</div>
+    </div>
+  </div>
 
   <!-- the selected account's look: its portrait and its background, each in a dialog of its own -->
   <div id="look-tools" class="look-tools" hidden>
@@ -98,12 +149,13 @@
     <button data-op="edit" role="menuitem">Edit account…</button>
     <button data-op="portrait" role="menuitem">Change portrait…</button>
     <div class="menu-rule"></div>
-    <button data-op="earlier" role="menuitem">Move left</button>
-    <button data-op="later" role="menuitem">Move right</button>
+    <button data-op="earlier" role="menuitem">Move up</button>
+    <button data-op="later" role="menuitem">Move down</button>
     <div class="menu-rule"></div>
     <button data-op="delete" role="menuitem" class="danger">Delete…</button>
   </div>
 
+  <div id="prompts" class="prompts" aria-hidden="true"></div>
   <footer class="statusbar mono">
     <span class="status"><span id="status-dot" class="dot dot-ok"></span><span id="status-text"></span></span>
     <span id="status-right" class="right"></span>
@@ -214,7 +266,7 @@
 
     <!-- the game's own settings, for every account: a section at a time, each row with its default -->
     <section id="sheet-settings" class="card settings-card" hidden>
-      <div class="card-head"><span class="card-title">Settings</span><span class="dim small">The game's own settings, for every account. Used from the next Play.</span><button class="link done">Done</button></div>
+      <div class="card-head"><span class="card-title" id="settings-title">Settings</span><span class="dim small">The game's own settings, for every account. Used from the next Play.</span><button class="link done">Done</button></div>
       <div class="settings-body">
         <nav id="settings-nav" class="settings-nav"></nav>
         <form id="game-form" class="settings-pane" autocomplete="off"></form>
@@ -263,7 +315,28 @@
 
     <!-- the game on an iPhone or iPad (phone.rs) or an Android device (android.rs), built and installed from this computer -->
     <section id="sheet-phone" class="card phone-card" hidden>
-      <div class="card-head"><span class="card-title" id="phone-title">iPhone and iPad</span><span class="dim small">Built on this computer from your own game, then installed on your device.</span><button class="link done">Done</button></div>
+      <div class="card-head"><span class="card-title" id="phone-title">Phone</span><button class="link done">Done</button></div>
+      <div id="phone-guide" class="phone-guide">
+        <div class="guide-col">
+          <h3>iPhone and iPad</h3>
+          <ol>
+            <li>Get <b>XI-on-Anything.ipa</b> from the latest release at <a href="#" class="ext" data-url="https://github.com/ff-on-anything/xi-on-anything/releases/latest">github.com/ff-on-anything/xi-on-anything/releases/latest</a>.</li>
+            <li>Install <b>Sideloadly</b> (<a href="#" class="ext" data-url="https://sideloadly.io">sideloadly.io</a>) on this computer.</li>
+            <li>Connect the iPhone, open the .ipa in Sideloadly and sign in with your Apple Account. A free one works, but its apps run for 7 days, then you install again.</li>
+            <li>On the iPhone, trust the account in Settings &gt; General &gt; VPN &amp; Device Management. Turn on Developer Mode in Settings &gt; Privacy &amp; Security if it asks.</li>
+            <li>Open the app and add your game and signing certificate there.</li>
+          </ol>
+        </div>
+        <div class="guide-col">
+          <h3>Android</h3>
+          <ol>
+            <li>Get the <b>.apk</b> from the latest release at <a href="#" class="ext" data-url="https://github.com/ff-on-anything/xi-on-anything/releases/latest">github.com/ff-on-anything/xi-on-anything/releases/latest</a>, on the phone or on this computer.</li>
+            <li>On the phone, allow installs from the app you opened it with (Settings &gt; Apps &gt; Special access &gt; Install unknown apps).</li>
+            <li>Open the .apk and tap Install. From a computer, you can also run <span class="sel mono">adb install</span> with USB debugging on.</li>
+            <li>Open the app and add your game there.</li>
+          </ol>
+        </div>
+      </div>
       <div id="phone-kinds" class="phone-kinds" role="tablist">
         <button type="button" class="phone-kind" data-kind="ios" role="tab">iPhone and iPad</button>
         <button type="button" class="phone-kind" data-kind="android" role="tab">Android</button>
@@ -301,11 +374,16 @@
 
   </div>
 
+  <script src="theme/glow.js"></script>
+  <script src="theme/nav.js"></script>
+  <script src="theme/scroll.js"></script>
+  <script src="theme/select.js"></script>
   <script src="toast.js"></script>
   <script src="pad.js"></script>
   <script src="settings-data.js"></script>
   <script src="provider.js"></script>
   <script src="main.js"></script>
+  <script src="bugreport.js"></script>
   <script src="wizard.js"></script>
 </body>
 </html>

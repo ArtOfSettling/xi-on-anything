@@ -51,6 +51,27 @@ pub fn show_keyboard() {
 #[derive(Serialize, Clone)]
 pub struct Pad {
     pub button: &'static str,
+    /// whose buttons: "xbox", "ps", "switch" or "deck", for the glyphs on the prompts
+    pub kind: &'static str,
+}
+
+fn pad_kind(gp: gilrs::Gamepad<'_>) -> &'static str {
+    let name = gp.name().to_lowercase();
+    match gp.vendor_id() {
+        Some(0x057e) => return "switch",
+        Some(0x054c) => return "ps",
+        Some(0x28de) => return "deck",
+        _ => {}
+    }
+    if name.contains("nintendo") || name.contains("switch") || name.contains("joy-con") {
+        "switch"
+    } else if name.contains("dualsense") || name.contains("dualshock") || name.contains("playstation") || name.contains("wireless controller") {
+        "ps"
+    } else if name.contains("steam") || name.contains("valve") {
+        "deck"
+    } else {
+        "xbox"
+    }
 }
 
 /// A direction being held: by the d-pad or the stick, since when, and when it was last sent.
@@ -71,13 +92,15 @@ pub fn start(app: AppHandle) {
         };
         let mut held: Option<Held> = None;
         let (mut sx, mut sy) = (0.0f32, 0.0f32);
-        let send = |b: &'static str| {
-            let _ = app.emit("pad", Pad { button: b });
+        let mut kind = "xbox";
+        let send = |b: &'static str, kind: &'static str| {
+            let _ = app.emit("pad", Pad { button: b, kind });
         };
         loop {
             let now = Instant::now();
             while let Some(ev) = gilrs.next_event() {
                 use gilrs::{Axis, Button, EventType};
+                kind = pad_kind(gilrs.gamepad(ev.id));
                 let name = |b: Button| -> Option<&'static str> {
                     Some(match b {
                         Button::DPadUp => "up",
@@ -98,7 +121,7 @@ pub fn start(app: AppHandle) {
                 match ev.event {
                     EventType::ButtonPressed(b, _) => {
                         if let Some(n) = name(b) {
-                            send(n);
+                            send(n, kind);
                             if matches!(n, "up" | "down" | "left" | "right") {
                                 held = Some(Held { dir: n, stick: false, since: now, last: now });
                             }
@@ -123,7 +146,7 @@ pub fn start(app: AppHandle) {
                 };
                 match stick {
                     Some(d) if held.map_or(true, |h| h.dir != d) => {
-                        send(d);
+                        send(d, kind);
                         held = Some(Held { dir: d, stick: true, since: now, last: now });
                     }
                     None => held = None,
@@ -131,8 +154,11 @@ pub fn start(app: AppHandle) {
                 }
             }
             if let Some(h) = held.as_mut() {
-                if now.duration_since(h.since) > Duration::from_millis(400) && now.duration_since(h.last) > Duration::from_millis(120) {
-                    send(h.dir);
+                // a held direction speeds up: 120 ms apart at first, down to 45 ms after a couple of seconds
+                let held_ms = now.duration_since(h.since).as_millis() as u64;
+                let gap = 120u64.saturating_sub(held_ms.saturating_sub(400) / 20).max(45);
+                if held_ms > 400 && now.duration_since(h.last) > Duration::from_millis(gap) {
+                    send(h.dir, kind);
                     h.last = now;
                 }
             }

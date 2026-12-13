@@ -8,6 +8,7 @@ mod android;
 mod android_game;
 mod appicon;
 mod art;
+mod bugreport;
 mod config;
 mod deck;
 mod discord;
@@ -337,7 +338,13 @@ fn list_overlays(folder: String) -> Vec<game::Overlay> {
 
 /// What a FINAL FANTASY XI folder holds, for the Game files sheet. Local only: no version check.
 #[tauri::command]
-fn install_info(game_path: String) -> InstallInfo {
+async fn install_info(game_path: String) -> Result<InstallInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || install_info_now(game_path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn install_info_now(game_path: String) -> InstallInfo {
     let game = std::path::Path::new(&game_path);
     if game_path.is_empty() || !game.join("FFXiMain.dll").exists() {
         return InstallInfo { found: false, version: String::new(), supported: false, build: String::new(), plays: String::new() };
@@ -659,6 +666,18 @@ fn ui_log(app: AppHandle, line: String) {
     }
 }
 
+/// The files "Report a bug" would send, with their sizes.
+#[tauri::command]
+async fn bug_preview(app: AppHandle) -> Result<Vec<bugreport::FileInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || bugreport::preview(&app)).await.map_err(|e| e.to_string())?
+}
+
+/// Uploads the report; the id the server gave it.
+#[tauri::command]
+async fn bug_send(app: AppHandle, what: String, contact: String, with_files: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || bugreport::send(&app, &what, &contact, with_files)).await.map_err(|e| e.to_string())?
+}
+
 /// A test run's Play at start: the password in XI_AUTOPLAY_PASSWORD, set when the app is started by a
 /// test (devicectl's --environment-variables) on a device no one can tap. Nothing otherwise.
 #[tauri::command]
@@ -716,9 +735,12 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
     // a notification, now and then rather than every report
     #[cfg(target_os = "android")]
     android_game::install_started("Installing FINAL FANTASY XI", "Starting");
+    installs::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    let downloaded_here = from.as_deref().is_none_or(str::is_empty);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _awake = Awake::new();
         let root = gamefiles::default_root();
+        let run = || -> Result<GameInstalled, String> {
         #[cfg(target_os = "android")]
         let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
         let mut report = |p: installer::Progress| {
@@ -753,6 +775,13 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
         android_game::install_progress("Updating FINAL FANTASY XI", "", -1.0);
         let update_error = update().err();
         Ok(GameInstalled { game: game.to_string_lossy().into_owned(), update_error })
+        };
+        let out = run();
+        if out.is_err() && installs::CANCEL.load(std::sync::atomic::Ordering::SeqCst) {
+            gamefiles::discard(&root, downloaded_here);
+            return Err(gamefiles::STOPPED.to_string());
+        }
+        out
     })
     .await
     .map_err(|e| e.to_string());
@@ -1213,6 +1242,8 @@ pub fn run() {
             autoplay,
             pick_file,
             ui_log,
+            bug_preview,
+            bug_send,
             install_device_status,
             install_cancel,
             list_art,
