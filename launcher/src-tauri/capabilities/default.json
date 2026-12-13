@@ -11,6 +11,17 @@
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
-    "dialog:default"
+    "dialog:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://github.com/ff-on-anything/xi-on-anything"
+        },
+        {
+          "url": "https://discord.gg/4vUKPgyvEp"
+        }
+      ]
+    }
   ]
 }

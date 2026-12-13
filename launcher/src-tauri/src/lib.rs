@@ -1208,6 +1208,7 @@ pub fn run() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_uri_scheme_protocol("art", |ctx, request| art::serve(ctx.app_handle(), &request))
         .register_uri_scheme_protocol("provider", |_ctx, request| provider::serve(&request))
