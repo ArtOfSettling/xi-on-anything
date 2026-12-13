@@ -177,7 +177,10 @@ summary { color: var(--dim); font-size: 14px; padding: 8px 0; }
 }
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 .grip { width: 40px; height: 4px; border-radius: 2px; background: var(--raised); margin: 4px auto 10px; }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.sheet-head {
+  display: flex; align-items: center; justify-content: space-between; min-height: 44px;
+  position: sticky; top: 0; z-index: 1; background: var(--bg);
+}
 .sheet-head h1 { font-size: 20px; }
 /* a sheet's buttons stay above the keyboard while its fields scroll */
 .sheet-actions {
