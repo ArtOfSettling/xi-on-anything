@@ -752,7 +752,8 @@ def translate_parallel(args, prog, todo, done, unimpl, unimpl_funcs):
 
 def setup(args):
     """The Program for these arguments, and {function entry: [patch groups]}."""
-    meta = json.load(open(args.meta))
+    with open(args.meta, encoding='utf-8') as f:
+        meta = json.load(f)
     prog = Program(meta, args.image)
     prog.prefix = args.module + '_' if args.module else 'f_'
     for h in filter(None, args.hooks.split(',')):
@@ -767,7 +768,7 @@ def setup(args):
         prog.wraps[a] = name
     patched = {}  # function entry -> [groups that patch it]
     if args.patches:
-        with open(args.patches) as f:
+        with open(args.patches, encoding='utf-8') as f:
             for group, spots in json.load(f).items():
                 if not group.replace('_', '').isalnum():
                     raise SystemExit(
