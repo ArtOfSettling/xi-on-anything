@@ -64,6 +64,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -379,6 +380,7 @@ def compile_stale(sources, objdir, extra):
             jobs.append(cc + ['-c'] + flags + ['-MMD', '-MF', deps, s, '-o', obj])
     if jobs:
         print('compiling %d of %d' % (len(jobs), len(sources)))
+        t0 = time.monotonic()
         failed = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
             for n, (cmd, rc) in enumerate(zip(jobs, ex.map(lambda c: subprocess.call(c, cwd=ROOT), jobs)), 1):
@@ -391,6 +393,8 @@ def compile_stale(sources, objdir, extra):
             # (a player's first build on a Steam Deck); a real error fails again, alone
             retry = [cmd for cmd in jobs if cmd[-3] in failed]
             failed = [cmd[-3] for cmd in retry if subprocess.call(cmd, cwd=ROOT)]
+        secs = time.monotonic() - t0
+        print(f'time compile {objdir} {secs:.1f}s')
         if failed:
             raise SystemExit('failed: ' + ', '.join(failed))
     return objs
@@ -414,7 +418,9 @@ def translate():
     if sys.platform == 'linux':
         os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
     build.write_build_h()
+    t0 = time.monotonic()
     build.recomp('generated/all', ['--all'])
+    print(f'time translate {time.monotonic() - t0:.1f}s')
 
 
 def boot64(game):
