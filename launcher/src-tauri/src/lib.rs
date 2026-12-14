@@ -500,8 +500,7 @@ async fn install_from_url(app: AppHandle, id: String, url: String) -> Result<Str
     {
         android_game::install_stopped();
         match &result {
-            Ok(Ok(g)) if g.update_error.is_none() => android_game::notify_done("FINAL FANTASY XI install complete", "The game is ready to play."),
-            Ok(Ok(_)) => android_game::notify_done("FINAL FANTASY XI install complete", "The update after it did not finish."),
+            Ok(Ok(_)) => android_game::notify_done("FINAL FANTASY XI install complete", "The game is ready to play."),
             Ok(Err(e)) if e.as_str() != gamefiles::STOPPED => android_game::notify_done("The install did not finish", e),
             _ => {}
         }
