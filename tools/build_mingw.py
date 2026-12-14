@@ -3,9 +3,9 @@
   python tools/build_mingw.py host64 [--out build\\mingw]
 
 Builds the same game host as tools/build.py host64 (Direct3D 12 and 11,
-SChannel, SDL3) with llvm-mingw's clang and lld, so a player's PC needs no
-Visual Studio. The launcher can carry this toolchain because it may be
-redistributed. MSVC may not. llvm-mingw has everything except SDL3, which
+SChannel and mbedtls, SDL3) with llvm-mingw's clang and lld, so a player's
+PC needs no Visual Studio. The launcher can carry this toolchain because it
+may be redistributed. MSVC may not. llvm-mingw has everything except SDL3, which
 comes from its development package (SDL3_DIR, as for build.py). lld links
 its import library as it is.
 
@@ -183,6 +183,9 @@ def host64(env, out):
                           sdl_inc + gnu(build.HOST_INCLUDES) +
                           gnu(build.MULTI_CFLAGS))
     objs += addon_objects(env, sdl_inc)
+    for n, (inc, sources) in enumerate(build.mbedtls_groups()):
+        objs += compile_stale(env, sources, f'{OBJ}/mbedtls{n}',
+                              gnu(inc) + ['-w', '-DNDEBUG'])
     res = os.path.join(OBJ, 'host64.res.o')
     run(env, ['llvm-windres', '-O', 'coff', '-o', res, 'platforms/windows/host64.rc'])
     objs.append(res)

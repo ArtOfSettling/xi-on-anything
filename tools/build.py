@@ -435,11 +435,28 @@ HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\
              'host\\mathfast.c', 'host\\ftol.c', 'host\\uifast.c',
              'host\\uipkt.c', 'host\\kzdraw.c']
 HOST_SOURCES = HOST_BASE + GFX_SOURCES
-# the sign-in screen's: stb_image
-HOST_INCLUDES = ['/I', 'third_party\\stb']
+# mbedtls: the LandSandBoat sign-in's TLS when SChannel has no TLS 1.3
+# (host/signin/lsb_login.c), built from its manifest (tools/vendor.py)
+MBEDTLS_DIR = 'third_party\\mbedtls'
+_MANIFEST = os.path.join(ROOT, 'third_party', 'mbedtls', 'manifest.json')
+with open(_MANIFEST, encoding='utf-8') as _f:
+    MBEDTLS = json.load(_f)
+
+
+def mbedtls_path(p):
+    return MBEDTLS_DIR + '\\' + p.replace('/', '\\')
+
+
+def mbedtls_includes(dirs):
+    return sum((['/I', mbedtls_path(d)] for d in dirs), [])
+
+
+# the sign-in screen's: stb_image; the sign-in's mbedtls
+HOST_INCLUDES = (['/I', 'third_party\\stb'] +
+                 mbedtls_includes(MBEDTLS['public']))
 # the sign-in screen itself (host/signin/signin.c), the Modern panel (host/modern.c) and what only they use
 SIGNIN_SCREEN = ['host\\signin\\signin.c', 'host\\sewave.c', 'host\\modern.c', 'host\\padmap.c', 'host\\ui\\datui.c', 'host\\ui\\uidraw.c', 'host\\ui\\ui_art.c']
-# the LandSandBoat sign-in's TLS is SChannel here (secur32.lib); mbedtls on POSIX hosts
+# the LandSandBoat sign-in's TLS is SChannel (secur32.lib), then mbedtls
 HOST_LIBS = ['synchronization.lib', 'ws2_32.lib', 'advapi32.lib', 'bcrypt.lib', 'secur32.lib'] + GFX_LIBS
 
 
@@ -456,6 +473,23 @@ LUASOCKET = ['third_party\\luasocket\\src\\' + f for f in ('luasocket.c', 'timeo
 ADDON_INCLUDES = ['/I', 'host\\addons', '/I', 'third_party\\luajit\\src', '/I', 'third_party\\imgui', '/I',
                   'third_party\\luasocket\\src', '/I', 'third_party\\lfs', '/DIMGUI_USER_CONFIG="imconfig_xi.h"',
                   '/D_CRT_SECURE_NO_WARNINGS', '/DLUASOCKET_NODEBUG']
+
+
+def mbedtls_groups():
+    """mbedtls's source groups: (include flags, sources) for each."""
+    return [(mbedtls_includes(g['include']),
+             [mbedtls_path(f) for f in g['sources']])
+            for g in MBEDTLS['groups']]
+
+
+def mbedtls_objects(env, objdir):
+    """mbedtls for the desktop hosts. The UWP app has its own TLS."""
+    flags = ['/nologo', '/O2', '/MT', '/w', '/std:c11', '/DNDEBUG']
+    objs = []
+    for n, (inc, sources) in enumerate(mbedtls_groups()):
+        objs += compile_stale(env, sources, f'{objdir}\\mbedtls{n}', inc,
+                              flags)
+    return objs
 
 
 def luajit(env, uwp):
@@ -596,6 +630,7 @@ def host64(env):
                           'build\\host64', sdl_inc + HOST_INCLUDES,
                           CFLAGS64 + MULTI_CFLAGS)
     objs += addon_objects(env, CFLAGS64, 'build\\host64')
+    objs += mbedtls_objects(env, 'build\\host64')
     # Addons' ffi.C looks in the exe's own exports first, then the CRT,
     # kernel32, user32 and gdi32. The D3DX and gdifonts stand-ins
     # (host/addons/d3d_ffi.c, gdifont_ffi.c) are __declspec(dllexport), so
@@ -621,6 +656,7 @@ def host64_gl(env):
     objs += compile_stale(env, PORTABLE + HOST_BASE + GL_SOURCES + ['runtime\\portable\\gfx\\gfx_queue.c'], 'build\\host64-gl',
                           sdl_inc + HOST_INCLUDES, CFLAGS64 + GL_CFLAGS + queue)
     objs += addon_objects(env, CFLAGS64 + queue, 'build\\host64-gl')
+    objs += mbedtls_objects(env, 'build\\host64-gl')
     libs = [lib for lib in HOST_LIBS if lib not in GFX_LIBS]
     objs.append(host_resources(env, 'build\\host64-gl'))
     run(['link', '/nologo', '/OUT:build\\host64-gl.exe', '/MANIFEST:NO', '/MAP:build\\host64-gl.map', '/MACHINE:X64', sdl_lib] + libs + objs, env)
@@ -636,6 +672,7 @@ def host64_headless(env):
     objs += compile_stale(env, PORTABLE + HOST_BASE + ['runtime\\portable\\gfx\\gfx_null.c'], 'build\\headless', sdl_inc + HOST_INCLUDES,
                           CFLAGS64)
     objs += addon_objects(env, CFLAGS64, 'build\\headless')
+    objs += mbedtls_objects(env, 'build\\headless')
     libs = [lib for lib in HOST_LIBS if lib not in GFX_LIBS]
     objs.append(host_resources(env, 'build\\headless'))
     run(['link', '/nologo', '/OUT:build\\host64-headless.exe', '/MANIFEST:NO', '/MACHINE:X64', sdl_lib] + libs + objs, env)
