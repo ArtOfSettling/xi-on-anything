@@ -11,6 +11,7 @@
 struct sim_clock {
 	unsigned int fps; /* zero leaves the game's pacing alone */
 	int active; /* in the world */
+	int owned; /* a group clock sets the rate, not the control port */
 	double rate, resume;
 	uint64_t frames, anchor_frame, anchor_ns;
 	uint64_t net_tick;

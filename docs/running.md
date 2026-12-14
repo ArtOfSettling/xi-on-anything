@@ -194,6 +194,41 @@ The [replay test](../tools/replay/README.md#test-contact-and-recasts)
 uses these controls to check monster contact at 120 fps and step
 through a 28-minute ability cooldown.
 
+### Run several clients on one clock
+
+On Linux, a private test server can pace a group of clients together.
+Start each one with `FFXI_TIME_SCALE=1 FFXI_SIM_FPS=30`. Pass a connected
+Unix `SOCK_SEQPACKET` socket through exec and set `FFXI_GROUP_CLOCK_FD`
+to its descriptor number. Leave it unset for independent clocks.
+
+The server uses one socket per client. Game packets stay the same.
+Send one ASCII message per packet, up to 1024 bytes, with single spaces
+and no newline. Numbers are unsigned decimal. Use a fresh positive
+32-bit session number `E` each time.
+
+- After login the server sends `ARM E rate T` with a rate of 2, 5 or 10
+  and a start time `T` in Unix milliseconds. At a frame boundary the
+  client sets its count to zero, replies `READY E` and waits. It must
+  be in the world with no step pending. During a session `time` reports
+  `group: true` and only the server controls the clock.
+- Once all clients are ready, `GRANT E F` lets the client finish through
+  frame `F` since the start. Each grant replaces the last and can only
+  increase or stay the same. The client sends `ACK E A` with the count
+  of finished frames every three frames and at the limit.
+- The server grants only whole frames it has processed. It stays at most
+  200 game ms (six frames) ahead of the lowest acknowledged count. A
+  stall slows the group down. The client drops time lost to a long stall.
+- On leaving the world the client sends `ZONE E A`. The server pauses
+  and stops granting frames. Loading continues. On return the client
+  sends `BACK E A` at the same count and resumes its calendar at `T`
+  plus `A / 30` seconds. The server waits for everyone to return.
+- To stop, the server sends `DRAIN E F` with the last grant. The client
+  finishes those frames, sends `DONE E F` and waits. Once everyone is
+  done, the server sends `RELEASE E` to restore 1×.
+- During a session, `FAIL E`, a broken socket or an invalid message
+  leaves the client held until closed. Retire the whole group if a
+  client disconnects or stops responding.
+
 ## Environment variables
 
 | variable | what it does |
@@ -206,6 +241,7 @@ through a 28-minute ability cooldown.
 | `FFXI_FPS_LIMIT=<n>` | Hold uncapped frames to n a second, over the setting. |
 | `FFXI_TIME_SCALE=<rate>` | [Fixed steps](#speed-up-or-step-through-a-test) in the world. Game seconds per real second. Use 0 to start paused. |
 | `FFXI_SIM_FPS=<n>` | Frames per game second with `FFXI_TIME_SCALE`. From 30 to 1000, default 60. |
+| `FFXI_GROUP_CLOCK_FD=<fd>` | [Run several clients on one clock](#run-several-clients-on-one-clock) on Linux. |
 | `FFXI_CONTROL=<port>` | Open the local control port. Use 1 for port 54300. |
 | `FFXI_DISPLAY_PACE=1` | Time frames to the display's refreshes (experimental, off by default). Where the graphics back end says when frames go up and can hold one for its refresh (Metal), each frame is aimed at a refresh and the world moves by the time between them, so motion on screen stays even. `/framepace` shows its state, `/framepace on` or `off` switches it in game. |
 | `FFXI_BG_FPS=<n>` | Hold uncapped frames to n a second while another app has the focus (30; 0 never). |

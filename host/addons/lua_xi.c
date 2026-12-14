@@ -1130,6 +1130,8 @@ static int x_simulation(lua_State *L)
 
 	if (!s->fps)
 		return luaL_error(L, "start with FFXI_TIME_SCALE");
+	if (s->owned && strcmp(cmd, "time"))
+		return luaL_error(L, "the group clock owns the simulation");
 	if (!strcmp(cmd, "step")) {
 		double n = luaL_checknumber(L, 2);
 
@@ -1146,9 +1148,11 @@ static int x_simulation(lua_State *L)
 	} else if (strcmp(cmd, "time")) {
 		return luaL_error(L, "unknown simulation command");
 	}
-	lua_createtable(L, 0, 7);
+	lua_createtable(L, 0, 8);
 	lua_pushboolean(L, s->active);
 	lua_setfield(L, -2, "active");
+	lua_pushboolean(L, s->owned);
+	lua_setfield(L, -2, "group");
 	lua_pushnumber(L, s->rate);
 	lua_setfield(L, -2, "scale");
 	lua_pushnumber(L, s->resume);

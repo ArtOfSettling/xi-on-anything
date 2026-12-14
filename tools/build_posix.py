@@ -18,7 +18,7 @@
         (runtime/portable/gfx/gfx_key.h), without a GPU (tests/gfx/gfx_key_test.c)
   python3 tools/build_posix.py pacetest                  frame pacing
         (host/pace.c) against a made-up display, without the game
-        (tests/host/pace_test.c)
+        (tests/host/pace_test.c), plus the group clock on Linux
   python3 tools/build_posix.py giltest                   gil counter input
         (host/gil_input.h), without the game (tests/host/gil_input_test.c)
   python3 tools/build_posix.py datuitest --game <folder>  the game's UI art read from its DATs (host/ui/datui.c):
@@ -227,7 +227,7 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'runtime/portable/winapi/input.c', 'runtime/portable/winapi/dinput.c', 'runtime/portable/winapi/ws2.c', 'host/host64.c',
                 'host/signin/lsb_login.c', 'host/ui/datui.c', 'host/ui/uidraw.c', 'host/modern.c', 'host/padmap.c', 'host/cexi.c', 'host/discord.c', 'host/frame.c', 'host/scene.c', 'host/ps2fix.c', 'host/texload.c', 'host/texcache.c', 'host/signin/signin.c', 'host/sewave.c', 'host/ui/ui_art.c', 'host/ui/vicons.c', 'host/signin/keychain.c', 'host/appdefaults.c',
                 'runtime/portable/geometry/geometry_hooks.c',
-                'host/frametrace.c', 'host/pace.c',
+                'host/frametrace.c', 'host/pace.c', 'host/group_clock.c',
                 'host/kzpose.c', 'host/kzpose_core.c', 'host/kzpose_fast.c',
                 'host/kzpose_trace.c', 'host/calclight.c', 'host/envfast.c',
                 'host/mathfast.c', 'host/ftol.c', 'host/uifast.c',
@@ -679,11 +679,16 @@ def keytest():
 
 
 def pacetest():
-    """host/pace.c against a made-up display: tests/host/pace_test.c."""
+    """Test display pacing and the Linux group clock without the game."""
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
     run(CC + CFLAGS + ['-I', 'host', '-o', 'build/pace_test',
                        'tests/host/pace_test.c', 'host/pace.c', '-lm'])
     run(['build/pace_test'])
+    if sys.platform == 'linux':
+        run(CC + CFLAGS + ['-I', 'host', '-o', 'build/group_clock_test',
+                           'tests/host/group_clock_test.c',
+                           'host/group_clock.c', '-lm'])
+        run(['build/group_clock_test'])
 
 
 def giltest():

@@ -41,6 +41,7 @@
  * FFXI_TIME_SCALE selects fixed steps in the world. A frame always
  * advances 1 / FFXI_SIM_FPS seconds, even when running ahead of real
  * time. Lobby waits and the display clock stay on real time.
+ * FFXI_GROUP_CLOCK_FD hands those steps to a group clock (group_clock.h).
  *
  * FFXI_FRAMELOG=1 logs the frame rate, the mean delta and the sixtieths
  * handed out each second.
@@ -58,6 +59,7 @@
 #include "build.h"
 #include "frametrace.h"
 #include "gfx.h"
+#include "group_clock.h"
 #include "gthread.h"
 #include "pace.h"
 #include "plat.h"
@@ -102,6 +104,7 @@ static const uint32_t WAIT_SITES[] = {
 #endif
 
 struct sim_clock frame_sim;
+static struct group_clock g_group;
 
 static int g_on; /* the host supplies this frame's delta */
 static int
@@ -473,7 +476,7 @@ static uint32_t
 static uint64_t g_sim_epoch;
 static uint64_t g_zone_ns, g_zone_ms;
 
-/* The server keeps running while the client loads the zone. */
+/* Outside a group the server keeps running while the client loads. */
 static void sim_zone(const uint8_t *p, size_t n)
 {
 	uint32_t sec, ms;
@@ -495,8 +498,13 @@ static int sim_net_tick(uint32_t clock)
 {
 	uint64_t ms = sim_elapsed_ms(&frame_sim);
 	uint32_t delta = sim_net_ms(&frame_sim);
-	uint64_t stamp = g_sim_epoch + ms;
+	uint64_t stamp = group_earth_ms(&g_group, &frame_sim);
 
+	/* A group session sets the calendar. The epoch carries it on after. */
+	if (stamp)
+		g_sim_epoch = stamp - ms;
+	else
+		stamp = g_sim_epoch + ms;
 	wr32(clock, (uint32_t)(rt_monotonic_ns() / 1000000));
 	wr32(clock + 12, (uint32_t)(stamp / 1000));
 	wr32(clock + 16, (uint32_t)(stamp % 1000));
@@ -1245,6 +1253,13 @@ static void sim_setup(void)
 	       fps);
 }
 
+static void group_log(void)
+{
+	if (g_group.note[0])
+		rt_log("[recomp] group clock: %s\n", g_group.note);
+	g_group.note[0] = 0;
+}
+
 void frame_setup(void)
 {
 	const char *s = getenv("FFXI_FPS_LIMIT");
@@ -1270,6 +1285,11 @@ void frame_setup(void)
 		 !strcmp(s, "orig")  ? MODE_ORIG :
 				       MODE_SPLIT;
 	sim_setup();
+	s = getenv("FFXI_GROUP_CLOCK_FD");
+	if (s && *s) {
+		group_open(&g_group, s, frame_sim.fps);
+		group_log();
+	}
 	for (s = getenv("FFXI_FRAME_FLIP"); s && *s && g_nflip < 64;) {
 		char *end;
 		unsigned long a = strtoul(s, &end, 16);
@@ -1551,9 +1571,25 @@ static void limit_frame(uint64_t now)
 }
 
 #if HAVE_FRAME
+/* The window is closing. A held group session cannot run frames to quit. */
+static int sim_quit(uint64_t now)
+{
+	SDL_PumpEvents();
+	if (!SDL_HasEvent(SDL_EVENT_QUIT) &&
+	    !SDL_HasEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED))
+		return 0;
+	if (frame_sim.owned) {
+		rt_log("[recomp] group clock: window closed while held\n");
+		exit(1);
+	}
+	sim_rate(&frame_sim, 1, now);
+	return 1;
+}
+
 static void sim_present(int active, uint64_t now)
 {
 	uint64_t wait;
+	int held;
 
 	if (active != frame_sim.active) {
 		uint32_t clock = rd32(FFXI_FRAME_NET_CLOCK);
@@ -1566,7 +1602,10 @@ static void sim_present(int active, uint64_t now)
 			uint64_t ms =
 				rd32(clock + 12) * 1000ull + rd32(clock + 16);
 
-			if (g_zone_ns) {
+			if (frame_sim.owned) {
+				ms = group_earth_ms(&g_group, &frame_sim);
+				g_zone_ns = 0;
+			} else if (g_zone_ns) {
 				double load = (now - g_zone_ns) / 1e6 *
 					      frame_sim.rate;
 
@@ -1580,37 +1619,44 @@ static void sim_present(int active, uint64_t now)
 		g_net_ms = 0;
 		g_carry = g_dt_sum = 0;
 	}
-	if (!active)
+	group_frame(&g_group, &frame_sim, now);
+	group_log();
+	held = group_held(&g_group, &frame_sim);
+	if (!active && !held)
 		return;
-	wait = sim_frame_wait_ns(&frame_sim, now,
-				 rt_load32_relaxed(&rt_lock_contended));
+	wait = held ? SIM_POLL_NS :
+		      sim_frame_wait_ns(&frame_sim, now,
+					rt_load32_relaxed(&rt_lock_contended));
 	while (wait) {
 		uint64_t woke;
-		int held = gt_holds();
+		int locked = gt_holds();
 
 		if (wait < SIM_POLL_NS) {
 			wait_until(now + wait, now, &woke);
 			break;
 		}
-		if (held)
+		if (locked)
 			gt_unlock();
-		plat_sleep_ms(SIM_POLL_MS);
-		if (held)
+		if (!group_sleep(&g_group, SIM_POLL_MS))
+			plat_sleep_ms(SIM_POLL_MS);
+		if (locked)
 			gt_lock();
-		if (frame_sim.rate * frame_sim.fps < 5) {
-			SDL_PumpEvents();
-			if (SDL_HasEvent(SDL_EVENT_QUIT) ||
-			    SDL_HasEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED)) {
-				sim_rate(&frame_sim, 1, now);
+		if (held || frame_sim.rate * frame_sim.fps < 5) {
+			if (sim_quit(now))
 				break;
-			}
-			if (!addons_control_frame() && !frame_sim.rate) {
+			if (!addons_control_frame() && !frame_sim.rate &&
+			    !frame_sim.owned) {
 				rt_log("[recomp] no control port, resuming\n");
 				sim_rate(&frame_sim, frame_sim.resume, now);
 			}
 		}
 		now = rt_monotonic_ns();
-		wait = sim_wait_ns(&frame_sim, now);
+		group_frame(&g_group, &frame_sim, now);
+		group_log();
+		held = group_held(&g_group, &frame_sim);
+		if (!held && !frame_sim.active)
+			break;
+		wait = held ? SIM_POLL_NS : sim_wait_ns(&frame_sim, now);
 	}
 }
 #endif
