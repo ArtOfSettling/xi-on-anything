@@ -1265,7 +1265,7 @@ static void env_light(EnvLight *e, uint32_t env, uint32_t mgr)
 	}
 	light_factor(L1);
 	dir_light(e->sun_dir, e->sun_col, L1);
-	sky_turn(e->sun_dir);
+	sky_turn_sun(e->sun_dir);
 	if (env) {
 		float k = sky_swap();
 
@@ -1273,7 +1273,7 @@ static void env_light(EnvLight *e, uint32_t env, uint32_t mgr)
 	}
 	light_factor(L2);
 	dir_light(e->sun2_dir, e->sun2_col, L2);
-	sky_turn(e->sun2_dir);
+	sky_turn_sun(e->sun2_dir);
 	color4(e->ambient, amb);
 	color4(e->fog_col, fogc);
 	float day = scene_day();
