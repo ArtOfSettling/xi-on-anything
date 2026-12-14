@@ -468,6 +468,77 @@ static void make_zone_test_glb(const char *path)
 	assert(write_glb(path, json, bin, 68u) == 1);
 }
 
+static void test_shared_images(const char *dir)
+{
+	/* A single RGBA pixel, also used for roughness and occlusion. */
+	static const uint8_t png[] = {
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
+		0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+		0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+		0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9c, 0x63, 0x10, 0x54, 0x32, 0x76, 0x01, 0x00,
+		0x01, 0x59, 0x00, 0xab, 0x13, 0x2a, 0x25, 0xab, 0x00, 0x00,
+		0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	};
+	static const char *const parts[] = {
+		"{\"asset\":{\"version\":\"2.0\"},",
+		"\"buffers\":[{\"byteLength\":106}],",
+		"\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},",
+		"{\"buffer\":0,\"byteOffset\":36,\"byteLength\":70}],",
+		"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,",
+		"\"count\":3,\"type\":\"VEC3\"}],",
+		"\"images\":[{\"bufferView\":1,\"mimeType\":\"image/png\"}],",
+		"\"textures\":[{\"source\":0},{\"source\":0}],",
+		"\"materials\":[{\"pbrMetallicRoughness\":{",
+		"\"baseColorTexture\":{\"index\":0},",
+		"\"metallicRoughnessTexture\":{\"index\":1}},",
+		"\"normalTexture\":{\"index\":1}},",
+		"{\"pbrMetallicRoughness\":{",
+		"\"baseColorTexture\":{\"index\":1},",
+		"\"metallicRoughnessTexture\":{\"index\":0}},",
+		"\"occlusionTexture\":{\"index\":1}},",
+		"{\"occlusionTexture\":{\"index\":0}}],",
+		"\"meshes\":[{\"primitives\":[",
+		"{\"attributes\":{\"POSITION\":0},\"material\":0},",
+		"{\"attributes\":{\"POSITION\":0},\"material\":1},",
+		"{\"attributes\":{\"POSITION\":0},\"material\":2}]}],",
+		"\"nodes\":[{\"mesh\":0},{\"mesh\":0}]}",
+		NULL,
+	};
+	char json[1024];
+	struct GfxPbrZoneMesh zone = { 0 };
+	struct GfxPbrPropData first, second;
+	struct GfxPbrPropPrim *p;
+	uint8_t bin[36 + sizeof(png)] = { 0 };
+
+	snprintf(zone.glb_path, sizeof(zone.glb_path), "%s/maps.glb", dir);
+	join_parts(json, sizeof(json), parts);
+	memcpy(bin + 36, png, sizeof(png));
+	assert(write_glb(zone.glb_path, json, bin, sizeof(bin)));
+	assert(gfx_pbr_load_zone_glb(&zone, &first));
+	assert(first.nprims == 6);
+	p = first.prims;
+	assert(p[0].albedo && p[0].albedo == p[0].normal);
+	assert(p[0].albedo == p[1].albedo && p[0].albedo == p[3].albedo);
+	assert(!p[2].albedo && !p[2].normal);
+	for (int i = 0; i < 3; i++)
+		assert(p[i].orm && p[i].orm == p[i + 3].orm);
+	assert(p[0].orm->pixels.data[0] == 255);
+	assert(p[1].orm->pixels.data[0] == 17);
+	assert(p[1].orm->pixels.data[1] == 34);
+	assert(p[1].orm->pixels.data[3] == 255);
+	assert(p[2].orm->pixels.data[1] == 255);
+	assert(p[2].orm->pixels.data[2] == 0);
+
+	assert(gfx_pbr_load_zone_glb(&zone, &second));
+	assert(second.prims[0].albedo != p[0].albedo);
+	gfx_pbr_prop_data_free(&first);
+	assert(second.prims[0].albedo->pixels.data[0] == 17);
+	assert(second.prims[0].albedo->pixels.data[3] == 68);
+	gfx_pbr_prop_data_free(&second);
+	unlink(zone.glb_path);
+}
+
 static void test_zone_layer3_loader(const char *dir)
 {
 	char p_z[512], z_root[576], z235[600], z250[600], f_buf[660];
@@ -564,6 +635,7 @@ int main(void)
 	test_skinned_and_prop_loaders(root);
 	test_pack_model_manifest_and_priority(root);
 	test_zone_layer3_loader(root);
+	test_shared_images(root);
 	rmdir(root);
 	printf("pbr_model_test: PASS\n");
 	return 0;

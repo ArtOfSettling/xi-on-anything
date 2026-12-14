@@ -19,15 +19,58 @@
 
 #include "gfx_pbr_pack.h"
 
+/* Primitives borrow the model's images. The renderer owns the uploads. */
+struct pbr_mdl_image {
+	struct GfxPbrImage pixels;
+	GfxTex *texture;
+	int tried;
+	struct pbr_mdl_image *next;
+	const struct pbr_mdl_image *mr, *occ;
+};
+
+struct pbr_mdl_images {
+	struct pbr_mdl_image *raw;
+	size_t count;
+	const cgltf_image *first;
+};
+
+static int pbr_mdl_images_init(struct pbr_mdl_images *images,
+			       const cgltf_data *data)
+{
+	if (!data->images_count)
+		return 1;
+	images->raw = calloc(data->images_count, sizeof(*images->raw));
+	if (!images->raw)
+		return 0;
+	images->count = data->images_count;
+	images->first = data->images;
+	return 1;
+}
+
+static void pbr_mdl_images_free(struct pbr_mdl_images *images)
+{
+	for (size_t i = 0; i < images->count; i++) {
+		struct pbr_mdl_image *raw = &images->raw[i];
+
+		while (raw->next) {
+			struct pbr_mdl_image *variant = raw->next;
+
+			raw->next = variant->next;
+			gfx_pbr_image_free(&variant->pixels);
+			free(variant);
+		}
+		gfx_pbr_image_free(&raw->pixels);
+	}
+	free(images->raw);
+}
+
 struct GfxPbrCharPrim {
 	GfxCharVertex *verts;
 	float *uvs;
 	uint32_t *indices;
 	uint32_t nverts;
 	uint32_t nidx;
-	struct GfxPbrImage albedo;
-	struct GfxPbrImage normal;
-	struct GfxPbrImage orm;
+	struct pbr_mdl_image *albedo, *normal, *orm;
 	float base_color[4];
 	float nrm;
 	float rough;
@@ -40,6 +83,7 @@ struct GfxPbrCharPrim {
 };
 
 struct GfxPbrCharData {
+	struct pbr_mdl_images images;
 	struct GfxPbrCharPrim *prims;
 	uint32_t nprims;
 	uint32_t max_bone;
@@ -49,9 +93,7 @@ struct GfxPbrPropPrim {
 	uint8_t *verts; /* 36-byte FVF 0x152 vertices (pos, nrm, col, uv) */
 	uint32_t nverts;
 	uint32_t ntris;
-	struct GfxPbrImage albedo;
-	struct GfxPbrImage normal;
-	struct GfxPbrImage orm;
+	struct pbr_mdl_image *albedo, *normal, *orm;
 	float nrm;
 	float rough;
 	float metal;
@@ -64,6 +106,7 @@ struct GfxPbrPropPrim {
 };
 
 struct GfxPbrPropData {
+	struct pbr_mdl_images images;
 	struct GfxPbrPropPrim *prims;
 	uint32_t nprims;
 	float mn[3];
@@ -75,9 +118,6 @@ static void pbr_mdl_free_char_prim(struct GfxPbrCharPrim *p)
 	free(p->verts);
 	free(p->uvs);
 	free(p->indices);
-	gfx_pbr_image_free(&p->albedo);
-	gfx_pbr_image_free(&p->normal);
-	gfx_pbr_image_free(&p->orm);
 	memset(p, 0, sizeof(*p));
 }
 
@@ -87,6 +127,7 @@ static void gfx_pbr_char_data_free(struct GfxPbrCharData *d)
 		return;
 	for (uint32_t i = 0; i < d->nprims; ++i)
 		pbr_mdl_free_char_prim(&d->prims[i]);
+	pbr_mdl_images_free(&d->images);
 	free(d->prims);
 	memset(d, 0, sizeof(*d));
 }
@@ -94,9 +135,6 @@ static void gfx_pbr_char_data_free(struct GfxPbrCharData *d)
 static void pbr_mdl_free_prop_prim(struct GfxPbrPropPrim *p)
 {
 	free(p->verts);
-	gfx_pbr_image_free(&p->albedo);
-	gfx_pbr_image_free(&p->normal);
-	gfx_pbr_image_free(&p->orm);
 	memset(p, 0, sizeof(*p));
 }
 
@@ -106,6 +144,7 @@ static void gfx_pbr_prop_data_free(struct GfxPbrPropData *d)
 		return;
 	for (uint32_t i = 0; i < d->nprims; ++i)
 		pbr_mdl_free_prop_prim(&d->prims[i]);
+	pbr_mdl_images_free(&d->images);
 	free(d->prims);
 	memset(d, 0, sizeof(*d));
 }
@@ -241,67 +280,82 @@ static int pbr_mdl_load_cgltf_img(const char *glb_path, const cgltf_image *img,
 	return 0;
 }
 
-static void pbr_mdl_build_orm(const char *glb_path, const cgltf_image *mr_img,
-			      const cgltf_image *occ_img,
-			      struct GfxPbrImage *out)
+static struct pbr_mdl_image *pbr_mdl_get_image(struct pbr_mdl_images *images,
+					       const char *path,
+					       const cgltf_image *src)
 {
-	struct GfxPbrImage mr, occ;
-	int has_mr, has_occ;
+	struct pbr_mdl_image *map;
 
-	memset(out, 0, sizeof(*out));
-	has_mr = pbr_mdl_load_cgltf_img(glb_path, mr_img, &mr);
-	has_occ = (occ_img && occ_img != mr_img) ?
-			  pbr_mdl_load_cgltf_img(glb_path, occ_img, &occ) :
-			  0;
-	if (!has_mr && !has_occ)
-		return;
-	if (has_mr && mr.fmt == GFX_PBR_FMT_RGBA8) {
-		size_t px = (size_t)mr.w * (size_t)mr.h;
-
-		for (size_t i = 0; i < px; ++i) {
-			uint8_t ao = 255u;
-
-			if (occ_img == mr_img) {
-				ao = mr.data[i * 4u + 0];
-			} else if (has_occ && occ.fmt == GFX_PBR_FMT_RGBA8 &&
-				   occ.w == mr.w && occ.h == mr.h) {
-				ao = occ.data[i * 4u + 0];
-			}
-			mr.data[i * 4u + 0] = ao;
-			mr.data[i * 4u + 3] = 255u;
-		}
-		*out = mr;
-		if (has_occ)
-			gfx_pbr_image_free(&occ);
-		return;
+	if (!src)
+		return NULL;
+	map = &images->raw[src - images->first];
+	if (!map->tried) {
+		map->tried = 1;
+		pbr_mdl_load_cgltf_img(path, src, &map->pixels);
 	}
-	if (has_occ && occ.fmt == GFX_PBR_FMT_RGBA8) {
-		size_t px = (size_t)occ.w * (size_t)occ.h;
+	return map->pixels.data ? map : NULL;
+}
 
-		for (size_t i = 0; i < px; ++i) {
-			occ.data[i * 4u + 1] = 255u;
-			occ.data[i * 4u + 2] = 0u;
-			occ.data[i * 4u + 3] = 255u;
-		}
-		*out = occ;
-		if (has_mr)
-			gfx_pbr_image_free(&mr);
-		return;
+/* A color or normal map can also supply channels for several ORM maps. */
+static struct pbr_mdl_image *pbr_mdl_build_orm(struct pbr_mdl_image *mr,
+					       struct pbr_mdl_image *occ)
+{
+	struct pbr_mdl_image *base, *map;
+	struct GfxPbrImage *out;
+
+	if (mr && mr->pixels.fmt != GFX_PBR_FMT_RGBA8)
+		mr = NULL;
+	if (occ && occ->pixels.fmt != GFX_PBR_FMT_RGBA8)
+		occ = NULL;
+	base = mr ? mr : occ;
+	if (!base)
+		return NULL;
+	for (map = base->next; map; map = map->next)
+		if (map->mr == mr && map->occ == occ)
+			return map;
+
+	map = calloc(1, sizeof(*map));
+	if (!map)
+		return NULL;
+	out = &map->pixels;
+	*out = base->pixels;
+	out->data = malloc(out->data_size);
+	if (!out->data) {
+		free(map);
+		return NULL;
 	}
-	if (has_mr)
-		gfx_pbr_image_free(&mr);
-	if (has_occ)
-		gfx_pbr_image_free(&occ);
+	memcpy(out->data, base->pixels.data, out->data_size);
+	for (size_t i = 0; i < (size_t)out->w * out->h; i++) {
+		uint8_t *px = out->data + i * 4;
+
+		if (!mr) {
+			px[1] = 255;
+			px[2] = 0;
+		} else if (occ && occ->pixels.w == out->w &&
+			   occ->pixels.h == out->h) {
+			px[0] = occ->pixels.data[i * 4];
+		} else {
+			px[0] = 255;
+		}
+		px[3] = 255;
+	}
+	map->mr = mr;
+	map->occ = occ;
+	map->next = base->next;
+	base->next = map;
+	return map;
 }
 
 static void
-pbr_mdl_read_mat_imgs(const char *glb_path, const cgltf_material *mat,
-		      struct GfxPbrImage *albedo, struct GfxPbrImage *normal,
-		      struct GfxPbrImage *orm, float *nrm_scale, float *rough,
-		      float *metal, float *base_col, float emissive[3],
-		      int *alpha_test, int *double_sided)
+pbr_mdl_read_mat_imgs(struct pbr_mdl_images *images, const char *glb_path,
+		      const cgltf_material *mat, struct pbr_mdl_image **albedo,
+		      struct pbr_mdl_image **normal, struct pbr_mdl_image **orm,
+		      float *nrm_scale, float *rough, float *metal,
+		      float *base_col, float emissive[3], int *alpha_test,
+		      int *double_sided)
 {
 	const cgltf_image *ai = NULL, *ni = NULL, *mri = NULL, *oi = NULL;
+	struct pbr_mdl_image *mr, *occ;
 
 	*nrm_scale = 1.0f;
 	*rough = 0.72f;
@@ -339,9 +393,11 @@ pbr_mdl_read_mat_imgs(const char *glb_path, const cgltf_material *mat,
 		*alpha_test = 1;
 	if (mat->double_sided)
 		*double_sided = 1;
-	pbr_mdl_load_cgltf_img(glb_path, ai, albedo);
-	pbr_mdl_load_cgltf_img(glb_path, ni, normal);
-	pbr_mdl_build_orm(glb_path, mri, oi, orm);
+	*albedo = pbr_mdl_get_image(images, glb_path, ai);
+	*normal = pbr_mdl_get_image(images, glb_path, ni);
+	mr = pbr_mdl_get_image(images, glb_path, mri);
+	occ = pbr_mdl_get_image(images, glb_path, oi);
+	*orm = pbr_mdl_build_orm(mr, occ);
 }
 
 static void pbr_mdl_build_skin_tables(const struct GfxPbrModelSpec *spec,
@@ -465,6 +521,7 @@ static void pbr_mdl_calc_smooth_nrms(const float *pos, uint32_t nverts,
 }
 
 static int pbr_mdl_build_char_prim(const struct GfxPbrModelSpec *spec,
+				   struct pbr_mdl_images *images,
 				   const cgltf_primitive *pr,
 				   const float wm[16], const uint32_t *jmap,
 				   const float *ibms, cgltf_size nj, int flip_y,
@@ -634,10 +691,10 @@ static int pbr_mdl_build_char_prim(const struct GfxPbrModelSpec *spec,
 	free(nrm);
 	out->nverts = nverts;
 	out->nidx = nidx;
-	pbr_mdl_read_mat_imgs(spec->glb_path, pr->material, &out->albedo,
-			      &out->normal, &out->orm, &out->nrm, &out->rough,
-			      &out->metal, out->base_color, em_unused,
-			      &out->alpha_test, &out->double_sided);
+	pbr_mdl_read_mat_imgs(images, spec->glb_path, pr->material,
+			      &out->albedo, &out->normal, &out->orm, &out->nrm,
+			      &out->rough, &out->metal, out->base_color,
+			      em_unused, &out->alpha_test, &out->double_sided);
 	out->spec = 1.0f;
 	if (spec->double_sided)
 		out->double_sided = 1;
@@ -666,7 +723,8 @@ static int gfx_pbr_load_char_glb(const struct GfxPbrModelSpec *spec,
 	    cgltf_result_success)
 		return 0;
 	if (cgltf_load_buffers(&opts, data, spec->glb_path) !=
-	    cgltf_result_success) {
+		    cgltf_result_success ||
+	    !pbr_mdl_images_init(&out->images, data)) {
 		cgltf_free(data);
 		return 0;
 	}
@@ -696,9 +754,10 @@ static int gfx_pbr_load_char_glb(const struct GfxPbrModelSpec *spec,
 		for (cgltf_size pi = 0; pi < mesh->primitives_count; ++pi) {
 			struct GfxPbrCharPrim prim;
 
-			if (!pbr_mdl_build_char_prim(
-				    spec, &mesh->primitives[pi], wm, jmap, ibms,
-				    nj, flip_y, &prim, &out->max_bone))
+			if (!pbr_mdl_build_char_prim(spec, &out->images,
+						     &mesh->primitives[pi], wm,
+						     jmap, ibms, nj, flip_y,
+						     &prim, &out->max_bone))
 				continue;
 			if (out->nprims == cap) {
 				uint32_t ncap = cap ? cap * 2u : 4u;
@@ -719,7 +778,10 @@ static int gfx_pbr_load_char_glb(const struct GfxPbrModelSpec *spec,
 		free(jmap);
 		free(ibms);
 	}
+	out->images.first = NULL;
 	cgltf_free(data);
+	if (!out->nprims)
+		gfx_pbr_char_data_free(out);
 	return out->nprims > 0;
 }
 
@@ -738,6 +800,7 @@ static uint32_t pbr_mdl_pack_bgra(const float col[4])
 }
 
 static int pbr_mdl_build_prop_prim(const struct GfxPbrModelSpec *spec,
+				   struct pbr_mdl_images *images,
 				   const cgltf_primitive *pr,
 				   const float wm[16], int flip_y,
 				   struct GfxPbrPropPrim *out, float mn[3],
@@ -775,10 +838,10 @@ static int pbr_mdl_build_prop_prim(const struct GfxPbrModelSpec *spec,
 	out->verts = (uint8_t *)malloc((size_t)nverts * 36u);
 	if (!out->verts)
 		return 0;
-	pbr_mdl_read_mat_imgs(spec->glb_path, pr->material, &out->albedo,
-			      &out->normal, &out->orm, &out->nrm, &out->rough,
-			      &out->metal, bcf, out->emissive, &out->alpha_test,
-			      &out->double_sided);
+	pbr_mdl_read_mat_imgs(images, spec->glb_path, pr->material,
+			      &out->albedo, &out->normal, &out->orm, &out->nrm,
+			      &out->rough, &out->metal, bcf, out->emissive,
+			      &out->alpha_test, &out->double_sided);
 	for (int c = 0; c < 3; ++c)
 		bcf[c] = powf(fmaxf(bcf[c], 0.0f), 1.0f / 2.2f);
 	for (uint32_t ti = 0; ti < ntris; ++ti) {
@@ -890,7 +953,8 @@ static int gfx_pbr_load_prop_glb(const struct GfxPbrModelSpec *spec,
 	    cgltf_result_success)
 		return 0;
 	if (cgltf_load_buffers(&opts, data, spec->glb_path) !=
-	    cgltf_result_success) {
+		    cgltf_result_success ||
+	    !pbr_mdl_images_init(&out->images, data)) {
 		cgltf_free(data);
 		return 0;
 	}
@@ -915,8 +979,8 @@ static int gfx_pbr_load_prop_glb(const struct GfxPbrModelSpec *spec,
 			struct GfxPbrPropPrim prim;
 
 			if (!pbr_mdl_build_prop_prim(
-				    spec, &mesh->primitives[pi], wm, flip_y,
-				    &prim, out->mn, out->mx))
+				    spec, &out->images, &mesh->primitives[pi],
+				    wm, flip_y, &prim, out->mn, out->mx))
 				continue;
 			if (out->nprims == cap) {
 				uint32_t ncap = cap ? cap * 2u : 4u;
@@ -935,7 +999,10 @@ static int gfx_pbr_load_prop_glb(const struct GfxPbrModelSpec *spec,
 			out->prims[out->nprims++] = prim;
 		}
 	}
+	out->images.first = NULL;
 	cgltf_free(data);
+	if (!out->nprims)
+		gfx_pbr_prop_data_free(out);
 	return out->nprims > 0;
 }
 

@@ -835,12 +835,16 @@ static void pbr_zone_own_texture(GfxTex *t)
 	}
 }
 
-static GfxTex *pbr_zone_upload(const struct GfxPbrImage *img)
+static GfxTex *pbr_mdl_upload(struct pbr_mdl_image *map, int zone)
 {
-	GfxTex *t = pbr_upload_image(img);
-
-	pbr_zone_own_texture(t);
-	return t;
+	if (!map)
+		return NULL;
+	if (!map->texture) {
+		map->texture = pbr_upload_image(&map->pixels);
+		if (zone)
+			pbr_zone_own_texture(map->texture);
+	}
+	return map->texture;
 }
 
 static void pbr_zone_meshes_clear(void)
@@ -904,14 +908,12 @@ static void pbr_zone_load_one(const struct GfxPbrZoneMesh *zm)
 		p->ntris = src->ntris;
 		p->flags = (src->double_sided ? 1u : 0u) |
 			   (src->alpha_test ? 2u : 0u) | (zm->wet ? 8u : 0u);
-		p->albedo = src->albedo.data ? pbr_zone_upload(&src->albedo) :
-					       g_white2d;
+		p->albedo = pbr_mdl_upload(src->albedo, 1);
 		if (!p->albedo)
 			p->albedo = g_white2d;
-		p->normal = src->normal.data ? pbr_zone_upload(&src->normal) :
-					       NULL;
-		p->orm = src->orm.data ? pbr_zone_upload(&src->orm) :
-					 pbr_mdl_orm_unit();
+		p->normal = pbr_mdl_upload(src->normal, 1);
+		p->orm = src->orm ? pbr_mdl_upload(src->orm, 1) :
+				    pbr_mdl_orm_unit();
 		p->nrm = src->nrm;
 		p->rough = src->rough;
 		p->metal = src->metal;
@@ -2072,16 +2074,13 @@ static struct pbr_char_gpu *pbr_char_gpu_get(const GfxCharItem *it, int load)
 		gfx_buf_upload(dst->ib, src->indices, src->nidx * 4u);
 		dst->nidx = src->nidx;
 		dst->ntris = src->nidx / 3u;
-		dst->albedo = src->albedo.data ?
-				      pbr_upload_image(&src->albedo) :
-				      pbr_mdl_solid_tex(src->base_color);
+		dst->albedo = src->albedo ? pbr_mdl_upload(src->albedo, 0) :
+					    pbr_mdl_solid_tex(src->base_color);
 		if (!dst->albedo)
 			dst->albedo = g_white2d;
-		dst->normal = src->normal.data ?
-				      pbr_upload_image(&src->normal) :
-				      NULL;
-		dst->orm = src->orm.data ? pbr_upload_image(&src->orm) :
-					   pbr_mdl_orm_unit();
+		dst->normal = pbr_mdl_upload(src->normal, 0);
+		dst->orm = src->orm ? pbr_mdl_upload(src->orm, 0) :
+				      pbr_mdl_orm_unit();
 		dst->nrm = src->nrm;
 		dst->rough = src->rough;
 		dst->metal = src->metal;
@@ -2158,14 +2157,11 @@ static struct pbr_prop_gpu *pbr_prop_gpu_get(const GfxWorldItem *it, int load,
 		gfx_buf_upload(dst->vb, src->verts, src->nverts * 36u);
 		dst->nverts = src->nverts;
 		dst->ntris = src->ntris;
-		dst->albedo = src->albedo.data ?
-				      pbr_upload_image(&src->albedo) :
-				      g_white2d;
-		dst->normal = src->normal.data ?
-				      pbr_upload_image(&src->normal) :
-				      NULL;
-		dst->orm = src->orm.data ? pbr_upload_image(&src->orm) :
-					   pbr_mdl_orm_unit();
+		dst->albedo = src->albedo ? pbr_mdl_upload(src->albedo, 0) :
+					    g_white2d;
+		dst->normal = pbr_mdl_upload(src->normal, 0);
+		dst->orm = src->orm ? pbr_mdl_upload(src->orm, 0) :
+				      pbr_mdl_orm_unit();
 		dst->nrm = src->nrm;
 		dst->rough = src->rough;
 		dst->metal = src->metal;
