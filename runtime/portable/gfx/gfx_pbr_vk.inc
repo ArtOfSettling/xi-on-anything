@@ -824,7 +824,24 @@ static void pbr_resolve(GfxTex *t)
 }
 
 static GfxTex *pbr_mdl_orm_unit(void);
-static int pbr_mdl_is_shared_tex(GfxTex *t);
+static uint32_t g_nglb_tex;
+
+/* The zone owns each upload once, regardless of how many props use it. */
+static void pbr_zone_own_texture(GfxTex *t)
+{
+	if (t && g_mesh.from_pack) {
+		t->zone_next = g_mesh.zone_textures;
+		g_mesh.zone_textures = t;
+	}
+}
+
+static GfxTex *pbr_zone_upload(const struct GfxPbrImage *img)
+{
+	GfxTex *t = pbr_upload_image(img);
+
+	pbr_zone_own_texture(t);
+	return t;
+}
 
 static void pbr_zone_meshes_clear(void)
 {
@@ -835,12 +852,13 @@ static void pbr_zone_meshes_clear(void)
 
 		if (p->vb)
 			gfx_buf_destroy(p->vb);
-		if (p->albedo && !pbr_mdl_is_shared_tex(p->albedo))
-			gfx_tex_destroy(p->albedo);
-		if (p->normal && !pbr_mdl_is_shared_tex(p->normal))
-			gfx_tex_destroy(p->normal);
-		if (p->orm && !pbr_mdl_is_shared_tex(p->orm))
-			gfx_tex_destroy(p->orm);
+	}
+	g_nglb_tex = 0;
+	while (g_mesh.zone_textures) {
+		GfxTex *t = g_mesh.zone_textures;
+
+		g_mesh.zone_textures = t->zone_next;
+		gfx_tex_destroy(t);
 	}
 	g_mesh.nprops = 0;
 	g_mesh.nglbs = 0;
@@ -886,13 +904,13 @@ static void pbr_zone_load_one(const struct GfxPbrZoneMesh *zm)
 		p->ntris = src->ntris;
 		p->flags = (src->double_sided ? 1u : 0u) |
 			   (src->alpha_test ? 2u : 0u) | (zm->wet ? 8u : 0u);
-		p->albedo = src->albedo.data ? pbr_upload_image(&src->albedo) :
+		p->albedo = src->albedo.data ? pbr_zone_upload(&src->albedo) :
 					       g_white2d;
 		if (!p->albedo)
 			p->albedo = g_white2d;
-		p->normal = src->normal.data ? pbr_upload_image(&src->normal) :
+		p->normal = src->normal.data ? pbr_zone_upload(&src->normal) :
 					       NULL;
-		p->orm = src->orm.data ? pbr_upload_image(&src->orm) :
+		p->orm = src->orm.data ? pbr_zone_upload(&src->orm) :
 					 pbr_mdl_orm_unit();
 		p->nrm = src->nrm;
 		p->rough = src->rough;
@@ -1027,7 +1045,6 @@ struct glb_tex_ent {
 };
 
 static struct glb_tex_ent g_glb_tex[128];
-static uint32_t g_nglb_tex;
 
 static const uint8_t *glb_img_bytes(const cgltf_image *img, size_t *out_sz)
 {
@@ -1089,6 +1106,7 @@ static GfxTex *glb_get_tex(const char *path, const cgltf_data *data,
 		}
 	}
 	t = pbr_upload_rgba(dec.data, dec.w, dec.h);
+	pbr_zone_own_texture(t);
 	gfx_pbr_image_free(&dec);
 	if (t)
 		bindless_tex_fast(t);
@@ -1971,11 +1989,6 @@ static GfxTex *pbr_mdl_orm_unit(void)
 		g_mdl.orm_unit = pbr_upload_rgba(px, 1u, 1u);
 	}
 	return g_mdl.orm_unit;
-}
-
-static int pbr_mdl_is_shared_tex(GfxTex *t)
-{
-	return !t || t == g_white2d || t == g_mdl.orm_unit;
 }
 
 static int pbr_mdl_ensure_cap(uint32_t need)

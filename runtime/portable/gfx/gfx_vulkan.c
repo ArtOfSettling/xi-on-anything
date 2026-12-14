@@ -205,6 +205,7 @@ struct GfxTex {
 	float pbr_nrm, pbr_rough, pbr_metal, pbr_spec, pbr_pom, pbr_wet;
 	float pbr_sss, pbr_sheen;
 	struct GfxTex *pbr_albedo, *pbr_normal, *pbr_orm;
+	struct GfxTex *zone_next;
 	uint8_t pbr_checked, pbr_dumped;
 };
 
@@ -2429,6 +2430,7 @@ static struct {
 	struct pbr_light lights[GFX_PBR_MAX_ZONE_LIGHTS];
 	uint32_t nlights;
 	struct pbr_prop *props;
+	GfxTex *zone_textures;
 	uint32_t nprops, capprops;
 	struct pbr_glb_spec glbs[GFX_PBR_MAX_ZONE_MESHES];
 	uint32_t nglbs;
