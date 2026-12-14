@@ -1,0 +1,127 @@
+"""Builds the game for players, so their machines never translate it.
+
+  python3 tools/prebuilt_game.py build --dlls <folder> --platform <name>
+  python3 tools/prebuilt_game.py manifest dist
+
+build translates and compiles every game build in --dlls, a folder with
+one <build label>/FFXiMain.dll and FFXi.dll per build (the labels of
+recomp/meta/builds.json). Each becomes dist/xi-game-<label>-<platform>.tar.gz
+with a game.json naming the build, platform and client version.
+
+manifest writes dist/manifest.json: every archive with its build, platform
+and SHA-256, for the launcher to pick from. The game-libs workflow runs both
+and publishes the result as the game-<client version> release.
+"""
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tarfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import buildinfo  # noqa: E402  pylint: disable=wrong-import-position
+
+ROOT = buildinfo.ROOT
+PLATFORMS = ('windows-x64', 'macos-arm64', 'linux-x86_64', 'linux-aarch64')
+APP = 'Final Fantasy XI.app'
+
+
+def run(args):
+    print('>', ' '.join(args), flush=True)
+    subprocess.check_call(args, cwd=ROOT)
+
+
+def tool(name, *args):
+    run([sys.executable, os.path.join('tools', name)] + list(args))
+
+
+def build_one(platform, game, kit):
+    """Builds the client for the game in folder game.
+
+    Returns {name in the archive: path}.
+    """
+    tool('prepare.py', '--game', game)
+    out = os.path.join(ROOT, 'build')
+    if platform == 'windows-x64':
+        win = os.path.join(out, 'mingw')
+        tool('build_mingw.py', 'host64', '--out', win)
+        # obj/ and the like stay behind: only the files beside host64.exe
+        return {n: os.path.join(win, n) for n in os.listdir(win)
+                if os.path.isfile(os.path.join(win, n))}
+    if platform == 'macos-arm64':
+        tool('build_posix.py', 'app', '--game', game)
+        return {APP: os.path.join(out, APP)}
+    tool('build_posix.py', 'host64', '--game', game, '--kit', kit)
+    return {n: os.path.join(out, n) for n in ('host64', 'runtime.json')}
+
+
+def build(a):
+    known = buildinfo.known()
+    labels = sorted(d for d in os.listdir(a.dlls)
+                    if os.path.isdir(os.path.join(a.dlls, d)))
+    unknown = [d for d in labels if d not in known]
+    if unknown:
+        raise SystemExit('not in recomp/meta/builds.json: ' +
+                         ', '.join(unknown))
+    if a.platform.startswith('linux') and not a.kit:
+        raise SystemExit('linux needs --kit (platforms/linux/kit.sh)')
+    os.makedirs(a.out, exist_ok=True)
+    version = buildinfo.runtime()['version']
+    for label in labels:
+        files = build_one(a.platform, os.path.abspath(
+            os.path.join(a.dlls, label)), a.kit)
+        info = os.path.join(ROOT, 'build', 'game.json')
+        with open(info, 'w') as f:
+            json.dump({'build': label, 'platform': a.platform,
+                       'runtime': buildinfo.runtime()}, f, indent=1)
+        files['game.json'] = info
+        name = f'xi-game-{label}-{a.platform}.tar.gz'
+        with tarfile.open(os.path.join(a.out, name), 'w:gz') as t:
+            for arcname, path in sorted(files.items()):
+                t.add(path, arcname)
+        print(f'packed {name} (client {version})', flush=True)
+
+
+def manifest(a):
+    files = []
+    for name in sorted(os.listdir(a.dist)):
+        if not (name.startswith('xi-game-') and name.endswith('.tar.gz')):
+            continue
+        path = os.path.join(a.dist, name)
+        with tarfile.open(path) as t:
+            info = json.load(t.extractfile('game.json'))
+        with open(path, 'rb') as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        files.append({'name': name, 'build': info['build'],
+                      'platform': info['platform'], 'sha256': digest,
+                      'size': os.path.getsize(path)})
+    with open(os.path.join(ROOT, 'runtime.json')) as f:
+        version = json.load(f)['version']
+    with open(os.path.join(a.dist, 'manifest.json'), 'w') as f:
+        json.dump({'format': 'xi-game-manifest/1', 'runtime': version,
+                   'commit': buildinfo.runtime()['commit'], 'files': files},
+                  f, indent=1)
+    print(f'manifest: {len(files)} archives for client {version}')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    b = sub.add_parser('build')
+    b.add_argument('--dlls', required=True)
+    b.add_argument('--platform', required=True, choices=PLATFORMS)
+    b.add_argument('--kit', help='linux: the kit folder (build_posix.py kit)')
+    b.add_argument('--out', default=os.path.join(ROOT, 'dist'))
+    m = sub.add_parser('manifest')
+    m.add_argument('dist')
+    a = ap.parse_args()
+    if getattr(a, 'kit', None):
+        a.kit = os.path.abspath(a.kit)
+    (build if a.cmd == 'build' else manifest)(a)
+
+
+if __name__ == '__main__':
+    main()

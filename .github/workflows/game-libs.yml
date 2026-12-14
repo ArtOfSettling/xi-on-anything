@@ -1,0 +1,127 @@
+# Builds the game for players (tools/prebuilt_game.py): every game build whose DLLs CI has, for
+# each desktop platform. A published release puts them in the game-<client version> release,
+# with manifest.json listing them. A change to this file builds them as artifacts only.
+#
+# The DLLs are game-dlls.tar.gz.enc in the game-dlls pre-release: a tarball of
+# <build label>/FFXiMain.dll and FFXi.dll, encrypted with GAME_DLLS_KEY:
+#
+#   openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt \
+#     -in game-dlls.tar.gz -out game-dlls.tar.gz.enc -pass file:<key file>
+name: game-libs
+
+on:
+  release:
+    types: [published]
+  push:
+    paths: [.github/workflows/game-libs.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # the launcher's releases only: not the game-dlls, kit or toolchain pre-releases
+    if: github.event_name == 'push' || startsWith(github.event.release.tag_name, 'v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            zig: x86_64
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            zig: aarch64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: The game's DLLs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ secrets.GAME_DLLS_KEY }}
+        run: |
+          gh release download game-dlls --pattern game-dlls.tar.gz.enc --dir "$RUNNER_TEMP"
+          printf %s "$KEY" > "$RUNNER_TEMP/key"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
+            -in "$RUNNER_TEMP/game-dlls.tar.gz.enc" -pass "file:$RUNNER_TEMP/key" | tar xz -C "$RUNNER_TEMP"
+          rm "$RUNNER_TEMP/key" "$RUNNER_TEMP/game-dlls.tar.gz.enc"
+          ls "$RUNNER_TEMP/game-dlls"
+
+      # Windows: the toolchain the launcher used to build with (installer.rs TOOLCHAIN), its
+      # Python carrying the translator's packages
+      - name: Windows toolchain
+        if: runner.os == 'Windows'
+        run: |
+          line="$(grep -A3 '^const TOOLCHAIN' launcher/src-tauri/src/installer.rs)"
+          url="$(sed -n 's/.*url: "\(.*\)".*/\1/p' <<<"$line")"
+          sha="$(sed -n 's/.*sha256: "\(.*\)".*/\1/p' <<<"$line")"
+          curl -fsSL -o "$RUNNER_TEMP/tc.tar.gz" "$url"
+          echo "$sha  $RUNNER_TEMP/tc.tar.gz" | sha256sum -c -
+          mkdir -p /c/tc && tar xzf "$RUNNER_TEMP/tc.tar.gz" -C /c/tc
+          echo "LLVM_MINGW=C:/tc/llvm-mingw" >> "$GITHUB_ENV"
+          echo "SDL3_DIR=C:/tc/sdl3" >> "$GITHUB_ENV"
+          echo "PY=C:/tc/python/python.exe" >> "$GITHUB_ENV"
+
+      # Linux: the kit, built as linux-kit.yml does, then linked with zig as the launcher did
+      - name: Linux tools and kit
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev \
+            libvulkan-dev
+          curl -fsSL https://ziglang.org/download/0.14.1/zig-${{ matrix.zig }}-linux-0.14.1.tar.xz | sudo tar xJ -C /opt
+          sudo ln -s /opt/zig-${{ matrix.zig }}-linux-0.14.1/zig /usr/local/bin/zig
+          python3 -m pip install --break-system-packages capstone pefile
+          platforms/linux/kit.sh
+          echo "XI_CC=zig cc -target ${{ matrix.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
+          echo "XI_CXX=zig c++ -target ${{ matrix.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
+          echo "KIT_ARGS=--kit build/kit" >> "$GITHUB_ENV"
+
+      - name: The translator's Python packages
+        if: runner.os == 'macOS'
+        run: python3 -m pip install --break-system-packages capstone pefile
+
+      - name: Build
+        run: |
+          "${PY:-python3}" tools/prebuilt_game.py build --dlls "$RUNNER_TEMP/game-dlls" --platform ${{ matrix.platform }} \
+            --out dist $KIT_ARGS
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: game-*
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        run: |
+          python3 tools/prebuilt_game.py manifest dist
+          tag="game-$(jq -r .runtime dist/manifest.json)"
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --prerelease --latest=false --title "Game for client $(jq -r .runtime dist/manifest.json)" \
+              --notes "The game, built for each game build and platform (tools/prebuilt_game.py). manifest.json lists them."
+          gh release upload "$tag" --clobber dist/*.tar.gz dist/manifest.json
