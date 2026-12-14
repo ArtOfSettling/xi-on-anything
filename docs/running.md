@@ -155,10 +155,13 @@ character on a local LandSandBoat server. Set `FFXI_HEADLESS_CHARACTER`
 to the exact name and sign in with `--server 127.0.0.1 --user <account>`
 and `FFXI_PASSWORD`. Leave it unset to use the menus.
 
-The client supplies the four initial lobby choices, skips the fades and
-runs the lobby at one 30 Hz game tick per frame. The game handles sign-in,
-character selection and map entry. An unexpected prompt or a missing or
-ambiguous name stops selection. The client never tries another character.
+The client supplies the four initial lobby choices and runs the lobby
+at one 30 Hz game tick per frame. It skips menu fades, ends the final
+hold when the colour settles and checks for queued commands every 4 ms.
+The game handles sign-in, character selection and map entry.
+
+An unexpected prompt or a missing or ambiguous name stops selection.
+The client never tries another character.
 
 With `FFXI_CONTROL` enabled, read `state.direct_login` before sending input.
 The same table is available to addons as `xi.game.direct_login()`.

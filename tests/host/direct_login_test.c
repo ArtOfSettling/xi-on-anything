@@ -8,6 +8,8 @@
 #define FFXI_LOGIN_PROMPT 4
 #define FFXI_LOGIN_ENTER 5
 #define FFXI_LOGIN_SLOT 8
+#define FFXI_LOGIN_FADE 12
+#define FFXI_LOGIN_POLL 16
 
 #include "direct_login.h"
 
@@ -20,6 +22,14 @@ int xi_game_rd(uint32_t a, void *out, uint32_t n)
 		return 0;
 	memcpy(out, mem + a, n);
 	return 1;
+}
+
+uint16_t xi_game_rd16(uint32_t a)
+{
+	uint16_t value = 0;
+
+	xi_game_rd(a, &value, 2);
+	return value;
 }
 
 uint32_t xi_game_rd32(uint32_t a)
@@ -101,9 +111,51 @@ static void choose(void)
 	assert(!login_pending(&login));
 }
 
+static void handoff(void)
+{
+	struct direct_login login = { 0 };
+	uint32_t poll = FFXI_LOGIN_POLL;
+	uint32_t game = WINDOW;
+
+	assert(login_poll_ms(&login, poll, 100) == 100);
+	assert(login_start(&login, "Abel"));
+	assert(login_poll_ms(&login, poll, 100) == 4);
+	assert(login_poll_ms(&login, poll + 1, 100) == 100);
+	assert(login_poll_ms(&login, poll, 0) == 0);
+	assert(login_poll_ms(&login, poll, UINT32_MAX) == UINT32_MAX);
+
+	memset(mem, 0, sizeof(mem));
+	mem[game + 0x44] = 5;
+	mem[game + 4] = 3;
+	mem[FFXI_LOGIN_FADE] = 59;
+	login_fade(&login, game);
+	assert(mem[FFXI_LOGIN_FADE] == 59);
+	login.step = LOGIN_ZONING;
+	assert(login_poll_ms(&login, poll, 100) == 4);
+	mem[FFXI_LOGIN_FADE] = 60;
+	login_fade(&login, game);
+	assert(mem[FFXI_LOGIN_FADE] == 60);
+	mem[FFXI_LOGIN_FADE] = 59;
+	mem[game + 0x334] = 128;
+	login_fade(&login, game);
+	assert(mem[FFXI_LOGIN_FADE] == 59);
+	mem[game + 0x31c] = 128;
+	login_fade(&login, game);
+	assert(!xi_game_rd32(FFXI_LOGIN_FADE));
+	mem[FFXI_LOGIN_FADE] = 59;
+	mem[game + 0x44] = 6;
+	login_fade(&login, game);
+	assert(mem[FFXI_LOGIN_FADE] == 59);
+	login.step = LOGIN_READY;
+	assert(login_poll_ms(&login, poll, 100) == 100);
+	login.step = LOGIN_FAILED;
+	assert(login_poll_ms(&login, poll, 100) == 100);
+}
+
 int main(void)
 {
 	choose();
+	handoff();
 	puts("direct_login_test: ok");
 	return 0;
 }

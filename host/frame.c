@@ -105,14 +105,23 @@ static const uint32_t WAIT_SITES[] = {
 
 #if HAVE_FRAME && defined(XI_GFX_NULL) && defined(FFXI_LOGIN_NOTICE)
 #include "direct_login.h"
+#include "winapi/ws2.h"
 #define HAVE_LOGIN 1
 static struct direct_login g_login;
+
+static uint32_t frame_login_poll(uint32_t caller, uint32_t ms)
+{
+	return login_poll_ms(&g_login, caller, ms);
+}
 #endif
 
 int frame_login_start(const char *name)
 {
 #if HAVE_LOGIN
-	return login_start(&g_login, name);
+	if (!login_start(&g_login, name))
+		return 0;
+	ws2_wait_ms = frame_login_poll;
+	return 1;
 #else
 	(void)name;
 	return 0;
@@ -350,6 +359,7 @@ static void frame_pace(Guest *g)
 	}
 #if HAVE_LOGIN
 	else if (login_pending(&g_login)) {
+		login_fade(&g_login, g->esi);
 		/* One full lobby tick per frame until the map takes over. */
 		g_dt = 2.0;
 		g_whole = 2;

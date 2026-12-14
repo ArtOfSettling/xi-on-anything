@@ -44,6 +44,36 @@ static inline int login_pending(const struct direct_login *login)
 	return login->step >= LOGIN_NOTICE && login->step <= LOGIN_ZONING;
 }
 
+/*
+ * The network worker checks for outgoing commands between event waits.
+ * A queued command alone does not wake it. Keep a short, blocking poll.
+ */
+static inline uint32_t login_poll_ms(const struct direct_login *login,
+				     uint32_t caller, uint32_t ms)
+{
+	if (caller == FFXI_LOGIN_POLL && ms == 100 && login_pending(login))
+		return 4;
+	return ms;
+}
+
+/*
+ * Phase 5, step 3 holds each fade for 60 frames before checking its
+ * colour. Let the fade start, then end the hold once the colour settles.
+ * The game still checks the result before opening the map connection.
+ */
+static inline void login_fade(const struct direct_login *login, uint32_t game)
+{
+	uint32_t left, zero = 0;
+
+	if (login->step != LOGIN_ZONING || xi_game_rd32(game + 0x44) != 5 ||
+	    xi_game_rd16(game + 4) != 3)
+		return;
+	left = xi_game_rd32(FFXI_LOGIN_FADE);
+	if (left && left < 60 &&
+	    xi_game_rd32(game + 0x31c) == xi_game_rd32(game + 0x334))
+		xi_game_wr(FFXI_LOGIN_FADE, &zero, sizeof(zero));
+}
+
 static inline int login_name(uint32_t addr, const char *name)
 {
 	char buf[16];
