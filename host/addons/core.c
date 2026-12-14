@@ -1480,6 +1480,14 @@ void addons_init(const AddonsSetup *s)
 	free(heap);
 }
 
+int addons_control_frame(void)
+{
+	Addon *a = xi_addon_find("control");
+
+	return !g_shut && a && !a->dead && !a->unloading &&
+	       call_hook_0(a, &k_hook_frame, "frame");
+}
+
 void addons_frame(void)
 {
 	if (g_shut)

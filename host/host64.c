@@ -1988,7 +1988,7 @@ static void present_hook(void)
 	if (!g_fps_global)
 		find_fps_global();
 	if (g_fps_global == 0xFFFFFFFFu) {
-		frame_present(0, 0, 0, 0);
+		frame_present(0, 0, 0, 0, 0);
 		frametrace_hook_end(0, 0, 0);
 		return;
 	}
@@ -2010,6 +2010,11 @@ static void present_hook(void)
 	/* uncapped behind another app: held lower, so it costs less */
 	if (bg_fps() && !user32_focused() && (!limit || limit > bg_fps()))
 		limit = bg_fps();
+	int world = xi_game_login_status() == 2;
+	int sim = world && frame_sim.fps;
+
+	if (sim)
+		want = 0;
 	uint32_t object = rd32(g_fps_global);
 	if (object && rd32(object + 0x30) != want)
 		wr32(object + 0x30, want);
@@ -2019,11 +2024,10 @@ static void present_hook(void)
 	 * and runs fast on purpose. Either way the wait for the server keeps
 	 * wall-clock pace (frame_net_wait).
 	 */
-	int uncapped = object && g_fps_addon < 0 && want == 0;
-	int world = xi_game_login_status() == 2;
+	int uncapped = object && (sim || g_fps_addon < 0) && want == 0;
 	int menus30 = object && g_fps_addon < 0 && want < 2 && !world;
 
-	frame_present(uncapped, menus30, limit, want == 0);
+	frame_present(uncapped, menus30, limit, want == 0, world);
 	frametrace_hook_end(want, limit,
 			    (uncapped ? FT_UNCAPPED : 0) |
 				    (menus30 ? FT_MENUS30 : 0) |

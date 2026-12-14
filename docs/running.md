@@ -148,6 +148,52 @@ says: Direct3D 11 and 12, Metal, and Vulkan with `VK_GOOGLE_display_timing`
 (most Android phones, some Linux drivers). macOS does not time frames of a
 window that is hidden.
 
+## Speed up or step through a test
+
+Use `FFXI_TIME_SCALE` with a replay or a private test server. A build
+with Uncapped frame support can run the world in fixed steps. The lobby,
+socket timeouts and addon clocks still use real time. Leave the variable
+unset for normal play.
+
+For example, set these variables in a test shell before starting
+`host64-headless` alongside a 10× server.
+
+```sh
+export FFXI_TIME_SCALE=10 FFXI_SIM_FPS=30 FFXI_CONTROL=1
+```
+
+Each game second takes 30 frames here. The machine needs to finish 300
+frames per real second to keep up. A slower machine takes longer to run
+the same steps. Check progress with `time`. The client and server have
+separate controls. Set the rate on both and pause or step both together.
+
+With addons enabled, `FFXI_CONTROL=1` listens on `127.0.0.1:54300`.
+Send one JSON object per line and read one reply after each command.
+
+```jsonl
+{"id":1,"cmd":"time"}
+{"id":2,"cmd":"pause"}
+{"id":3,"cmd":"step","args":{"frames":1}}
+{"id":4,"cmd":"step"}
+{"id":5,"cmd":"resume"}
+{"id":6,"cmd":"scale","args":{"rate":2.5}}
+```
+
+- `time` reports `active` in the world, the rate (`scale`), `fps`,
+  `frames`, `elapsed_ms`, `pending` frames and `resume_scale`.
+- `scale` changes the rate. Use 0 to pause or 0.25 for quarter speed.
+- `pause` stops gameplay and zone packet processing. Long pauses can
+  disconnect the client. Without a working control port the game resumes.
+- `step` runs a paused client as fast as it can for 1 to 1,000,000 frames.
+  It replies when the step finishes and leaves the client paused.
+  The default is 400 game ms. Give a frame count if the frame rate
+  is not a multiple of five.
+- `resume` restores the last positive rate, or 1× after a paused start.
+
+The [replay test](../tools/replay/README.md#test-contact-and-recasts)
+uses these controls to check monster contact at 120 fps and step
+through a 28-minute ability cooldown.
+
 ## Environment variables
 
 | variable | what it does |
@@ -158,6 +204,9 @@ window that is hidden.
 | `FFXI_PROFILE=1` | Every 2 seconds, log a frame breakdown (game code, API calls, draws, GPU time) and the most-called APIs. |
 | `FFXI_FPS=0` | Hide the frame-rate overlay. A saved fps setting from Config > Advanced has the last word. |
 | `FFXI_FPS_LIMIT=<n>` | Hold uncapped frames to n a second, over the setting. |
+| `FFXI_TIME_SCALE=<rate>` | [Fixed steps](#speed-up-or-step-through-a-test) in the world. Game seconds per real second. Use 0 to start paused. |
+| `FFXI_SIM_FPS=<n>` | Frames per game second with `FFXI_TIME_SCALE`. From 30 to 1000, default 60. |
+| `FFXI_CONTROL=<port>` | Open the local control port. Use 1 for port 54300. |
 | `FFXI_DISPLAY_PACE=1` | Time frames to the display's refreshes (experimental, off by default). Where the graphics back end says when frames go up and can hold one for its refresh (Metal), each frame is aimed at a refresh and the world moves by the time between them, so motion on screen stays even. `/framepace` shows its state, `/framepace on` or `off` switches it in game. |
 | `FFXI_BG_FPS=<n>` | Hold uncapped frames to n a second while another app has the focus (30; 0 never). |
 | `FFXI_FX_FILE=<file>` | The saved graphics settings file, in place of `fx.txt` in the cache folder. |
