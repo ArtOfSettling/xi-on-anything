@@ -112,6 +112,20 @@ The translation:
   its build metadata and sets the matching minimum API.
 - Neither the build nor packaging installs an APK or changes device settings.
 
+### The game built on the phone
+
+`--split-game` (and `--no-game`, as the release does) builds an APK with no game code in it. On
+first run the app translates the player's own DLLs and compiles them on the phone. It needs a
+compiler and Python built for Android:
+
+```sh
+tools/build_android_phone_deps.sh
+python3 -m pip install pefile capstone==5.0.9
+```
+
+The script builds LLVM's multi-call driver, CPython 3.14 and capstone into the toolchains folder.
+It takes about an hour, mostly LLVM. Without them a split build stops with an error.
+
 For PlayOnline sign-in, set `XI_POL` and add the `aarch64-linux-android` Rust target: see
 [PlayOnline sign-in](../building.md#playonline-sign-in-on-iphone-ipad-and-android).
 

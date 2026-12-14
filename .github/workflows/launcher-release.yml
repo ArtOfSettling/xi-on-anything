@@ -211,6 +211,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       NDK: 27.0.12077973
+      XI_TOOLCHAINS: ${{ github.workspace }}/.toolchains
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -249,6 +250,35 @@ jobs:
             AR_aarch64_linux_android="$bin/llvm-ar"
           python3 "$GITHUB_WORKSPACE/provider-src/tools/package.py" --target aarch64-linux-android --out "$RUNNER_TEMP/provider"
           echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
+      # the compiler and Python the phone builds the game with take about an hour: kept between runs
+      - name: The phone's toolchain
+        id: phone
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .toolchains/android-llvm/android
+            .toolchains/android-python/src/Python-3.14.7/cross-build/aarch64-linux-android/prefix
+            .toolchains/android-python/capstone/build/libcapstone.so*
+          key: android-phone-${{ hashFiles('tools/build_android_phone_deps.sh', 'tools/paths.py') }}
+      - name: Build it
+        if: steps.phone.outputs.cache-hit != 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          sudo apt-get install -y ninja-build
+          tools/build_android_phone_deps.sh
+      # saved here, so a later failure does not lose the hour
+      - name: Keep it
+        if: steps.phone.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .toolchains/android-llvm/android
+            .toolchains/android-python/src/Python-3.14.7/cross-build/aarch64-linux-android/prefix
+            .toolchains/android-python/capstone/build/libcapstone.so*
+          key: android-phone-${{ hashFiles('tools/build_android_phone_deps.sh', 'tools/paths.py') }}
+      # the translator's Python packages, copied into the phone's; capstone matches its library
+      - name: The translator's Python packages
+        run: python3 -m pip install --break-system-packages pefile capstone==5.0.9
       - name: The game, split for the phone
         working-directory: ${{ github.workspace }}
         run: |

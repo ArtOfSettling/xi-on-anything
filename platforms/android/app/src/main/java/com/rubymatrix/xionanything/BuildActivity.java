@@ -187,6 +187,8 @@ public class BuildActivity extends Activity {
         File tmp = new File(to.getPath() + ".tmp");
         try (InputStream in = getAssets().open(path)) {
             Files.copy(in, tmp.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.io.FileNotFoundException e) {
+            throw new IOException("this app is missing " + path + ": it cannot build the game", e);
         }
         if (!tmp.renameTo(to))
             throw new IOException("could not write " + to);

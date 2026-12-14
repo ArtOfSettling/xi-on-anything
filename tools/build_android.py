@@ -382,10 +382,8 @@ def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib):
             + all_objs
             + [libmain, sdl_lib, '-lvulkan', '-landroid', '-llog', '-ldl', '-lm']
         )
-    llvm = Path(paths.toolchain('android-llvm')) / 'android/bin/llvm'
-    if llvm.is_file():  # the phone's compiler (LLVM's multi-call driver, cross-built for Android)
-        shutil.copyfile(llvm, OUT / 'lib_llvm.so')
-        run([STRIP, '--strip-all', OUT / 'lib_llvm.so'])
+    shutil.copyfile(phone_toolchain()['llvm'], OUT / 'lib_llvm.so')
+    run([STRIP, '--strip-all', OUT / 'lib_llvm.so'])
     print('kit', kit, (kit / 'kit.id').read_text().strip(), '-', len(host_list), 'host sources for the phone')
 
 
@@ -398,6 +396,29 @@ PY_SKIP = ('__pycache__', 'test', 'tests', 'idle_test', 'idlelib', 'tkinter', 't
 PY_SYSTEM_LIBS = {'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libz.so', 'libpython3.14.so'}
 
 
+def phone_toolchain():
+    """The phone's compiler and Python (tools/build_android_phone_deps.sh).
+
+    A split APK without them cannot build the game, so their absence is an
+    error.
+    """
+    py = Path(paths.toolchain('android-python'))
+    tools = {
+        'llvm': Path(paths.toolchain('android-llvm')) / 'android/bin/llvm',
+        'python': (py / 'src/Python-3.14.7/cross-build'
+                   / 'aarch64-linux-android/prefix'),
+        'capstone': py / 'capstone/build/libcapstone.so',
+    }
+    needed = (tools['llvm'], tools['python'] / 'lib/libpython3.14.so',
+              tools['capstone'])
+    missing = [str(p) for p in needed if not p.is_file()]
+    if missing:
+        raise RuntimeError("the phone's toolchain is missing "
+                           + ', '.join(missing)
+                           + ': run tools/build_android_phone_deps.sh')
+    return tools
+
+
 def python_runtime():
     """Packages the phone's Python for phone_kit.py.
 
@@ -408,15 +429,8 @@ def python_runtime():
     capstone's Python binding with libcapstone.so built for Android (x86
     only).
     """
-    py = Path(paths.toolchain('android-python'))
-    prefix = py / 'src/Python-3.14.7/cross-build/aarch64-linux-android/prefix'
-    capstone_so = py / 'capstone/build/libcapstone.so'
-    if not (prefix / 'lib/libpython3.14.so').is_file() or not capstone_so.is_file():
-        print(f'no Android Python ({py}): '
-              'the APK will not translate on the phone')
-        for stale in ('pyhome', 'lib_python.so', 'libpython3.14.so'):
-            shutil.rmtree(OUT / stale, ignore_errors=True) if stale == 'pyhome' else (OUT / stale).unlink(missing_ok=True)
-        return
+    tools = phone_toolchain()
+    prefix, capstone_so = tools['python'], tools['capstone']
     import capstone as host_capstone  # the same binding the Mac's translation uses
     import pefile as host_pefile
 
@@ -498,6 +512,8 @@ def main():
         MIN_API = 29
         CC = clang(MIN_API)
         CXX = CC.replace('-clang.cmd', '-clang++.cmd') if WINDOWS else CC + '++'
+    if a.split_game and a.target in ('host', 'install'):
+        phone_toolchain()  # before the long build, not after it
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'generated').mkdir(exist_ok=True)
     if a.target == 'tls-test':
@@ -623,8 +639,11 @@ def main():
         metadata['split_game'] = True
         game_kit(game_objs, library_path, device, device_objs, host_flags, sdl_lib)
     else:
-        for stale in ('lib_llvm.so', 'libgame.so'):
+        for stale in ('lib_llvm.so', 'libgame.so', 'lib_python.so',
+                      'libpython3.14.so'):
             (OUT / stale).unlink(missing_ok=True)
+        for stale in ('kit', 'phone', 'pyhome'):
+            shutil.rmtree(OUT / stale, ignore_errors=True)
     (OUT / 'build-config.json').write_text(json.dumps(metadata, indent=2) + '\n')
     print('built', library_path)
     if a.target == 'install':
