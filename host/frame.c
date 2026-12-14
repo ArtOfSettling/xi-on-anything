@@ -1582,7 +1582,9 @@ static void sim_present(int active, uint64_t now)
 	}
 	if (!active)
 		return;
-	while ((wait = sim_wait_ns(&frame_sim, now))) {
+	wait = sim_frame_wait_ns(&frame_sim, now,
+				 rt_load32_relaxed(&rt_lock_contended));
+	while (wait) {
 		uint64_t woke;
 		int held = gt_holds();
 
@@ -1608,6 +1610,7 @@ static void sim_present(int active, uint64_t now)
 			}
 		}
 		now = rt_monotonic_ns();
+		wait = sim_wait_ns(&frame_sim, now);
 	}
 }
 #endif

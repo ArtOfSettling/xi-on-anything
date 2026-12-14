@@ -6,6 +6,7 @@
 
 #define SIM_POLL_MS 5
 #define SIM_POLL_NS (SIM_POLL_MS * 1000000ull)
+#define SIM_YIELD_NS 250000ull
 
 struct sim_clock {
 	unsigned int fps; /* zero leaves the game's pacing alone */
@@ -71,6 +72,22 @@ static inline uint64_t sim_wait_ns(const struct sim_clock *s, uint64_t now)
 	if (left <= 0)
 		return 0;
 	return left > SIM_POLL_NS ? SIM_POLL_NS : (uint64_t)left;
+}
+
+/*
+ * A late frame skips the wait that drops the guest lock. At high rates
+ * the loader can then spend a full game thread turn on each file read.
+ * Give waiting threads a quarter millisecond to run a batch of reads.
+ * Count any time left before the frame deadline toward that turn.
+ */
+static inline uint64_t sim_frame_wait_ns(const struct sim_clock *s,
+					 uint64_t now, int contended)
+{
+	uint64_t wait = sim_wait_ns(s, now);
+
+	if (s->rate > 1 && contended && wait < SIM_YIELD_NS)
+		return SIM_YIELD_NS;
+	return wait;
 }
 
 /* Count whole sixtieths exactly, even when the frame rate is 144. */
