@@ -121,7 +121,6 @@
 #define POL_LINK 1 /* --pol-status link */
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <sched.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -837,7 +836,7 @@ static void pol_link_line(const char *line)
 	size_t n = strlen(line);
 
 	while (plat_atomic_cas32(&g_pol_link_busy, 0, 1) != 0)
-		sched_yield();
+		plat_yield();
 	if (write(g_pol_link, line, n) == (ssize_t)n)
 		(void)!write(g_pol_link, "\n", 1);
 	plat_atomic_cas32(&g_pol_link_busy, 1, 0);
