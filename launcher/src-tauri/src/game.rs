@@ -302,24 +302,22 @@ fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &Lau
     }
     let mut env: Vec<(String, String)> = Vec::new();
     let mut pol_account: Option<String> = None;
-    if !account.is_lsb() && cfg!(target_os = "ios") {
+    if !account.is_lsb() {
         // as on a PC: the provider signs in and checks the game's version, but the files stay as
         // the app shipped them, as only an app with the new version's game can play it
         provider::call("play.begin", json!({ "account": account, "secrets": secrets(req), "check_only": true }))?;
         let mut extra = prepare(account, Some(RUNTIME_VERSION.as_str()), false)?;
-        // the game's PlayOnline requests come to this process, not through stdin (ios_game.rs)
+        // the game's PlayOnline requests, which host64 on a PC sends through stdin: on iOS to this
+        // process (ios_game.rs), on Android from the game's own process over a local socket
+        let how = if cfg!(target_os = "ios") { "app" } else { "link" };
         if let Some(i) = extra.args.iter().position(|a| a == "--pol-status") {
             if let Some(v) = extra.args.get_mut(i + 1) {
-                *v = "app".into();
+                *v = how.into();
             }
         }
         if extra.stdin {
             pol_account = Some(account.id.clone());
         }
-        args.extend(extra.args);
-        env.extend(extra.env);
-    } else if !account.is_lsb() {
-        let extra = prepare(account, None, true)?;
         args.extend(extra.args);
         env.extend(extra.env);
     }
@@ -340,7 +338,9 @@ fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &Lau
         env.push(("FFXI_PASSWORD".into(), req.password.clone()));
     }
     #[cfg(target_os = "android")]
-    let _ = pol_account;
+    if let Some(id) = pol_account {
+        env.push(("FFXI_POL_LINK".into(), crate::android_game::pol_link(id)?));
+    }
     #[cfg(target_os = "android")]
     crate::android_game::start(&account.game_path, &args, &env)?;
     #[cfg(target_os = "ios")]

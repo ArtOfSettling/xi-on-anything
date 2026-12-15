@@ -288,3 +288,67 @@ pub fn asset(path: &str) -> Option<Vec<u8>> {
     }
     bytes.ok()
 }
+
+/// A local socket for the game's PlayOnline requests (host64.c's --pol-status link), answered on
+/// `account`'s session as host64's stdin is on a PC. The game is in another process, so the socket
+/// takes only a connection that opens with a fresh random token. Returns FFXI_POL_LINK's value.
+pub fn pol_link(account: String) -> Result<String, String> {
+    use ring::rand::SecureRandom;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    let mut bytes = [0u8; 16];
+    ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| "no random numbers")?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("PlayOnline link: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let value = format!("{port} {token}");
+    std::thread::spawn(move || {
+        // the game starts within a few minutes, or not at all
+        let deadline = Instant::now() + Duration::from_secs(600);
+        let stream = loop {
+            match listener.accept() {
+                Ok((s, _)) => {
+                    let _ = s.set_nonblocking(false);
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+                    // byte by byte: what follows the token is the game's, for the reader below
+                    let mut first = Vec::new();
+                    let mut b = [0u8; 1];
+                    while first.len() < 80 && (&s).read_exact(&mut b).is_ok() && b[0] != b'\n' {
+                        first.push(b[0]);
+                    }
+                    if first == token.as_bytes() {
+                        let _ = s.set_read_timeout(None);
+                        break s;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(_) => return,
+            }
+        };
+        let out = match stream.try_clone() {
+            Ok(s) => Arc::new(Mutex::new(s)),
+            Err(_) => return,
+        };
+        for line in BufReader::new(stream).lines() {
+            let Ok(line) = line else { break };
+            let (account, out) = (account.clone(), out.clone());
+            // the provider waits for PlayOnline: one thread a request, as on a PC
+            std::thread::spawn(move || {
+                let reply = crate::provider::call("play.line", serde_json::json!({ "account_id": account, "line": line }))
+                    .ok()
+                    .and_then(|v| v["reply"].as_str().map(str::to_string));
+                if let Some(reply) = reply {
+                    let mut o = out.lock().unwrap();
+                    let _ = o.write_all(format!("{}\n", reply.trim_end()).as_bytes());
+                }
+            });
+        }
+    });
+    Ok(value)
+}
