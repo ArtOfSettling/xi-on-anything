@@ -159,8 +159,8 @@ fn stored_password(passwords: &Passwords, key: &str) -> Option<String> {
 
 /// host64 when the configuration names none: in the app bundle as its own app (macOS:
 /// Contents/Helpers/FINAL FANTASY XI.app, so the game has its own Dock icon and name), beside the
-/// launcher (Windows, or a plain build), else the client the launcher installs (installer.rs: the
-/// app in /Applications, or the sources' build).
+/// launcher (Windows, or a plain build), else where the launcher's downloaded clients go
+/// (installer.rs).
 fn default_host() -> PathBuf {
     let name = if cfg!(windows) { "host64.exe" } else { "host64" };
     let mut candidates = Vec::new();
@@ -428,8 +428,8 @@ async fn login(
     Ok(LoggedIn { saved, message })
 }
 
-/// Whether the recompiled client is built for an account's install (installer.rs).
-/// Async: it may ask GitHub for main's runtime.json.
+/// Whether the recompiled client is there for an account's install (installer.rs).
+/// Async: it may ask GitHub for the newest manifest.
 #[tauri::command]
 async fn client_status(game_path: String) -> Result<installer::Status, String> {
     tauri::async_runtime::spawn_blocking(move || installer::status(std::path::Path::new(&game_path)))
@@ -437,7 +437,7 @@ async fn client_status(game_path: String) -> Result<installer::Status, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Builds (or rebuilds) the recompiled client for an account's install. Progress goes out as
+/// Downloads the recompiled client for an account's install. Progress goes out as
 /// install-progress; returns where host64 is.
 #[tauri::command]
 async fn install_client(app: AppHandle, account_id: String) -> Result<String, String> {

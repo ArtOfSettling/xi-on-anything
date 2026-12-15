@@ -216,9 +216,9 @@ fn check(paths: &Paths, account: &Account, host_given: bool) -> Result<(), Strin
     if account.game_path.is_empty() || !Path::new(&account.game_path).join("FFXiMain.dll").exists() {
         return Err("Set the account's FINAL FANTASY XI folder (the one with FFXiMain.dll).".into());
     }
-    // with no host64 of the player's own, a missing one is built first (ensure_client)
+    // with no host64 of the player's own, a missing one is downloaded first (ensure_client)
     if !host_given && !paths.host.exists() && installer::status(Path::new(&account.game_path)).install_build.is_none() {
-        return Err(format!("host64 is not at {}, and this game build cannot be built yet.", paths.host.display()));
+        return Err(format!("host64 is not at {}, and there is no client for this game build yet.", paths.host.display()));
     }
     if host_given && !paths.host.exists() {
         return Err(format!("host64 is not at {}. Build it, or change it in Game files.", paths.host.display()));
@@ -534,46 +534,40 @@ fn relay_line(account_id: &str, line: &str, answers: Arc<Mutex<std::process::Chi
     });
 }
 
-/// Builds (or rebuilds) the recompiled client for an account's install, reporting each step as
+/// Downloads the recompiled client for an account's install, reporting each step as
 /// install-progress and in the status line. Returns where host64 is.
-pub fn install_client(app: &AppHandle, cfg: &LauncherConfig, account: &Account) -> Result<PathBuf, String> {
+pub fn install_client(app: &AppHandle, _cfg: &LauncherConfig, account: &Account) -> Result<PathBuf, String> {
     let game = Path::new(&account.game_path);
     if account.game_path.is_empty() || !game.join("FFXiMain.dll").exists() {
         return Err("Set the account's FINAL FANTASY XI folder (the one with FFXiMain.dll).".into());
     }
     if gamever::host64_build(game)?.is_none() {
         return Err(format!(
-            "This game build (FFXiMain.dll {}) is not one the client can be built for yet.",
+            "This game build (FFXiMain.dll {}) is not one there is a client for yet.",
             &gamever::ffximain_sha256(game)?[..12]
         ));
     }
     if installer::status(game).launcher_too_old {
         return Err("The newest client needs a newer launcher: update the launcher first.".into());
     }
-    let answers = installer::Answers {
-        server: if account.is_lsb() { account.server.clone() } else { String::new() },
-        resolution: (cfg.game.window_width, cfg.game.window_height),
-        window_mode: cfg.game.window_mode,
-        dats: account.dats.first().cloned(),
-    };
     let mut report = |p: installer::Progress| {
         state(app, "installing", format!("{} ({} of {})", p.label, p.step, p.steps));
         let _ = app.emit("install-progress", p);
     };
-    installer::install(game, &answers, &mut report)
+    installer::install(game, &mut report)
 }
 
-/// The client for an account, built first when it is missing, made for another game build, or older
-/// than main's (runtime.json); a launcher too old to build main's keeps the client it has. None
-/// when the player names their own host64 (Game files › Advanced): that one is used as it is.
+/// The client for an account, downloaded first when it is missing, made for another game build, or
+/// older than the newest; a launcher too old for the newest keeps the client it has. None when the
+/// player names their own host64 (Game files › Advanced): that one is used as it is.
 fn ensure_client(app: &AppHandle, cfg: &LauncherConfig, account: &Account) -> Result<Option<PathBuf>, String> {
     // Android: the client is this app, and its game activity makes the game's code from the install
-    // the first time it runs (BuildActivity); iOS: the game is in this app (ios_game.rs), made on a
-    // Mac. So there is nothing to build here
+    // the first time it runs (BuildActivity); iOS: the game is in this app (ios_game.rs). So there is
+    // nothing to get here
     if !cfg.host_program.is_empty() || cfg!(any(target_os = "android", target_os = "ios")) {
         return Ok(None);
     }
-    // main's version as it is now, not as the window last saw it: a client older than it is rebuilt
+    // the newest manifest as it is now, not as the window last saw it
     let status = installer::status_with(Path::new(&account.game_path), installer::Fetch::Fresh);
     let usable = status.has_host && status.install_build.is_some() && status.built_for == status.install_build;
     if status.ready || (status.launcher_too_old && usable) {

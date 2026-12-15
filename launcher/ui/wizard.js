@@ -414,7 +414,7 @@ function renderSummary() {
     renderClient();
   }
 }
-// the client (host64, built for this account's game) and its Install / Rebuild
+// the client (host64, made for this account's game) and its Install / Download again
 async function renderClient() {
   const d = draft;
   const client = $("#client-found");
@@ -428,14 +428,15 @@ async function renderClient() {
   if (draft !== d || d.game_path !== path || !st) return;
   runtimes[path] = st;
   if (!st.install_build) say(client, "dot-warn", "This version of the game can't be played with the launcher yet.");
+  else if (!st.available) say(client, "dot-warn", "There is no client for this version of the game on this computer yet.");
   else if (st.ready) say(client, "dot-ok", `Ready (${st.runtime || "?"})`);
-  else if (st.has_host && st.built_for !== st.install_build) say(client, "dot-warn", "Gets rebuilt for this version of the game at the next Play");
+  else if (st.has_host && st.built_for !== st.install_build) say(client, "dot-warn", "Gets downloaded for this version of the game at the next Play");
   else if (st.has_host && st.launcher_too_old) say(client, "dot-warn", `${st.runtime_latest} is out: update the launcher to get it`);
-  else if (st.has_host) say(client, "dot-warn", `${st.runtime || "This one"} is built; ${st.runtime_latest} is out`);
+  else if (st.has_host) say(client, "dot-warn", `${st.runtime || "This one"} is installed; ${st.runtime_latest} is out`);
   else say(client, "dot-bad", "Not installed yet: signing in installs it, or install it now.");
   const saved = cfg.accounts.find((a) => a.id === d.id);
-  button.hidden = !st.install_build || !saved || saved.game_path !== path;
-  button.textContent = st.has_host && st.built_for === st.install_build ? "Rebuild" : "Install";
+  button.hidden = !st.install_build || !st.available || !saved || saved.game_path !== path;
+  button.textContent = st.has_host && st.built_for === st.install_build ? "Download again" : "Install";
 }
 $("#install-client").addEventListener("click", async () => {
   const id = draft.id;
