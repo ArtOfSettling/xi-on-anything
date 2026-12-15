@@ -1,9 +1,8 @@
 """Builds the game for players, so their machines never translate it.
 
   python3 tools/prebuilt_game.py build --dlls <folder> --platform <name>
-  python3 tools/prebuilt_game.py manifest dist
 
-build translates and compiles every game build in --dlls, a folder with
+It translates and compiles every game build in --dlls, a folder with
 one <build label>/FFXiMain.dll and FFXi.dll per build (the labels of
 recomp/meta/builds.json), as in the xi-game-dlls repository. Each becomes
 dist/xi-game-<label>-<platform>.tar.gz, with a game.json naming the build,
@@ -15,13 +14,10 @@ android-arm64's libgame.so runs on the libmain.so of an APK built from the
 same commit. ios-arm64's XIGame.dylib is unsigned: Sideloadly signs it with
 the rest of the app.
 
-manifest writes dist/manifest.json: every archive with its build, platform
-and SHA-256, for the launcher to pick from. The game-libs workflow runs both
-and publishes the archives as the game-<client version> release, and the
-manifest there and in the game-latest release, which the launcher reads.
+The desktop launchers carry every build's archive unpacked in their
+resources as games/<label>/ (launcher-release.yml, installer.rs).
 """
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -139,31 +135,6 @@ def build(a):
         print(f'packed {name} (client {version})', flush=True)
 
 
-def manifest(a):
-    files = []
-    for name in sorted(os.listdir(a.dist)):
-        if not (name.startswith('xi-game-') and name.endswith('.tar.gz')):
-            continue
-        path = os.path.join(a.dist, name)
-        with tarfile.open(path) as t:
-            info = json.load(t.extractfile('game.json'))
-        with open(path, 'rb') as f:
-            digest = hashlib.sha256(f.read()).hexdigest()
-        files.append({'name': name, 'build': info['build'],
-                      'platform': info['platform'], 'sha256': digest,
-                      'size': os.path.getsize(path)})
-    with open(os.path.join(ROOT, 'runtime.json')) as f:
-        runtime = json.load(f)
-    version = runtime['version']
-    with open(os.path.join(a.dist, 'manifest.json'), 'w') as f:
-        json.dump({'format': 'xi-game-manifest/1', 'runtime': version,
-                   'min_launcher': runtime.get('min_launcher'),
-                   'tag': 'game-' + version,
-                   'commit': buildinfo.runtime()['commit'], 'files': files},
-                  f, indent=1)
-    print(f'manifest: {len(files)} archives for client {version}')
-
-
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -172,12 +143,10 @@ def main():
     b.add_argument('--platform', required=True, choices=PLATFORMS)
     b.add_argument('--kit', help='linux: the kit folder (build_posix.py kit)')
     b.add_argument('--out', default=os.path.join(ROOT, 'dist'))
-    m = sub.add_parser('manifest')
-    m.add_argument('dist')
     a = ap.parse_args()
     if getattr(a, 'kit', None):
         a.kit = os.path.abspath(a.kit)
-    (build if a.cmd == 'build' else manifest)(a)
+    build(a)
 
 
 if __name__ == '__main__':

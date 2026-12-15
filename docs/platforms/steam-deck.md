@@ -26,7 +26,7 @@ controller. Works on the LCD and OLED Decks. SteamOS has what it needs (glibc 2.
    does. On-screen keyboard in Desktop Mode: Steam + X.
 4. Double-click **Return to Gaming Mode** on the desktop.
 
-Nothing else to install: the launcher downloads the game, built for your game version, itself. No `sudo`, no read-only filesystem changes, and SteamOS updates leave it in place.
+Nothing else to install: the launcher carries the game for every supported game version. No `sudo`, no read-only filesystem changes, and SteamOS updates leave it in place.
 
 ## First run (Game Mode)
 

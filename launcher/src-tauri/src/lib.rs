@@ -157,8 +157,8 @@ fn stored_password(passwords: &Passwords, key: &str) -> Option<String> {
 
 /// host64 when the configuration names none: in the app bundle as its own app (macOS:
 /// Contents/Helpers/FINAL FANTASY XI.app, so the game has its own Dock icon and name), beside the
-/// launcher (Windows, or a plain build), else where the launcher's downloaded clients go
-/// (installer.rs).
+/// launcher (Windows, or a plain build), else none: the launcher runs the client it carries for the
+/// install (installer.rs).
 fn default_host() -> PathBuf {
     let name = if cfg!(windows) { "host64.exe" } else { "host64" };
     let mut candidates = Vec::new();
@@ -408,25 +408,12 @@ async fn login(
     Ok(LoggedIn { saved, message })
 }
 
-/// Whether the recompiled client is there for an account's install (installer.rs).
-/// Async: it may ask GitHub for the newest manifest.
+/// Whether the launcher carries the recompiled client for an account's install (installer.rs).
 #[tauri::command]
 async fn client_status(game_path: String) -> Result<installer::Status, String> {
     tauri::async_runtime::spawn_blocking(move || installer::status(std::path::Path::new(&game_path)))
         .await
         .map_err(|e| e.to_string())
-}
-
-/// Downloads the recompiled client for an account's install. Progress goes out as
-/// install-progress; returns where host64 is.
-#[tauri::command]
-async fn install_client(app: AppHandle, account_id: String) -> Result<String, String> {
-    let cfg = config::load(&config_dir(&app)?);
-    let account = find_account(&cfg, &account_id)?;
-    let host = tauri::async_runtime::spawn_blocking(move || game::install_client(&app, &cfg, &account))
-        .await
-        .map_err(|e| e.to_string())??;
-    Ok(host.to_string_lossy().into_owned())
 }
 
 /// Where the game's own files go when the launcher installs them, and where a download goes.
@@ -1181,7 +1168,6 @@ pub fn run() {
             install_info,
             list_overlays,
             client_status,
-            install_client,
             game_files_defaults,
             install_game,
             install_remove,
@@ -1237,6 +1223,9 @@ pub fn run() {
             android_send_account
         ])
         .setup(|app| {
+            if let Ok(resources) = app.path().resource_dir() {
+                installer::set_games_dir(&resources);
+            }
             // the account provider, if one is linked in (provider.rs)
             let dir = |d: Result<PathBuf, tauri::Error>| d.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             provider::start(

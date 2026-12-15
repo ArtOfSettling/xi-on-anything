@@ -1,12 +1,7 @@
-//! Getting the recompiled client (host64) for an install. The game is translated and compiled in
-//! xi-on-anything's CI for each game build and platform (tools/prebuilt_game.py), and the launcher
-//! downloads the one for this computer and the install's game build. Nothing is built here.
-//!
-//! The game-latest release carries manifest.json: the client version (runtime.json in
-//! xi-on-anything), and each archive in the game-<version> release with its game build, platform
-//! and SHA-256. Each game build's client goes in its own folder, <data>/clients/<build>, with
-//! its runtime.json stamp (in the macOS app's Resources, else beside host64). A stamp older than
-//! the manifest's version, or none, means download it again.
+//! The recompiled client (host64) the launcher runs for an install. The game is translated and
+//! compiled in xi-on-anything's CI for each game build and platform (tools/prebuilt_game.py), and
+//! the launcher carries every build's client in its resources: games/<build>/ (the macOS app, or
+//! host64 and its files). Nothing is built or downloaded here.
 //!
 //! The sources and the Windows toolchain below serve the phone builds made on this computer
 //! (phone.rs, android.rs).
@@ -15,18 +10,11 @@ use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const REPO: &str = "https://github.com/ff-on-anything/xi-on-anything.git";
 pub const BRANCH: &str = "main";
-/// The newest manifest, republished with each release (xi-on-anything's game-libs workflow).
-/// XI_GAME_MANIFEST and XI_GAME_RELEASES stand in for both, to try clients before they are published.
-const MANIFEST_URL: &str = "https://github.com/ff-on-anything/xi-on-anything/releases/download/game-latest/manifest.json";
-/// Where a manifest's tag's archives are: {RELEASES}/{tag}/{name}
-const RELEASES: &str = "https://github.com/ff-on-anything/xi-on-anything/releases/download";
-/// how long a fetched manifest is trusted before asking GitHub again (Play always asks: Fetch::Fresh)
-const MANIFEST_TTL: Duration = Duration::from_secs(60);
 const APP_NAME: &str = "Final Fantasy XI";
 /// Windows: the sources as a tarball of BRANCH
 const TARBALL_URL: &str = "https://codeload.github.com/ff-on-anything/xi-on-anything/tar.gz/refs/heads/main";
@@ -121,20 +109,19 @@ pub fn source() -> Source {
 fn app_program(dir: &Path) -> PathBuf {
     dir.join(format!("{APP_NAME}.app/Contents/MacOS/{APP_NAME}"))
 }
-/// This computer's name in the manifest, or None where no client is built for it.
-fn platform() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("macos-arm64"),
-        ("windows", "x86_64") => Some("windows-x64"),
-        ("linux", "x86_64") => Some("linux-x86_64"),
-        ("linux", "aarch64") => Some("linux-aarch64"),
-        _ => None,
-    }
+/// The launcher's games: its resources' games/, set at start (lib.rs). XI_GAMES_DIR stands in for
+/// it, to try clients a launcher does not carry.
+static GAMES: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_games_dir(resources: &Path) {
+    let _ = GAMES.set(resources.join("games"));
 }
 
-/// Where the clients go, one folder per game build.
-fn clients_dir() -> PathBuf {
-    data_root().unwrap_or_else(|| PathBuf::from(DATA_DIR)).join("clients")
+fn games_dir() -> PathBuf {
+    std::env::var_os("XI_GAMES_DIR")
+        .map(PathBuf::from)
+        .or_else(|| GAMES.get().cloned())
+        .unwrap_or_else(|| PathBuf::from("games"))
 }
 
 /// The program in a client's folder.
@@ -148,15 +135,15 @@ fn host_in(dir: &Path) -> PathBuf {
     }
 }
 
-/// The client for a game build, whether it is there or not.
+/// The client for a game build, whether the launcher carries it or not.
 pub fn host_for(build: &str) -> PathBuf {
-    host_in(&clients_dir().join(build))
+    host_in(&games_dir().join(build))
 }
 
 /// The client the launcher runs when it does not know the install's game build: none there is
 /// one for, so a path that is never there.
 pub fn host_path() -> PathBuf {
-    host_in(&clients_dir().join("unknown"))
+    host_in(&games_dir().join("unknown"))
 }
 
 /// The stamp a build leaves beside the client (xi-on-anything's tools/buildinfo.py stamp()): the
@@ -172,128 +159,25 @@ fn stamp(host: &Path) -> Option<serde_json::Value> {
 pub fn host_version(host: &Path) -> Option<String> {
     stamp(host).and_then(|s| s.get("version")?.as_str().map(str::to_string))
 }
-/// One archive of the manifest: the client for a game build on a platform.
-#[derive(Clone)]
-struct GameFile {
-    name: String,
-    build: String,
-    platform: String,
-    sha256: String,
-}
-
-/// manifest.json: the client version, the oldest launcher that can run it, and its archives.
-#[derive(Clone)]
-struct Manifest {
-    version: String,
-    min_launcher: Option<String>,
-    tag: String,
-    files: Vec<GameFile>,
-}
-
-fn parse_manifest(text: &str) -> Option<Manifest> {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    let s = |v: &serde_json::Value, k: &str| v.get(k)?.as_str().map(str::to_string);
-    let files = v.get("files")?.as_array()?.iter().filter_map(|f| {
-        Some(GameFile { name: s(f, "name")?, build: s(f, "build")?, platform: s(f, "platform")?, sha256: s(f, "sha256")? })
-    });
-    Some(Manifest {
-        version: s(&v, "runtime")?,
-        min_launcher: s(&v, "min_launcher"),
-        tag: s(&v, "tag")?,
-        files: files.collect(),
-    })
-}
-
-impl Manifest {
-    fn file(&self, build: &str) -> Option<&GameFile> {
-        let platform = platform()?;
-        self.files.iter().find(|f| f.build == build && f.platform == platform)
-    }
-}
-
-
-/// Whether a manifest fetched a moment ago will do (the window's checks) or main's must be asked
-/// for now (before Play, which rebuilds the client when it is older).
-#[derive(Clone, Copy, PartialEq)]
-pub enum Fetch {
-    Cached,
-    Fresh,
-}
-
-fn get_text(agent: &ureq::Agent, url: &str, accept: &str) -> Option<String> {
-    let mut r = agent.get(url).header("Accept", accept).call().ok()?;
-    r.body_mut().with_config().limit(64 << 10).read_to_string().ok()
-}
-fn fetch_manifest(fetch: Fetch) -> Option<Manifest> {
-    static CACHE: Mutex<Option<(Instant, Manifest)>> = Mutex::new(None);
-    if fetch == Fetch::Cached {
-        if let Some((at, m)) = CACHE.lock().unwrap().as_ref() {
-            if at.elapsed() < MANIFEST_TTL {
-                return Some(m.clone());
-            }
-        }
-    }
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
-    let url = std::env::var("XI_GAME_MANIFEST").unwrap_or_else(|_| MANIFEST_URL.into());
-    let m = parse_manifest(&get_text(&agent, &url, "*/*")?)?;
-    *CACHE.lock().unwrap() = Some((Instant::now(), m.clone()));
-    Some(m)
-}
-
 #[derive(Serialize, Clone)]
 pub struct Status {
-    /// the client the launcher would run, and whether it is there
+    /// the client the launcher would run, and whether it carries it
     pub host: String,
     pub has_host: bool,
-    /// the game build it was made for, and the install's (both date labels, as meta/builds.json)
-    pub built_for: Option<String>,
+    /// the install's game build (a date label, as meta/builds.json)
     pub install_build: Option<String>,
-    /// the client version it is (its stamp), and the newest (None when GitHub cannot be reached)
+    /// the client version it is (its stamp)
     pub runtime: Option<String>,
-    pub runtime_latest: Option<String>,
-    /// a client for the install's game build is published for this computer (true when the
-    /// manifest cannot be read, so the window does not say otherwise)
-    pub available: bool,
-    /// the newest client needs a newer launcher than this one
-    pub launcher_too_old: bool,
-    /// there, for this install's build, and not older than the newest
-    pub ready: bool,
 }
 
 pub fn status(game: &Path) -> Status {
-    status_with(game, Fetch::Cached)
-}
-
-/// status(), asking GitHub for the newest manifest now (Fetch::Fresh) rather than taking a recent one
-pub fn status_with(game: &Path, fetch: Fetch) -> Status {
     let install_build = crate::gamever::host64_build(game).ok().flatten();
     let host = install_build.as_deref().map_or_else(host_path, host_for);
-    let stamp = stamp(&host);
-    let stamped = |key: &str| stamp.as_ref().and_then(|s| s.get(key)?.as_str()).map(str::to_string);
-    let built = stamped("build");
-    let runtime = stamped("version");
-    let latest = fetch_manifest(fetch);
-    let has_host = host.exists();
-    let current = latest.as_ref().map_or(true, |m| runtime.as_deref() == Some(m.version.as_str()));
-    let available = match (&latest, &install_build) {
-        (Some(m), Some(b)) => m.file(b).is_some(),
-        (None, Some(_)) => true,
-        (_, None) => false,
-    };
-    let launcher_too_old = latest.as_ref().and_then(|m| m.min_launcher.as_deref()).is_some_and(|min| {
-        let ours = crate::selfupdate::numbers(env!("CARGO_PKG_VERSION"));
-        crate::selfupdate::numbers(min).is_some_and(|min| ours.is_some_and(|ours| ours < min))
-    });
     Status {
+        has_host: host.exists(),
+        runtime: host_version(&host),
         host: host.to_string_lossy().into_owned(),
-        has_host,
-        ready: has_host && install_build.is_some() && built == install_build && current,
-        built_for: built,
         install_build,
-        runtime,
-        runtime_latest: latest.map(|m| m.version),
-        available,
-        launcher_too_old,
     }
 }
 
@@ -398,40 +282,6 @@ pub(crate) fn git(src: &Source, report: &mut dyn FnMut(Progress), step: u32, ste
         cmd.args(["clone", "--depth", "1", "--branch", BRANCH, REPO]).arg(&src.dir);
         run_streamed(cmd, &mut |_| {})
     }
-}
-
-/// Downloads the client for the install at `game`, reporting as it goes. Returns where host64 is.
-pub fn install(game: &Path, report: &mut dyn FnMut(Progress)) -> Result<PathBuf, String> {
-    const STEPS: u32 = 3;
-    let build = crate::gamever::host64_build(game)?.ok_or("This version of the game can't be played with the launcher yet.")?;
-    if platform().is_none() {
-        return Err("There is no client for this computer: it needs Windows (x64), a Mac with Apple silicon, or Linux on x86_64 or aarch64.".into());
-    }
-    report(Progress { step: 1, steps: STEPS, label: "Finding the client for this game version".into(), detail: build.clone(), ..Default::default() });
-    let m = fetch_manifest(Fetch::Fresh).ok_or("Could not get the list of clients from GitHub. Check the connection and try again.")?;
-    let file = m.file(&build).ok_or(format!("There is no client for game version {build} on this computer yet."))?;
-
-    let label = "Downloading the client";
-    let dir = clients_dir().join(&build);
-    std::fs::create_dir_all(clients_dir()).map_err(|e| e.to_string())?;
-    let archive = clients_dir().join(&file.name);
-    let releases = std::env::var("XI_GAME_RELEASES").unwrap_or_else(|_| RELEASES.into());
-    download(&format!("{releases}/{}/{}", m.tag, file.name), &archive, Some(&file.sha256), &mut |fraction, detail| {
-        report(Progress { step: 2, steps: STEPS, label: label.into(), fraction, detail })
-    })?;
-
-    report(Progress { step: 3, steps: STEPS, label: "Unpacking the client".into(), ..Default::default() });
-    let new = clients_dir().join(format!("{build}.new"));
-    let _ = std::fs::remove_dir_all(&new);
-    let unpacked = unpack_tar_gz(&archive, &new, 0);
-    let _ = std::fs::remove_file(&archive);
-    unpacked?;
-    replace_dir(&new, &dir)?;
-    let host = host_in(&dir);
-    if !host.exists() {
-        return Err(format!("The client's archive has no {}.", host.display()));
-    }
-    Ok(host)
 }
 
 /// Windows: where the toolchain goes, beside the sources.
@@ -671,44 +521,17 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
+    /// A client in the launcher's games/<build> is the one for that build's installs.
     #[test]
-    fn manifest_finds_this_computers_file() {
-        let p = platform().unwrap_or("none");
-        let text = format!(
-            r#"{{"format":"xi-game-manifest/1","runtime":"0.3.1","min_launcher":"0.2.11","tag":"game-0.3.1",
-               "files":[{{"name":"a.tar.gz","build":"2026-12-03","platform":"{p}","sha256":"ab"}},
-                        {{"name":"b.tar.gz","build":"2026-12-03","platform":"elsewhere","sha256":"cd"}}]}}"#
-        );
-        let m = parse_manifest(&text).unwrap();
-        assert_eq!((m.version.as_str(), m.min_launcher.as_deref(), m.tag.as_str()), ("0.3.1", Some("0.2.11"), "game-0.3.1"));
-        if platform().is_some() {
-            assert_eq!(m.file("2026-12-03").map(|f| f.name.as_str()), Some("a.tar.gz"));
-        }
-        assert!(m.file("2009-07-09").is_none());
-        assert!(parse_manifest(r#"{"runtime":"0.3.1"}"#).is_none());
-    }
-
-    /// The whole download, as a player's first one, into a fresh data folder (XI_TEST_DATA) for the
-    /// game at XI_TEST_GAME. With XI_GAME_MANIFEST and XI_GAME_RELEASES it takes unpublished clients:
-    ///   cargo test install_downloads_the_client -- --ignored --nocapture
-    #[test]
-    #[ignore = "downloads the client"]
-    fn install_downloads_the_client() {
-        let data = PathBuf::from(std::env::var("XI_TEST_DATA").expect("XI_TEST_DATA"));
-        let game = PathBuf::from(std::env::var("XI_TEST_GAME").expect("XI_TEST_GAME"));
-        for var in ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"] {
-            std::env::set_var(var, &data);
-        }
-        let host = install(&game, &mut |p| println!("[{}/{}] {} {}", p.step, p.steps, p.label, p.detail)).unwrap();
-        println!("{}", host.display());
-        let st = status(&game);
-        assert!(st.ready, "built for {:?}, install {:?}, runtime {:?}", st.built_for, st.install_build, st.runtime);
-    }
-
-    /// the published manifest, as Play asks for it
-    #[test]
-    #[ignore = "asks GitHub"]
-    fn manifest_is_published() {
-        assert!(fetch_manifest(Fetch::Fresh).is_some());
+    fn carried_client_is_found() {
+        let dir = std::env::temp_dir().join(format!("xi-games-{}", std::process::id()));
+        let host = host_in(&dir.join("2026-12-03"));
+        std::fs::create_dir_all(host.parent().unwrap()).unwrap();
+        std::fs::write(&host, "").unwrap();
+        std::env::set_var("XI_GAMES_DIR", &dir);
+        assert_eq!(host_for("2026-12-03"), host);
+        assert!(host_for("2026-12-03").exists() && !host_for("2009-07-09").exists());
+        std::env::remove_var("XI_GAMES_DIR");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

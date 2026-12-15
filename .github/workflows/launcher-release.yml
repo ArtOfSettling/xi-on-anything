@@ -88,21 +88,25 @@ jobs:
           fi
 
   build:
-    needs: [check, draft]
+    needs: [check, draft, game]
     # a branch's run skips draft; a tag's waits for it
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' }}
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' && needs.game.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-15
             platform: darwin-aarch64
+            game: apple
           - os: windows-latest
             platform: windows-x86_64
+            game: windows-x64
           - os: ubuntu-22.04
             platform: linux-x86_64
+            game: linux-x86_64
           - os: ubuntu-22.04-arm
             platform: linux-aarch64
+            game: linux-aarch64
     runs-on: ${{ matrix.os }}
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -137,6 +141,27 @@ jobs:
           py="$(command -v python3 || command -v python)"
           "$py" "$GITHUB_WORKSPACE/provider-src/tools/package.py" --out "$RUNNER_TEMP/provider"
           echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
+      # every game build's client, as launcher/games/<build>/ (installer.rs)
+      - uses: actions/download-artifact@v4
+        with:
+          name: game-${{ matrix.game }}
+          path: ${{ runner.temp }}/games
+      - name: The game
+        run: |
+          # Python's tarfile, not tar: Git's tar on Windows takes C: or D: for a remote host
+          "$(command -v python3 || command -v python)" - "$RUNNER_TEMP/games" games <<'EOF'
+          import glob, json, os, sys, tarfile
+          for a in sorted(glob.glob(os.path.join(sys.argv[1], 'xi-game-*.tar.gz'))):
+              if a.endswith('-ios-arm64.tar.gz'):
+                  continue
+              with tarfile.open(a) as t:
+                  build = json.load(t.extractfile('game.json'))['build']
+                  kw = {'filter': 'tar'} if hasattr(tarfile, 'tar_filter') else {}
+                  t.extractall(os.path.join(sys.argv[2], build), **kw)
+              print(build)
+          EOF
+          # Windows and Linux: in the bundle's resources; macOS: put in the app after Tauri (symlinks kept)
+          [ "$RUNNER_OS" = macOS ] || echo 'TAURI_CONFIG={"bundle":{"resources":{"../games/":"games/"}}}' >> "$GITHUB_ENV"
       - name: Linux libraries and the Tauri CLI
         if: runner.os == 'Linux'
         run: |
@@ -153,6 +178,7 @@ jobs:
         run: |
           npx --yes "$TAURI_CLI" build --bundles app
           app="target/release/bundle/macos/XI on Anything.app"
+          ditto ../games "$app/Contents/Resources/games"
           # one ad hoc signature over the whole bundle, resources included (no Apple Developer ID
           # yet), which launchers up to v0.1.3 check before they swap it in
           codesign --force --deep --sign - "$app"
@@ -253,9 +279,8 @@ jobs:
       # each game build's libgame.so, linked against this commit's libmain.so (game-libs.yml)
       - uses: actions/download-artifact@v4
         with:
-          pattern: game-*-android-arm64
+          name: game-android-arm64
           path: ${{ runner.temp }}/games
-          merge-multiple: true
       - name: The game, one library per game build
         working-directory: ${{ github.workspace }}
         run: |
@@ -332,12 +357,11 @@ jobs:
         run: |
           python3 "$GITHUB_WORKSPACE/provider-src/tools/package.py" --target aarch64-apple-ios --out "$RUNNER_TEMP/provider"
           echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
-      # each game build's XIGame.dylib (game-libs.yml)
+      # each game build's XIGame.dylib (game-libs.yml's apple job, the macOS apps beside it)
       - uses: actions/download-artifact@v4
         with:
-          pattern: game-*-ios-arm64
+          name: game-apple
           path: ${{ runner.temp }}/games
-          merge-multiple: true
       - name: Build the app
         env:
           XI_GAMES: ${{ runner.temp }}/games
@@ -357,12 +381,10 @@ jobs:
           path: launcher/dist/
           if-no-files-found: error
 
-  # the game for each game build and platform (game-libs.yml): a tag publishes the desktops'
+  # the game for every game build, one set per platform, which each launcher carries (game-libs.yml)
   game:
     needs: check
     uses: ./.github/workflows/game-libs.yml
-    with:
-      publish: ${{ github.ref_type == 'tag' }}
     secrets: inherit
 
   publish:
