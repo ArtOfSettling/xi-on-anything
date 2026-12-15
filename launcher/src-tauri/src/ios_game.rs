@@ -94,7 +94,7 @@ fn play_fn(paths: &[PathBuf]) -> Result<Play, String> {
 /// once. It plays the app's library for the install's game build (library_for). The game runs on the
 /// main thread; game-exited (its exit code) says when it
 /// ended, and game-state an error before it started.
-pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, String)]) -> Result<(), String> {
+pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, String)], pol: Option<String>) -> Result<(), String> {
     // argv[0] the app's own path, and the base registry (the game's defaults, gamepad map included)
     // from the launcher's resources: the game looks beside argv[0], where the app has none
     let exe = std::env::current_exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|_| "XI on Anything".into());
@@ -128,6 +128,12 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
                 return;
             }
         };
+        if let Some(account) = pol {
+            if let Err(e) = pol_bridge(play, account) {
+                let _ = app2.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
+                return;
+            }
+        }
         let _ = app2.emit("game-state", serde_json::json!({ "state": "playing", "message": "" }));
         let app3 = app2.clone();
         // from a run loop timer, not in tao's run_on_main_thread: the game runs for as long as it is
@@ -150,6 +156,41 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
         });
     });
     Ok(())
+}
+
+type PolAnswer = unsafe extern "C" fn(*const c_char);
+
+/// The account whose PlayOnline session answers the game's requests, and where the answers go.
+static POL: std::sync::Mutex<Option<(String, PolAnswer)>> = std::sync::Mutex::new(None);
+
+/// Connects the game's PlayOnline requests (--pol-status app, host64.c) to the provider's session
+/// for `account`, as the desktop launcher does through host64's stdin and stdout.
+fn pol_bridge(play: Play, account: String) -> Result<(), String> {
+    let lib = library_of(play).ok_or("The game library is not loaded.")?;
+    let c = CString::new(lib.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+    let h = unsafe { libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD) };
+    let sym = |n: &std::ffi::CStr| (!h.is_null()).then(|| unsafe { libc::dlsym(h, n.as_ptr()) }).filter(|p| !p.is_null());
+    let (Some(set), Some(answer)) = (sym(c"xi_ios_pol"), sym(c"xi_ios_pol_answer")) else {
+        return Err("This app's game can't sign in to PlayOnline.".into());
+    };
+    let set: unsafe extern "C" fn(Option<extern "C" fn(*const c_char)>) = unsafe { std::mem::transmute(set) };
+    *POL.lock().unwrap() = Some((account, unsafe { std::mem::transmute::<*mut libc::c_void, PolAnswer>(answer) }));
+    unsafe { set(Some(pol_line)) };
+    Ok(())
+}
+
+/// One request from the game. The provider waits for PlayOnline, so not on the game's thread.
+extern "C" fn pol_line(line: *const c_char) {
+    let line = unsafe { std::ffi::CStr::from_ptr(line) }.to_string_lossy().into_owned();
+    let Some((account, answer)) = POL.lock().unwrap().clone() else { return };
+    std::thread::spawn(move || {
+        let reply = crate::provider::call("play.line", serde_json::json!({ "account_id": account, "line": line }))
+            .ok()
+            .and_then(|v| v["reply"].as_str().map(str::to_string));
+        if let Some(reply) = reply.and_then(|r| CString::new(r.trim_end()).ok()) {
+            unsafe { answer(reply.as_ptr()) };
+        }
+    });
 }
 
 /// `f` on the main thread, from a one-shot timer on the main run loop, as SDL's own app starts its

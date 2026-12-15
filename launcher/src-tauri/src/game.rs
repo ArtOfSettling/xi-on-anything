@@ -194,6 +194,15 @@ fn host_args(paths: &Paths, account: &Account, otp: &str) -> Vec<String> {
     a
 }
 
+/// The runtime the phone app's game libraries were built from (they ship with the launcher).
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static RUNTIME_VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    serde_json::from_str::<serde_json::Value>(include_str!("../../../runtime.json"))
+        .ok()
+        .and_then(|v| v["version"].as_str().map(str::to_string))
+        .unwrap_or_default()
+});
+
 /// What a provider's `play.prepare` asks of host64: more arguments, environment, and a stdin pipe.
 #[derive(Default)]
 struct Extra {
@@ -292,7 +301,24 @@ fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &Lau
         args.extend(["--cexi".into(), "full".into()]);
     }
     let mut env: Vec<(String, String)> = Vec::new();
-    if !account.is_lsb() {
+    let mut pol_account: Option<String> = None;
+    if !account.is_lsb() && cfg!(target_os = "ios") {
+        // as on a PC: the provider signs in and checks the game's version, but the files stay as
+        // the app shipped them, as only an app with the new version's game can play it
+        provider::call("play.begin", json!({ "account": account, "secrets": secrets(req), "check_only": true }))?;
+        let mut extra = prepare(account, Some(RUNTIME_VERSION.as_str()), false)?;
+        // the game's PlayOnline requests come to this process, not through stdin (ios_game.rs)
+        if let Some(i) = extra.args.iter().position(|a| a == "--pol-status") {
+            if let Some(v) = extra.args.get_mut(i + 1) {
+                *v = "app".into();
+            }
+        }
+        if extra.stdin {
+            pol_account = Some(account.id.clone());
+        }
+        args.extend(extra.args);
+        env.extend(extra.env);
+    } else if !account.is_lsb() {
         let extra = prepare(account, None, true)?;
         args.extend(extra.args);
         env.extend(extra.env);
@@ -314,9 +340,11 @@ fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &Lau
         env.push(("FFXI_PASSWORD".into(), req.password.clone()));
     }
     #[cfg(target_os = "android")]
+    let _ = pol_account;
+    #[cfg(target_os = "android")]
     crate::android_game::start(&account.game_path, &args, &env)?;
     #[cfg(target_os = "ios")]
-    crate::ios_game::start(app, &account.game_path, &args, &env)?;
+    crate::ios_game::start(app, &account.game_path, &args, &env, pol_account)?;
     state(app, "exited", format!("{} opened in the game.", account.login));
     Ok(())
 }
