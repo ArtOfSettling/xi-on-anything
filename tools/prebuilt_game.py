@@ -9,6 +9,10 @@ recomp/meta/builds.json), as in the xi-game-dlls repository. Each becomes
 dist/xi-game-<label>-<platform>.tar.gz, with a game.json naming the build,
 platform and client version.
 
+The phones get the game library alone: android-arm64's libgame.so runs on
+the libmain.so of an APK built from the same commit, and ios-arm64's
+XIGame.dylib is signed on the phone with the player's certificate.
+
 manifest writes dist/manifest.json: every archive with its build, platform
 and SHA-256, for the launcher to pick from. The game-libs workflow runs both
 and publishes the archives as the game-<client version> release, and the
@@ -18,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -27,7 +32,8 @@ sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  pylint: disable=wrong-import-position
 
 ROOT = buildinfo.ROOT
-PLATFORMS = ('windows-x64', 'macos-arm64', 'linux-x86_64', 'linux-aarch64')
+PLATFORMS = ('windows-x64', 'macos-arm64', 'linux-x86_64', 'linux-aarch64',
+             'android-arm64', 'ios-arm64')
 APP = 'Final Fantasy XI.app'
 
 
@@ -40,13 +46,52 @@ def tool(name, *args):
     run([sys.executable, os.path.join('tools', name)] + list(args))
 
 
-def build_one(platform, game, kit):
-    """Builds the client for the game in folder game.
+def android_symbols(lib, which):
+    """The dynamic symbols lib defines (which='defined') or needs."""
+    from android_toolchain import TC  # pylint: disable=import-outside-toplevel
+    out = subprocess.run([str(TC / 'llvm-nm'), '-D', '--' + which + '-only',
+                          '--format=just-symbols', lib], check=True,
+                         capture_output=True, text=True).stdout
+    return set(out.split())
+
+
+def android_shipped():
+    """The APK's libmain.so, built without the game as the release does.
+
+    Returns where a copy of it is.
+    """
+    tool('build_android.py', 'host', '--native-tls', '--no-game')
+    keep = os.path.join(ROOT, 'build', 'libmain-shipped.so')
+    shutil.copyfile(os.path.join(ROOT, 'build', 'android', 'libmain.so'), keep)
+    return keep
+
+
+def build_one(a, game):
+    """Builds a.platform's client for the game in folder game.
 
     Returns {name in the archive: path}.
     """
+    platform = a.platform
     tool('prepare.py', '--game', game)
     out = os.path.join(ROOT, 'build')
+    if platform == 'android-arm64':
+        android = os.path.join(out, 'android')
+        tool('build_android.py', 'host', '--native-tls', '--split-game')
+        game_lib = os.path.join(android, 'libgame.so')
+        # libgame.so finds the host in the APK's libmain.so, which is built
+        # without the game: it must define all the host's symbols this needs
+        host = android_symbols(os.path.join(android, 'libmain.so'), 'defined')
+        missing = (android_symbols(game_lib, 'undefined') & host) - \
+            android_symbols(a.shipped, 'defined')
+        if missing:
+            raise SystemExit('libgame.so needs what the shipped libmain.so '
+                             'lacks: ' + ', '.join(sorted(missing)[:20]))
+        return {'libgame.so': game_lib}
+    if platform == 'ios-arm64':
+        # the phone signs it with the player's certificate before loading it
+        tool('build_ios.py', 'kit', '--sdk', 'iphoneos')
+        lib = os.path.join(out, 'ios-iphoneos', 'XIGame.dylib')
+        return {'XIGame.dylib': lib}
     if platform == 'windows-x64':
         win = os.path.join(out, 'mingw')
         tool('build_mingw.py', 'host64', '--out', win)
@@ -58,7 +103,7 @@ def build_one(platform, game, kit):
         tool('build_posix.py', 'app', '--game', game)
         return {APP: os.path.join(out, APP)}
     else:
-        tool('build_posix.py', 'host64', '--game', game, '--kit', kit)
+        tool('build_posix.py', 'host64', '--game', game, '--kit', a.kit)
         files = {n: os.path.join(out, n) for n in ('host64', 'runtime.json')}
     # the bundled texture packs, which host64 looks for beside itself
     files['textures'] = os.path.join(ROOT, 'assets', 'textures')
@@ -77,9 +122,9 @@ def build(a):
         raise SystemExit('linux needs --kit (platforms/linux/kit.sh)')
     os.makedirs(a.out, exist_ok=True)
     version = buildinfo.runtime()['version']
+    a.shipped = android_shipped() if a.platform == 'android-arm64' else None
     for label in labels:
-        files = build_one(a.platform, os.path.abspath(
-            os.path.join(a.dlls, label)), a.kit)
+        files = build_one(a, os.path.abspath(os.path.join(a.dlls, label)))
         info = os.path.join(ROOT, 'build', 'game.json')
         with open(info, 'w') as f:
             json.dump({'build': label, 'platform': a.platform,

@@ -1,5 +1,5 @@
-# Builds the game for players (tools/prebuilt_game.py): one job per game build and desktop
-# platform. A published release puts them in the game-<client version> release, with
+# Builds the game for players (tools/prebuilt_game.py): one job per game build and platform,
+# desktops and phones. A published release puts them in the game-<client version> release, with
 # manifest.json listing them, and that manifest in game-latest for the launcher. So does a run
 # by hand on main. A change to this file builds them as artifacts only.
 #
@@ -64,6 +64,10 @@ jobs:
           - platform: linux-aarch64
             runner: ubuntu-24.04-arm
             zig: aarch64
+          - platform: android-arm64
+            runner: ubuntu-24.04
+          - platform: ios-arm64
+            runner: macos-15
     name: ${{ matrix.build }} ${{ matrix.target.platform }}
     runs-on: ${{ matrix.target.runner }}
     defaults:
@@ -93,7 +97,7 @@ jobs:
 
       # Linux: the kit, built as linux-kit.yml does, then linked with zig as the launcher did
       - name: Linux tools and kit
-        if: runner.os == 'Linux'
+        if: startsWith(matrix.target.platform, 'linux')
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config \
@@ -109,8 +113,20 @@ jobs:
           echo "XI_CXX=zig c++ -target ${{ matrix.target.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
           echo "KIT_ARGS=--kit build/kit" >> "$GITHUB_ENV"
 
+      # Android: the NDK and the libraries the APK's libmain.so is built with (launcher-release.yml)
+      - name: Android NDK and libraries
+        if: matrix.target.platform == 'android-arm64'
+        run: |
+          NDK=27.0.12077973
+          sudo apt-get install -y ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          python3 tools/android_deps.py
+
       - name: The translator's Python packages
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' || matrix.target.platform == 'android-arm64'
         run: python3 -m pip install --break-system-packages capstone pefile
 
       - name: Build
