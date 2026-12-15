@@ -1,12 +1,9 @@
-# Builds the game for players (tools/prebuilt_game.py): every game build whose DLLs CI has, for
-# each desktop platform. A published release puts them in the game-<client version> release,
-# with manifest.json listing them. A change to this file builds them as artifacts only.
+# Builds the game for players (tools/prebuilt_game.py): one job per game build and desktop
+# platform. A published release puts them in the game-<client version> release, with
+# manifest.json listing them. A change to this file builds them as artifacts only.
 #
-# The DLLs are game-dlls.tar.gz.enc in the game-dlls pre-release: a tarball of
-# <build label>/FFXiMain.dll and FFXi.dll, encrypted with GAME_DLLS_KEY:
-#
-#   openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt \
-#     -in game-dlls.tar.gz -out game-dlls.tar.gz.enc -pass file:<key file>
+# The game's DLLs come from the private repository ff-on-anything/xi-game-dlls, one folder per
+# build label (<label>/FFXiMain.dll and FFXi.dll). GAME_DLLS_KEY is its read-only deploy key.
 name: game-libs
 
 on:
@@ -19,13 +16,36 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    # the launcher's releases only: not the game-dlls, kit or toolchain pre-releases
+  # the builds the DLL repository has that recomp/meta/builds.json knows
+  builds:
+    # the launcher's releases only: not the kit or toolchain pre-releases
     if: github.event_name == 'push' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    outputs:
+      labels: ${{ steps.list.outputs.labels }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ff-on-anything/xi-game-dlls
+          ssh-key: ${{ secrets.GAME_DLLS_KEY }}
+          path: game-dlls
+          sparse-checkout: /README.md
+          sparse-checkout-cone-mode: false
+      - id: list
+        run: |
+          labels="$(git -C game-dlls ls-tree -d --name-only HEAD | jq -Rnc --slurpfile k recomp/meta/builds.json \
+            '[inputs | select(. as $l | $k[0].builds | has($l))]')"
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+          echo "$labels"
+
+  build:
+    needs: builds
     strategy:
       fail-fast: false
       matrix:
-        include:
+        build: ${{ fromJSON(needs.builds.outputs.labels) }}
+        target:
           - platform: windows-x64
             runner: windows-latest
           - platform: macos-arm64
@@ -36,23 +56,20 @@ jobs:
           - platform: linux-aarch64
             runner: ubuntu-24.04-arm
             zig: aarch64
-    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.build }} ${{ matrix.target.platform }}
+    runs-on: ${{ matrix.target.runner }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: The game's DLLs
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ secrets.GAME_DLLS_KEY }}
-        run: |
-          gh release download game-dlls --pattern game-dlls.tar.gz.enc --dir "$RUNNER_TEMP"
-          printf %s "$KEY" > "$RUNNER_TEMP/key"
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
-            -in "$RUNNER_TEMP/game-dlls.tar.gz.enc" -pass "file:$RUNNER_TEMP/key" | tar xz -C "$RUNNER_TEMP"
-          rm "$RUNNER_TEMP/key" "$RUNNER_TEMP/game-dlls.tar.gz.enc"
-          ls "$RUNNER_TEMP/game-dlls"
+      # this build's folder only
+      - uses: actions/checkout@v4
+        with:
+          repository: ff-on-anything/xi-game-dlls
+          ssh-key: ${{ secrets.GAME_DLLS_KEY }}
+          path: game-dlls
+          sparse-checkout: ${{ matrix.build }}
 
       # Windows: the toolchain the launcher used to build with (installer.rs TOOLCHAIN), its
       # Python carrying the translator's packages
@@ -79,12 +96,12 @@ jobs:
             libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev \
             libvulkan-dev
-          curl -fsSL https://ziglang.org/download/0.14.1/zig-${{ matrix.zig }}-linux-0.14.1.tar.xz | sudo tar xJ -C /opt
-          sudo ln -s /opt/zig-${{ matrix.zig }}-linux-0.14.1/zig /usr/local/bin/zig
+          curl -fsSL https://ziglang.org/download/0.14.1/zig-${{ matrix.target.zig }}-linux-0.14.1.tar.xz | sudo tar xJ -C /opt
+          sudo ln -s /opt/zig-${{ matrix.target.zig }}-linux-0.14.1/zig /usr/local/bin/zig
           python3 -m pip install --break-system-packages capstone pefile
           platforms/linux/kit.sh
-          echo "XI_CC=zig cc -target ${{ matrix.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
-          echo "XI_CXX=zig c++ -target ${{ matrix.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
+          echo "XI_CC=zig cc -target ${{ matrix.target.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
+          echo "XI_CXX=zig c++ -target ${{ matrix.target.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
           echo "KIT_ARGS=--kit build/kit" >> "$GITHUB_ENV"
 
       - name: The translator's Python packages
@@ -93,13 +110,14 @@ jobs:
 
       - name: Build
         run: |
-          "${PY:-python3}" tools/prebuilt_game.py build --dlls "$RUNNER_TEMP/game-dlls" --platform ${{ matrix.platform }} \
+          "${PY:-python3}" tools/prebuilt_game.py build --dlls game-dlls --platform ${{ matrix.target.platform }} \
             --out dist $KIT_ARGS
           ls -l dist
+          rm -rf game-dlls
 
       - uses: actions/upload-artifact@v4
         with:
-          name: game-${{ matrix.platform }}
+          name: game-${{ matrix.build }}-${{ matrix.target.platform }}
           path: dist/
           if-no-files-found: error
           retention-days: 3

@@ -5,8 +5,9 @@
 
 build translates and compiles every game build in --dlls, a folder with
 one <build label>/FFXiMain.dll and FFXi.dll per build (the labels of
-recomp/meta/builds.json). Each becomes dist/xi-game-<label>-<platform>.tar.gz
-with a game.json naming the build, platform and client version.
+recomp/meta/builds.json), as in the xi-game-dlls repository. Each becomes
+dist/xi-game-<label>-<platform>.tar.gz, with a game.json naming the build,
+platform and client version.
 
 manifest writes dist/manifest.json: every archive with its build, platform
 and SHA-256, for the launcher to pick from. The game-libs workflow runs both
@@ -60,8 +61,8 @@ def build_one(platform, game, kit):
 
 def build(a):
     known = buildinfo.known()
-    labels = sorted(d for d in os.listdir(a.dlls)
-                    if os.path.isdir(os.path.join(a.dlls, d)))
+    labels = sorted(d for d in os.listdir(a.dlls) if not d.startswith('.')
+                    and os.path.isdir(os.path.join(a.dlls, d)))
     unknown = [d for d in labels if d not in known]
     if unknown:
         raise SystemExit('not in recomp/meta/builds.json: ' +
