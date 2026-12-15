@@ -561,9 +561,7 @@ pub fn install_client(app: &AppHandle, _cfg: &LauncherConfig, account: &Account)
 /// older than the newest; a launcher too old for the newest keeps the client it has. None when the
 /// player names their own host64 (Game files › Advanced): that one is used as it is.
 fn ensure_client(app: &AppHandle, cfg: &LauncherConfig, account: &Account) -> Result<Option<PathBuf>, String> {
-    // Android: the client is this app, and its game activity makes the game's code from the install
-    // the first time it runs (BuildActivity); iOS: the game is in this app (ios_game.rs). So there is
-    // nothing to get here
+    // Android and iOS: the game is in this app, one library per game build
     if !cfg.host_program.is_empty() || cfg!(any(target_os = "android", target_os = "ios")) {
         return Ok(None);
     }

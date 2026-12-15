@@ -25,6 +25,7 @@
 #   XI-on-Anything-linux-aarch64.AppImage Linux on arm64
 #   XI-on-Anything-android-arm64.apk      the Android app (signed with ANDROID_KEYSTORE_B64's key)
 #   XI-on-Anything-ios.ipa                the iPhone and iPad app, unsigned, for Sideloadly
+# The phone apps carry the game for every game build in xi-game-dlls (game-libs.yml).
 #   SHA256SUMS                            of all of them
 name: Launcher release
 
@@ -206,8 +207,8 @@ jobs:
   # desktop (docs/platforms/android.md, ios.md). Built from the same commit and uploaded to the same
   # draft. The launcher's own updater does not read them: players install them by hand.
   android:
-    needs: [check, draft]
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' }}
+    needs: [check, draft, game]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' && needs.game.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
       NDK: 27.0.12077973
@@ -249,12 +250,18 @@ jobs:
             AR_aarch64_linux_android="$bin/llvm-ar"
           python3 "$GITHUB_WORKSPACE/provider-src/tools/package.py" --target aarch64-linux-android --out "$RUNNER_TEMP/provider"
           echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
-      - name: The game, split for the phone
+      # each game build's libgame.so, linked against this commit's libmain.so (game-libs.yml)
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: game-*-android-arm64
+          path: ${{ runner.temp }}/games
+          merge-multiple: true
+      - name: The game, one library per game build
         working-directory: ${{ github.workspace }}
         run: |
           python3 tools/android_deps.py
           python3 tools/build_android.py host --native-tls --no-game
-          python3 tools/build_android_apk.py --bundle "$RUNNER_TEMP/xi-bundle"
+          python3 tools/build_android_apk.py --bundle "$RUNNER_TEMP/xi-bundle" --games "$RUNNER_TEMP/games"
           echo "XI_ANDROID_BUNDLE=$RUNNER_TEMP/xi-bundle" >> "$GITHUB_ENV"
       - name: Tauri CLI for Gradle
         # the Gradle project runs `cargo tauri android android-studio-script`
@@ -295,8 +302,8 @@ jobs:
 
   # The .ipa is unsigned: the player signs it with Sideloadly and their own Apple account.
   ios:
-    needs: [check, draft]
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' }}
+    needs: [check, draft, game]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' && needs.game.result == 'success' }}
     runs-on: macos-15
     env:
       XI_TOOLCHAINS: ${{ github.workspace }}/.toolchains
@@ -325,31 +332,15 @@ jobs:
         run: |
           python3 "$GITHUB_WORKSPACE/provider-src/tools/package.py" --target aarch64-apple-ios --out "$RUNNER_TEMP/provider"
           echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
-      # LLVM, CPython and capstone for iOS take about an hour: kept between runs
-      - name: The game toolchain's dependencies
-        id: deps
-        uses: actions/cache/restore@v4
+      # each game build's XIGame.dylib (game-libs.yml)
+      - uses: actions/download-artifact@v4
         with:
-          path: .toolchains
-          key: ios-deps-${{ hashFiles('tools/build_ios_deps.sh', 'tools/paths.py') }}
-      - name: Build them
-        if: steps.deps.outputs.cache-hit != 'true'
-        working-directory: ${{ github.workspace }}
-        run: tools/build_ios_deps.sh
-      # saved here, so a later failure does not lose the hour
-      - name: Keep them
-        if: steps.deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .toolchains
-          key: ios-deps-${{ hashFiles('tools/build_ios_deps.sh', 'tools/paths.py') }}
-      - name: The translator's Python packages
-        run: python3 -m pip install --break-system-packages pefile capstone
+          pattern: game-*-ios-arm64
+          path: ${{ runner.temp }}/games
+          merge-multiple: true
       - name: Build the app
         env:
-          XI_ROOT: ${{ github.workspace }}
-          PYTHON: python3
-          XI_IOS_ARGS: --no-game
+          XI_GAMES: ${{ runner.temp }}/games
         run: |
           scripts/ios-build.sh ipa
           mkdir -p dist
@@ -366,8 +357,16 @@ jobs:
           path: launcher/dist/
           if-no-files-found: error
 
+  # the game for each game build and platform (game-libs.yml): a tag publishes the desktops'
+  game:
+    needs: check
+    uses: ./.github/workflows/game-libs.yml
+    with:
+      publish: ${{ github.ref_type == 'tag' }}
+    secrets: inherit
+
   publish:
-    needs: [check, build, android, ios]
+    needs: [check, build, android, ios, game]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     defaults:
@@ -378,7 +377,8 @@ jobs:
     steps:
       - name: The draft's files
         run: |
-          gh release download "$GITHUB_REF_NAME" --repo "$PUBLIC_REPO" --dir dist
+          # the launchers and their .sig files, not the game's libraries
+          gh release download "$GITHUB_REF_NAME" --repo "$PUBLIC_REPO" --dir dist --pattern 'XI-*'
           # an earlier run's, made again below
           rm -f dist/SHA256SUMS dist/latest.json
       - name: SHA256SUMS and latest.json

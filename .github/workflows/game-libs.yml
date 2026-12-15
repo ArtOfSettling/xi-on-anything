@@ -1,15 +1,22 @@
 # Builds the game for players (tools/prebuilt_game.py): one job per game build and platform,
-# desktops and phones. A published release puts them in the game-<client version> release, with
-# manifest.json listing them, and that manifest in game-latest for the launcher. So does a run
-# by hand on main. A change to this file builds them as artifacts only.
+# desktops and phones, kept as artifacts. A launcher release (launcher-release.yml calls this)
+# puts them in the game-<client version> release, with manifest.json listing them, and that
+# manifest in game-latest for the desktop launchers. So does a run by hand on main.
+#
+# The phones' libraries go into the APK and the IPA instead (launcher-release.yml): Android's
+# libgame.so runs only on the libmain.so of an APK from the same commit.
 #
 # The game's DLLs come from the private repository ff-on-anything/xi-game-dlls, one folder per
 # build label (<label>/FFXiMain.dll and FFXi.dll). GAME_DLLS_KEY is its read-only deploy key.
 name: game-libs
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      publish:
+        description: put the desktops' archives in game-<client version> and game-latest
+        type: boolean
+        required: true
   push:
     paths: [.github/workflows/game-libs.yml]
   # by hand on main: publishes, as a release would (the first game-latest, or after adding DLLs)
@@ -26,8 +33,6 @@ env:
 jobs:
   # the builds the DLL repository has that recomp/meta/builds.json knows
   builds:
-    # the launcher's releases only: not the kit or toolchain pre-releases
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     outputs:
       labels: ${{ steps.list.outputs.labels }}
@@ -145,7 +150,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    if: inputs.publish == true || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -158,6 +163,8 @@ jobs:
           merge-multiple: true
       - name: Publish
         run: |
+          # the phones' are in their apps
+          rm -f dist/*-android-arm64.tar.gz dist/*-ios-arm64.tar.gz
           python3 tools/prebuilt_game.py manifest dist
           tag="game-$(jq -r .runtime dist/manifest.json)"
           gh release view "$tag" >/dev/null 2>&1 || \

@@ -9,9 +9,11 @@ recomp/meta/builds.json), as in the xi-game-dlls repository. Each becomes
 dist/xi-game-<label>-<platform>.tar.gz, with a game.json naming the build,
 platform and client version.
 
-The phones get the game library alone: android-arm64's libgame.so runs on
-the libmain.so of an APK built from the same commit, and ios-arm64's
-XIGame.dylib is signed on the phone with the player's certificate.
+The phones get the game library alone, which their apps carry one per build
+(tools/build_android_apk.py --games, launcher/scripts/ios-bundle.sh).
+android-arm64's libgame.so runs on the libmain.so of an APK built from the
+same commit. ios-arm64's XIGame.dylib is unsigned: Sideloadly signs it with
+the rest of the app.
 
 manifest writes dist/manifest.json: every archive with its build, platform
 and SHA-256, for the launcher to pick from. The game-libs workflow runs both
@@ -88,7 +90,7 @@ def build_one(a, game):
                              'lacks: ' + ', '.join(sorted(missing)[:20]))
         return {'libgame.so': game_lib}
     if platform == 'ios-arm64':
-        # the phone signs it with the player's certificate before loading it
+        # unsigned: Sideloadly signs it with the app
         tool('build_ios.py', 'kit', '--sdk', 'iphoneos')
         lib = os.path.join(out, 'ios-iphoneos', 'XIGame.dylib')
         return {'XIGame.dylib': lib}
