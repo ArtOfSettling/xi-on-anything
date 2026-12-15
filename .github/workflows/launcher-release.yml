@@ -161,7 +161,10 @@ jobs:
               print(build)
           EOF
           # Windows and Linux: in the bundle's resources; macOS: put in the app after Tauri (symlinks kept)
-          [ "$RUNNER_OS" = macOS ] || echo 'TAURI_CONFIG={"bundle":{"resources":{"../games/":"games/"}}}' >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" != macOS ]; then
+            echo '{"bundle":{"resources":{"../games/":"games/"}}}' > src-tauri/games.conf.json
+            echo "XI_TAURI_CONFIG=games.conf.json" >> "$GITHUB_ENV"
+          fi
       - name: Linux libraries and the Tauri CLI
         if: runner.os == 'Linux'
         run: |
@@ -197,7 +200,7 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: launcher/src-tauri
         run: |
-          npx --yes "$TAURI_CLI" build --bundles nsis
+          npx --yes "$TAURI_CLI" build --bundles nsis --config "$XI_TAURI_CONFIG"
           mkdir -p ../dist
           setup="$(ls target/release/bundle/nsis/*-setup.exe)"
           cp "$setup" ../dist/XI-on-Anything-windows-x64-setup.exe
