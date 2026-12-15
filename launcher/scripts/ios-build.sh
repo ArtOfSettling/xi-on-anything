@@ -28,6 +28,19 @@ CARGO_OUT=$([ "$CONF" = release ] && echo ios-release || echo debug)
 cargo rustc --lib --crate-type staticlib --target "$RT" --features tauri/custom-protocol --profile "$CARGO_PROFILE"
 mkdir -p "gen/apple/Externals/arm64/$CONF" gen/apple/assets
 cp "target/$RT/$CARGO_OUT/libffxi_launcher_lib.a" "gen/apple/Externals/arm64/$CONF/libapp.a"
+# tauri.conf.json's bundle resources, which `tauri ios build` would copy into the app's assets: the
+# game's base registry (ffxi.reg, its gamepad settings among them) is one
+rm -rf gen/apple/assets && mkdir -p gen/apple/assets
+python3 - <<'EOF'
+import json, os, shutil
+for src, dst in json.load(open('tauri.conf.json'))['bundle']['resources'].items():
+    out = os.path.join('gen/apple/assets', dst)
+    if os.path.isdir(src):
+        shutil.copytree(src, out, dirs_exist_ok=True)
+    elif os.path.isfile(src):
+        os.makedirs(os.path.dirname(out) or '.', exist_ok=True)
+        shutil.copy(src, out)
+EOF
 LDF=""
 # Tauri's and its plugins' Swift libraries (swift-rs): a release (LTO) archive leaves them out
 for a in $(ls -t target/"$RT"/"$CARGO_OUT"/build/*/out/swift-rs/*/out/Products/*/lib*.a 2>/dev/null | awk -F/ '!seen[$NF]++'); do
