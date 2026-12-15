@@ -160,6 +160,8 @@ struct GfxTex {
 	uint64_t up_serial;
 	/* every render target and depth surface (g_targets) */
 	GfxTex *next_target;
+	/* every texture (g_live_tex), for gfx_shutdown */
+	GfxTex *live_next, **live_at;
 };
 
 typedef struct Chunk {
@@ -987,7 +989,30 @@ struct GfxBuf {
 	uint64_t used; /* the last frame serial that drew from it */
 	uint64_t up_last,
 		up_prev; /* the frames of its last two uploads (buf_volatile) */
+	GfxBuf *live_next, **live_at; /* g_live_buf */
 };
+
+/*
+ * Every texture and buffer made and not yet destroyed: what gfx_shutdown
+ * gives back when the game ends without destroying its own.
+ */
+static GfxTex *g_live_tex;
+static GfxBuf *g_live_buf;
+
+#define LIVE_ADD(head, o)                                  \
+	do {                                               \
+		(o)->live_next = (head);                   \
+		if (head)                                  \
+			(head)->live_at = &(o)->live_next; \
+		(head) = (o);                              \
+		(o)->live_at = &(head);                    \
+	} while (0)
+#define LIVE_DEL(o)                                             \
+	do {                                                    \
+		*(o)->live_at = (o)->live_next;                 \
+		if ((o)->live_next)                             \
+			(o)->live_next->live_at = (o)->live_at; \
+	} while (0)
 
 /*
  * A static buffer the game keeps rewriting (uploaded in two frames out of the
@@ -1008,6 +1033,7 @@ GfxBuf *gfx_buf_create(uint32_t size)
 	b->size = size;
 	b->b = [g_dev newBufferWithLength:size
 				  options:MTLResourceStorageModeShared];
+	LIVE_ADD(g_live_buf, b);
 	return b;
 }
 
@@ -1020,6 +1046,7 @@ void gfx_buf_destroy(GfxBuf *b)
 		return;
 	sun_cache_forget(b->b);
 	[b->b release]; /* command buffers using it hold their own references */
+	LIVE_DEL(b);
 	free(b);
 }
 
@@ -1144,6 +1171,7 @@ GfxTex *gfx_tex_create(int type, uint32_t fmt, uint32_t w, uint32_t h,
 		}
 		if (use != GFX_USE_SAMPLE)
 			t->next_target = g_targets, g_targets = t;
+		LIVE_ADD(g_live_tex, t);
 		return t;
 	}
 }
@@ -1172,6 +1200,7 @@ void gfx_tex_destroy(GfxTex *t)
 	[t->tex release];
 	for (int i = 0; i < GFX_READBACKS; ++i)
 		[t->rb[i] release];
+	LIVE_DEL(t);
 	free(t);
 }
 
@@ -14390,3 +14419,74 @@ int gfx_init(void *window, int vsync)
 		return 1;
 	}
 }
+
+#if TARGET_OS_IPHONE
+/* g_pipes holds PipeEntry structs, the rest objects or PIPE_FAILED. */
+static void map_clear(Map *m)
+{
+	for (uint32_t i = 0; i < m->cap; ++i) {
+		MapEnt *e = &m->e[i];
+		void *o = (__bridge void *)e->obj;
+
+		if (!e->hash)
+			continue;
+		if (m == &g_pipes) {
+			PipeEntry *pe = (PipeEntry *)o;
+
+			o = atomic_load(&pe->state);
+			free(pe);
+		}
+		if (o && o != PIPE_FAILED)
+			[(__bridge id)o release];
+		free(e->key);
+	}
+	free(m->e);
+	memset(m, 0, sizeof *m);
+}
+
+void gfx_shutdown(void)
+{
+	if (!g_dev)
+		return;
+	@autoreleasepool {
+		submit(1);
+		/* the queue runs in order: this one done, all before it are */
+		id<MTLCommandBuffer> c = [g_queue commandBuffer];
+		[c commit];
+		[c waitUntilCompleted];
+		/* the last frame's handler, which may run just after */
+		for (int i = 0;
+		     i < 1000 && atomic_load(&g_completed) + 1 < g_serial; ++i)
+			usleep(1000);
+		while (atomic_load(&g_pipes_building))
+			usleep(1000);
+		if (g_pipe_file_queue)
+			dispatch_sync(g_pipe_file_queue, ^{
+				      });
+		while (g_live_tex)
+			gfx_tex_destroy(g_live_tex);
+		while (g_live_buf)
+			gfx_buf_destroy(g_live_buf);
+		Map *maps[] = { &g_libs,     &g_pipes,	     &g_depths,
+				&g_samplers, &g_clear_pipes, &g_bsamplers };
+		for (size_t i = 0; i < sizeof maps / sizeof *maps; ++i)
+			map_clear(maps[i]);
+		for (int i = 0; i < FRAMES; ++i) {
+			Frame *f = &g_frames[i];
+			for (uint32_t j = 0; j < f->nchunks; ++j)
+				[f->chunks[j].buf release];
+			free(f->chunks);
+		}
+		[g_wall.tex release];
+		[g_scratch_depth release];
+		[g_world_drawn release];
+		[g_labels release];
+		if (g_view)
+			SDL_Metal_DestroyView(g_view);
+		[g_queue release];
+		[g_dev release];
+		g_dev = nil;
+	}
+	fprintf(stderr, "[recomp] gfx: Metal given back\n");
+}
+#endif
