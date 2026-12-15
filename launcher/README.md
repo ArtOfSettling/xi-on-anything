@@ -108,6 +108,8 @@ A release can link an account provider: set the repository variables `PROVIDER_R
 and builds with `XI_PROVIDER=<dir>`. The iOS job caches the game toolchain (LLVM, CPython; about an
 hour the first time).
 
-On Windows the launcher builds the game with a toolchain it downloads
-(`tools/make_win_toolchain.py`, published by `.github/workflows/windows-toolchain.yml` as a
-`win-toolchain-<id>` pre-release; `TOOLCHAIN` in `src-tauri/src/installer.rs` names the one to use).
+On Windows, macOS and Linux the launcher builds nothing. It downloads the game for the install's
+game build from the `game-latest` release's `manifest.json` (`src-tauri/src/installer.rs`). Each
+launcher release starts xi-on-anything's `.github/workflows/game-libs.yml`, which builds every game
+build in the private `xi-game-dlls` repository for each platform (`tools/prebuilt_game.py`).
+`XI_GAME_MANIFEST` and `XI_GAME_RELEASES` point the launcher at unpublished ones.

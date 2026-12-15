@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 
 pub const REPO: &str = "https://github.com/ff-on-anything/xi-on-anything.git";
 pub const BRANCH: &str = "main";
-/// The newest manifest, republished with each release (xi-on-anything's game-libs workflow)
+/// The newest manifest, republished with each release (xi-on-anything's game-libs workflow).
+/// XI_GAME_MANIFEST and XI_GAME_RELEASES stand in for both, to try clients before they are published.
 const MANIFEST_URL: &str = "https://github.com/ff-on-anything/xi-on-anything/releases/download/game-latest/manifest.json";
 /// Where a manifest's tag's archives are: {RELEASES}/{tag}/{name}
 const RELEASES: &str = "https://github.com/ff-on-anything/xi-on-anything/releases/download";
@@ -233,7 +234,8 @@ fn fetch_manifest(fetch: Fetch) -> Option<Manifest> {
         }
     }
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
-    let m = parse_manifest(&get_text(&agent, MANIFEST_URL, "*/*")?)?;
+    let url = std::env::var("XI_GAME_MANIFEST").unwrap_or_else(|_| MANIFEST_URL.into());
+    let m = parse_manifest(&get_text(&agent, &url, "*/*")?)?;
     *CACHE.lock().unwrap() = Some((Instant::now(), m.clone()));
     Some(m)
 }
@@ -413,7 +415,8 @@ pub fn install(game: &Path, report: &mut dyn FnMut(Progress)) -> Result<PathBuf,
     let dir = clients_dir().join(&build);
     std::fs::create_dir_all(clients_dir()).map_err(|e| e.to_string())?;
     let archive = clients_dir().join(&file.name);
-    download(&format!("{RELEASES}/{}/{}", m.tag, file.name), &archive, Some(&file.sha256), &mut |fraction, detail| {
+    let releases = std::env::var("XI_GAME_RELEASES").unwrap_or_else(|_| RELEASES.into());
+    download(&format!("{releases}/{}/{}", m.tag, file.name), &archive, Some(&file.sha256), &mut |fraction, detail| {
         report(Progress { step: 2, steps: STEPS, label: label.into(), fraction, detail })
     })?;
 
@@ -683,6 +686,23 @@ mod tests {
         }
         assert!(m.file("2009-07-09").is_none());
         assert!(parse_manifest(r#"{"runtime":"0.3.1"}"#).is_none());
+    }
+
+    /// The whole download, as a player's first one, into a fresh data folder (XI_TEST_DATA) for the
+    /// game at XI_TEST_GAME. With XI_GAME_MANIFEST and XI_GAME_RELEASES it takes unpublished clients:
+    ///   cargo test install_downloads_the_client -- --ignored --nocapture
+    #[test]
+    #[ignore = "downloads the client"]
+    fn install_downloads_the_client() {
+        let data = PathBuf::from(std::env::var("XI_TEST_DATA").expect("XI_TEST_DATA"));
+        let game = PathBuf::from(std::env::var("XI_TEST_GAME").expect("XI_TEST_GAME"));
+        for var in ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"] {
+            std::env::set_var(var, &data);
+        }
+        let host = install(&game, &mut |p| println!("[{}/{}] {} {}", p.step, p.steps, p.label, p.detail)).unwrap();
+        println!("{}", host.display());
+        let st = status(&game);
+        assert!(st.ready, "built for {:?}, install {:?}, runtime {:?}", st.built_for, st.install_build, st.runtime);
     }
 
     /// the published manifest, as Play asks for it
