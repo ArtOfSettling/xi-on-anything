@@ -11,7 +11,8 @@ platform and client version.
 
 manifest writes dist/manifest.json: every archive with its build, platform
 and SHA-256, for the launcher to pick from. The game-libs workflow runs both
-and publishes the result as the game-<client version> release.
+and publishes the archives as the game-<client version> release, and the
+manifest there and in the game-latest release, which the launcher reads.
 """
 import argparse
 import hashlib
@@ -50,13 +51,18 @@ def build_one(platform, game, kit):
         win = os.path.join(out, 'mingw')
         tool('build_mingw.py', 'host64', '--out', win)
         # obj/ and the like stay behind: only the files beside host64.exe
-        return {n: os.path.join(win, n) for n in os.listdir(win)
-                if os.path.isfile(os.path.join(win, n))}
-    if platform == 'macos-arm64':
+        files = {n: os.path.join(win, n) for n in os.listdir(win)
+                 if os.path.isfile(os.path.join(win, n))}
+    elif platform == 'macos-arm64':
+        # the app carries its textures in Resources
         tool('build_posix.py', 'app', '--game', game)
         return {APP: os.path.join(out, APP)}
-    tool('build_posix.py', 'host64', '--game', game, '--kit', kit)
-    return {n: os.path.join(out, n) for n in ('host64', 'runtime.json')}
+    else:
+        tool('build_posix.py', 'host64', '--game', game, '--kit', kit)
+        files = {n: os.path.join(out, n) for n in ('host64', 'runtime.json')}
+    # the bundled texture packs, which host64 looks for beside itself
+    files['textures'] = os.path.join(ROOT, 'assets', 'textures')
+    return files
 
 
 def build(a):
@@ -100,9 +106,12 @@ def manifest(a):
                       'platform': info['platform'], 'sha256': digest,
                       'size': os.path.getsize(path)})
     with open(os.path.join(ROOT, 'runtime.json')) as f:
-        version = json.load(f)['version']
+        runtime = json.load(f)
+    version = runtime['version']
     with open(os.path.join(a.dist, 'manifest.json'), 'w') as f:
         json.dump({'format': 'xi-game-manifest/1', 'runtime': version,
+                   'min_launcher': runtime.get('min_launcher'),
+                   'tag': 'game-' + version,
                    'commit': buildinfo.runtime()['commit'], 'files': files},
                   f, indent=1)
     print(f'manifest: {len(files)} archives for client {version}')

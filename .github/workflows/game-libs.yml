@@ -1,6 +1,7 @@
 # Builds the game for players (tools/prebuilt_game.py): one job per game build and desktop
 # platform. A published release puts them in the game-<client version> release, with
-# manifest.json listing them. A change to this file builds them as artifacts only.
+# manifest.json listing them, and that manifest in game-latest for the launcher. A change to
+# this file builds them as artifacts only.
 #
 # The game's DLLs come from the private repository ff-on-anything/xi-game-dlls, one folder per
 # build label (<label>/FFXiMain.dll and FFXi.dll). GAME_DLLS_KEY is its read-only deploy key.
@@ -81,7 +82,8 @@ jobs:
           sha="$(sed -n 's/.*sha256: "\(.*\)".*/\1/p' <<<"$line")"
           curl -fsSL -o "$RUNNER_TEMP/tc.tar.gz" "$url"
           echo "$sha  $RUNNER_TEMP/tc.tar.gz" | sha256sum -c -
-          mkdir -p /c/tc && tar xzf "$RUNNER_TEMP/tc.tar.gz" -C /c/tc
+          # a relative path: Git's tar takes the D: of an absolute one for a remote host
+          mkdir -p /c/tc && cd "$RUNNER_TEMP" && tar xzf tc.tar.gz -C /c/tc
           echo "LLVM_MINGW=C:/tc/llvm-mingw" >> "$GITHUB_ENV"
           echo "SDL3_DIR=C:/tc/sdl3" >> "$GITHUB_ENV"
           echo "PY=C:/tc/python/python.exe" >> "$GITHUB_ENV"
@@ -143,3 +145,8 @@ jobs:
             gh release create "$tag" --prerelease --latest=false --title "Game for client $(jq -r .runtime dist/manifest.json)" \
               --notes "The game, built for each game build and platform (tools/prebuilt_game.py). manifest.json lists them."
           gh release upload "$tag" --clobber dist/*.tar.gz dist/manifest.json
+          # the launcher reads the newest manifest from here; it names the release with the files
+          gh release view game-latest >/dev/null 2>&1 || \
+            gh release create game-latest --prerelease --latest=false --title "Game: the newest" \
+              --notes "manifest.json of the newest game-<version> release, which the launcher reads."
+          gh release upload game-latest --clobber dist/manifest.json
