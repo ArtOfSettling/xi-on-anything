@@ -124,7 +124,7 @@ def build(a):
     for label in labels:
         files = build_one(a, os.path.abspath(os.path.join(a.dlls, label)))
         info = os.path.join(ROOT, 'build', 'game.json')
-        with open(info, 'w') as f:
+        with open(info, 'w', encoding='utf-8') as f:
             json.dump({'build': label, 'platform': a.platform,
                        'runtime': buildinfo.runtime()}, f, indent=1)
         files['game.json'] = info
