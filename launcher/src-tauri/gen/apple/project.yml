@@ -57,8 +57,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.4.20
-        CFBundleVersion: "0.4.20"
+        CFBundleShortVersionString: 0.4.23
+        CFBundleVersion: "0.4.23"
     entitlements:
       path: ffxi-launcher_iOS/ffxi-launcher_iOS.entitlements
     scheme:
@@ -96,5 +96,5 @@ targets:
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
     postBuildScripts:
       - script: '"${SRCROOT}/../../../scripts/ios-bundle.sh"'
-        name: Bundle the game toolchain
+        name: Bundle the game
         basedOnDependencyAnalysis: false

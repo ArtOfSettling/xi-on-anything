@@ -509,6 +509,7 @@ static RT_TLS sigjmp_buf *t_guard;
 static RT_TLS volatile int t_fault_sig;
 static RT_TLS volatile uintptr_t t_fault_addr;
 static struct sigaction g_old_segv, g_old_bus;
+static int g_guard_on;
 
 static void on_fault(int sig, siginfo_t *si, void *ctx)
 {
@@ -537,10 +538,9 @@ static void on_fault(int sig, siginfo_t *si, void *ctx)
 
 static void guard_install(void)
 {
-	static int done;
-	if (done)
+	if (g_guard_on)
 		return;
-	done = 1;
+	g_guard_on = 1;
 	struct sigaction sa;
 	memset(&sa, 0, sizeof sa);
 	sa.sa_sigaction = on_fault;
@@ -1578,4 +1578,15 @@ void addons_shutdown(void)
 	while (g_naddons)
 		unload_now(g_addons[g_naddons - 1]);
 	xi_gui_stop();
+#if !defined(_WIN32)
+	/*
+	 * The handlers go back as they were. The iPhone runs the game again
+	 * in this process, and a second guard would pass faults to itself.
+	 */
+	if (g_guard_on) {
+		sigaction(SIGSEGV, &g_old_segv, NULL);
+		sigaction(SIGBUS, &g_old_bus, NULL);
+		g_guard_on = 0;
+	}
+#endif
 }

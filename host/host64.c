@@ -24,10 +24,14 @@
  *                          digits
  *   --auth <hex>           the authCode block, 104 hex digits
  *   --pol-status stdio     send the game's PlayOnline status requests
- *                          through the launcher. FFXI_POL_CONTENTS,
- *                          FFXI_POL_HANDLES and FFXI_POL_STATUS hold the
- *                          member's content and handle tables, status
- *                          and id.
+ *                          through the launcher. "app" instead: through
+ *                          the launcher this game runs inside (a phone's,
+ *                          host_pol_line). "link": over the local socket
+ *                          FFXI_POL_LINK names ("<port> <token>"), to a
+ *                          launcher in another process (Android's).
+ *                          FFXI_POL_CONTENTS, FFXI_POL_HANDLES and
+ *                          FFXI_POL_STATUS hold the member's content and
+ *                          handle tables, status and id.
  *   --user <name>          LandSandBoat sign-in, with [--pass <password>]
  *                          [--otp <code>] [--login-token <t>]
  *                          [--authport 54231] [--dataport 54230]
@@ -113,6 +117,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__) || defined(__APPLE__)
+#define POL_LINK 1 /* --pol-status link */
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include "gthread.h"
 #include "gwin.h"
@@ -126,6 +137,7 @@
 #include "signin/signin_pol.h"
 #endif
 #include "appdefaults.h"
+#include "pol_req.h"
 #include "prefpath.h"
 #include "modern.h"
 #include "ui/vicons.h"
@@ -715,6 +727,11 @@ static int parse_hex(const char *s, uint8_t *out, size_t n)
  * result > 0 is done, < 0 is the error the slot returns. The payload is the
  * reply's data. GamecoreRequestHost in gamecore_config.h lists the verbs. A
  * request with no answer in 100 s fails with -260, retail's timeout.
+ *
+ * With --pol-status app the game runs inside the launcher's own process
+ * (a phone app): the lines go to host_pol_line and come back through
+ * host_pol_answer instead. With --pol-status link the lines go both ways
+ * over a TCP connection to 127.0.0.1, which opens with the launcher's token.
  */
 #define POL_REQ_SLOTS 8
 #define POL_REQ_TIMEOUT_MS 100000
@@ -728,8 +745,10 @@ typedef struct PolReqSlot {
 	int32_t result;
 	uint32_t got;
 	uint8_t payload[POL_REQ_MAX];
+	char line[2 * POL_REQ_MAX + 64]; /* the request, as sent */
 } PolReqSlot;
 static PolReqSlot g_pol_req[POL_REQ_SLOTS];
+void (*host_pol_line)(const char *line); /* pol_req.h */
 
 static int32_t pol_req_stdio_begin(void *ctx, const char *verb,
 				   const uint8_t *data, uint32_t n)
@@ -743,11 +762,18 @@ static int32_t pol_req_stdio_begin(void *ctx, const char *verb,
 		s->started = plat_wall_ms();
 		s->got = 0;
 		int32_t id = (int32_t)(s->gen << 4 | (uint32_t)i);
-		printf("[pol-req] begin %d %s ", id, verb);
-		for (uint32_t k = 0; k < n; ++k)
-			printf("%02x", data[k]);
-		printf("\n");
-		fflush(stdout);
+		char *line = s->line;
+		int at = snprintf(line, 64, "[pol-req] begin %d %s ", id, verb);
+
+		for (uint32_t k = 0; k < n && k < POL_REQ_MAX; ++k)
+			at += snprintf(line + at, 3, "%02x", data[k]);
+		line[at] = 0;
+		if (host_pol_line) {
+			host_pol_line(line);
+		} else {
+			printf("%s\n", line);
+			fflush(stdout);
+		}
 		return id;
 	}
 	return -256; /* no free request slot, as retail's 0x1001eba0 */
@@ -776,30 +802,99 @@ static int32_t pol_req_stdio_poll(void *ctx, int32_t id, uint8_t *out,
 	return r;
 }
 
+/* one answer: "pol-req <id> <result> [<payload: hex>]" */
+void host_pol_answer(const char *line)
+{
+	int id, result, at = 0;
+
+	if (sscanf(line, "pol-req %d %d%n", &id, &result, &at) < 2 || id < 0)
+		return;
+	PolReqSlot *s = &g_pol_req[id & (POL_REQ_SLOTS - 1)];
+
+	if ((uint32_t)id >> 4 != s->gen || s->state != 1)
+		return;
+	const char *hex = line + at;
+
+	while (*hex == ' ')
+		++hex;
+	uint32_t n = 0;
+	unsigned int b;
+
+	while (n < POL_REQ_MAX && sscanf(hex + 2 * n, "%2x", &b) == 1)
+		s->payload[n++] = (uint8_t)b;
+	s->got = n;
+	s->result = result;
+	plat_atomic_cas32(&s->state, 1, 2);
+}
+
+#ifdef POL_LINK
+static int g_pol_link = -1;
+static uint32_t g_pol_link_busy;
+
+static void pol_link_line(const char *line)
+{
+	size_t n = strlen(line);
+
+	while (plat_atomic_cas32(&g_pol_link_busy, 0, 1) != 0)
+		plat_yield();
+	if (write(g_pol_link, line, n) == (ssize_t)n)
+		(void)!write(g_pol_link, "\n", 1);
+	plat_atomic_cas32(&g_pol_link_busy, 1, 0);
+}
+
+static void pol_link_reader(void *arg)
+{
+	FILE *f = fdopen(g_pol_link, "r");
+	static char line[2 * POL_REQ_MAX + 128];
+
+	(void)arg;
+	while (f && fgets(line, sizeof(line), f))
+		host_pol_answer(line);
+	for (int i = 0; i < POL_REQ_SLOTS; ++i) {
+		g_pol_req[i].result = -260;
+		plat_atomic_cas32(&g_pol_req[i].state, 1, 2);
+	}
+}
+
+/* FFXI_POL_LINK, "<port> <token>": 0 when connected and the token sent */
+static int pol_link_open(void)
+{
+	const char *v = getenv("FFXI_POL_LINK");
+	unsigned int port;
+	char token[80];
+
+	if (!v || sscanf(v, "%u %70s", &port, token) != 2 || !port ||
+	    port > 65535)
+		return -1;
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in a = { 0 };
+
+	a.sin_family = AF_INET;
+	a.sin_port = htons((uint16_t)port);
+	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof(a))) {
+		if (fd >= 0)
+			close(fd);
+		return -1;
+	}
+	strcat(token, "\n");
+	if (write(fd, token, strlen(token)) != (ssize_t)strlen(token)) {
+		close(fd);
+		return -1;
+	}
+	g_pol_link = fd;
+	return 0;
+}
+#endif
+
 /* the launcher's answers, read on a thread of their own (stdin blocks) */
 static void pol_req_stdio_reader(void *arg)
 {
 	(void)arg;
 	static char line[2 * POL_REQ_MAX + 128];
-	while (fgets(line, sizeof line, stdin)) {
-		int id, result, at = 0;
-		if (sscanf(line, "pol-req %d %d%n", &id, &result, &at) < 2 ||
-		    id < 0)
-			continue;
-		PolReqSlot *s = &g_pol_req[id & (POL_REQ_SLOTS - 1)];
-		if ((uint32_t)id >> 4 != s->gen || s->state != 1)
-			continue;
-		const char *hex = line + at;
-		while (*hex == ' ')
-			++hex;
-		uint32_t n = 0;
-		unsigned b;
-		while (n < POL_REQ_MAX && sscanf(hex + 2 * n, "%2x", &b) == 1)
-			s->payload[n++] = (uint8_t)b;
-		s->got = n;
-		s->result = result;
-		plat_atomic_cas32(&s->state, 1, 2);
-	}
+
+	while (fgets(line, sizeof(line), stdin))
+		host_pol_answer(line);
 	/* The launcher is gone. Fail what waits now, not at the timeout. */
 	for (int i = 0; i < POL_REQ_SLOTS; ++i) {
 		g_pol_req[i].result = -260;
@@ -2459,14 +2554,41 @@ int main(int argc, char **argv)
 			}
 			gamecore_set_auth_block(block);
 		} else if (!strcmp(argv[i], "--pol-status")) {
-			if (strcmp(argv[i + 1], "stdio")) {
-				fprintf(stderr, "--pol-status: stdio\n");
+			int app = !strcmp(argv[i + 1], "app");
+			int link = !strcmp(argv[i + 1], "link");
+
+			if (strcmp(argv[i + 1], "stdio") && !app && !link) {
+				fprintf(stderr,
+					"--pol-status: stdio, app or link\n");
+				return 2;
+			}
+#ifdef POL_LINK
+			if (link && pol_link_open()) {
+				fprintf(stderr,
+					"--pol-status link: cannot reach the launcher (FFXI_POL_LINK)\n");
+				return 2;
+			}
+			if (link) {
+				host_pol_line = pol_link_line;
+				plat_thread_start(pol_link_reader, NULL);
+			}
+#else
+			if (link) {
+				fprintf(stderr,
+					"--pol-status link: not on this system\n");
+				return 2;
+			}
+#endif
+			if (app && !host_pol_line) {
+				fprintf(stderr,
+					"--pol-status app: no launcher in this process\n");
 				return 2;
 			}
 			GamecoreRequestHost h = { pol_req_stdio_begin,
 						  pol_req_stdio_poll, NULL };
 			gamecore_set_request_host(&h);
-			plat_thread_start(pol_req_stdio_reader, NULL);
+			if (!app && !link)
+				plat_thread_start(pol_req_stdio_reader, NULL);
 			/*
 			 * The member as the launcher's session keeps it:
 			 * content table (slot 177), handle table (slot 173),

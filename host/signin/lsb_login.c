@@ -1194,6 +1194,34 @@ static int relay_start(uint32_t server, uint16_t view_port, char *err,
 }
 #endif
 
+void lsb_end(int close_them)
+{
+	sock_t s = g_data.s;
+#if defined(LSB_LOBBY_TLS)
+	if (g_data.tls)
+		s = g_data.tls->s;
+#endif
+	if (!g_data.server || s == SOCK_BAD)
+		return;
+	if (!close_them) {
+		shutdown(s, 2); /* both ways: data_thread's recv returns */
+		return;
+	}
+#if defined(LSB_LOBBY_TLS)
+	if (g_data.tls) {
+		tls_close(g_data.tls);
+		free(g_data.tls);
+	} else
+#endif
+		sock_close(g_data.s);
+#if defined(LSB_LOBBY_TLS)
+	if (g_relay != SOCK_BAD)
+		sock_close(g_relay);
+	g_relay = SOCK_BAD;
+#endif
+	memset(&g_data, 0, sizeof(g_data));
+}
+
 int net_resolve_ipv4(const char *name, uint32_t *out)
 {
 #if defined(_WIN32)

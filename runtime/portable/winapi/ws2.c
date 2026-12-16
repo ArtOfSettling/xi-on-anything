@@ -823,6 +823,7 @@ static void net_watch(void *unused)
 {
 	(void)unused;
 	for (;;) {
+		plat_quit_point();
 		if (g_nw != NW_DRY) {
 			plat_wait32(&g_nw, NW_READ);
 			continue;
@@ -1512,6 +1513,22 @@ static const ShimDef WS2[] = {
 	{ "ws2_32.dll", "WSAEnumNetworkEvents", sh_WSAEnumNetworkEvents },
 	{ NULL, NULL, NULL },
 };
+
+void ws2_end(int close_them)
+{
+	lock();
+	for (int i = 0; i < MAX_SOCKS; ++i) {
+		if (!g_socks[i].used)
+			continue;
+		if (close_them) {
+			host_close(g_socks[i].h);
+			g_socks[i].used = 0;
+		} else {
+			shutdown(g_socks[i].h, 2); /* both ways */
+		}
+	}
+	unlock();
+}
 
 void ws2_init(void)
 {

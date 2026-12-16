@@ -1,6 +1,6 @@
 //! The game on Android, where it is part of the launcher's own app: xi-on-anything's GameActivity, in a
-//! process of its own (the app's manifest), started through its BuildActivity, which first makes the
-//! game's code from the player's install when that is not done yet (android/ in xi-on-anything).
+//! process of its own (the app's manifest), started through its BuildActivity. The APK carries the
+//! game for every game build (libgame_<build>.so); GameActivity loads the install's.
 //!
 //! The launcher hands over what host64 gets on a PC: the account's arguments (after GameActivity's
 //! own, which name the game folder, data folder and base registry in the app's storage) and its
@@ -13,6 +13,8 @@ use jni::JavaVM;
 const EXTRA_ARGS: &str = "com.rubymatrix.xionanything.ARGS";
 const EXTRA_ENV: &str = "com.rubymatrix.xionanything.ENV";
 const EXTRA_GAME: &str = "com.rubymatrix.xionanything.GAME";
+/// GameActivity.EXTRA_BUILD: the install's game build, whose libgame_<build>.so it loads.
+const EXTRA_BUILD: &str = "com.rubymatrix.xionanything.BUILD";
 /// Intent.FLAG_ACTIVITY_NEW_TASK: the context may be the application's rather than an activity
 const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
 
@@ -40,6 +42,12 @@ pub fn external_files_dir() -> Option<std::path::PathBuf> {
 /// Starts the game (BuildActivity, then GameActivity) for the install in `game` (empty: the one
 /// in the app's own folder), with host64's arguments and environment.
 pub fn start(game: &str, args: &[String], env: &[(String, String)]) -> Result<(), String> {
+    let folder = if game.is_empty() {
+        external_files_dir().map(|d| d.join("FINAL FANTASY XI")).unwrap_or_default()
+    } else {
+        std::path::PathBuf::from(game)
+    };
+    let build = crate::gamever::host64_build(&folder)?.ok_or("This version of the game can't be played with the app yet.")?;
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("no Java VM: {e}"))?;
     let mut jenv = vm.attach_current_thread().map_err(|e| format!("cannot reach Java: {e}"))?;
@@ -74,6 +82,13 @@ pub fn start(game: &str, args: &[String], env: &[(String, String)]) -> Result<()
                 &[JValue::Object(&key), JValue::Object(&array)],
             )?;
         }
+        let (key, value) = (jenv.new_string(EXTRA_BUILD)?, jenv.new_string(&build)?);
+        jenv.call_method(
+            &intent,
+            "putExtra",
+            "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&key), JValue::Object(&value)],
+        )?;
         if !game.is_empty() {
             let (key, value) = (jenv.new_string(EXTRA_GAME)?, jenv.new_string(game)?);
             jenv.call_method(
@@ -220,25 +235,6 @@ pub fn install_stopped() {
     install_service("stop", "(Landroid/content/Context;)V", &[], None);
 }
 
-/// The game builds this app can make the game for (xi-on-anything's meta/builds.json, in the APK's
-/// assets as phone/recomp/meta): each one's label and FFXiMain.dll's SHA-256, oldest first. BuildActivity
-/// translates and compiles the install's own build on the phone; one not listed it refuses.
-pub fn playable_builds() -> Vec<(String, String)> {
-    // recomp/meta since xi-on-anything moved it; meta in bundles from before
-    let Some(bytes) = asset("phone/recomp/meta/builds.json").or_else(|| asset("phone/meta/builds.json")) else { return Vec::new() };
-    let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Vec::new() };
-    let mut out: Vec<(String, String)> = meta["builds"]
-        .as_object()
-        .map(|b| {
-            b.iter()
-                .filter_map(|(label, v)| Some((label.clone(), v["FFXiMain.dll"]["sha256"].as_str()?.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    out
-}
-
 /// The names in one of the APK's asset folders (AssetManager.list), files and folders alike.
 pub fn asset_list(path: &str) -> Vec<String> {
     let ctx = ndk_context::android_context();
@@ -291,4 +287,68 @@ pub fn asset(path: &str) -> Option<Vec<u8>> {
         let _ = jenv.exception_clear();
     }
     bytes.ok()
+}
+
+/// A local socket for the game's PlayOnline requests (host64.c's --pol-status link), answered on
+/// `account`'s session as host64's stdin is on a PC. The game is in another process, so the socket
+/// takes only a connection that opens with a fresh random token. Returns FFXI_POL_LINK's value.
+pub fn pol_link(account: String) -> Result<String, String> {
+    use ring::rand::SecureRandom;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    let mut bytes = [0u8; 16];
+    ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| "no random numbers")?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("PlayOnline link: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let value = format!("{port} {token}");
+    std::thread::spawn(move || {
+        // the game starts within a few minutes, or not at all
+        let deadline = Instant::now() + Duration::from_secs(600);
+        let stream = loop {
+            match listener.accept() {
+                Ok((s, _)) => {
+                    let _ = s.set_nonblocking(false);
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+                    // byte by byte: what follows the token is the game's, for the reader below
+                    let mut first = Vec::new();
+                    let mut b = [0u8; 1];
+                    while first.len() < 80 && (&s).read_exact(&mut b).is_ok() && b[0] != b'\n' {
+                        first.push(b[0]);
+                    }
+                    if first == token.as_bytes() {
+                        let _ = s.set_read_timeout(None);
+                        break s;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(_) => return,
+            }
+        };
+        let out = match stream.try_clone() {
+            Ok(s) => Arc::new(Mutex::new(s)),
+            Err(_) => return,
+        };
+        for line in BufReader::new(stream).lines() {
+            let Ok(line) = line else { break };
+            let (account, out) = (account.clone(), out.clone());
+            // the provider waits for PlayOnline: one thread a request, as on a PC
+            std::thread::spawn(move || {
+                let reply = crate::provider::call("play.line", serde_json::json!({ "account_id": account, "line": line }))
+                    .ok()
+                    .and_then(|v| v["reply"].as_str().map(str::to_string));
+                if let Some(reply) = reply {
+                    let mut o = out.lock().unwrap();
+                    let _ = o.write_all(format!("{}\n", reply.trim_end()).as_bytes());
+                }
+            });
+        }
+    });
+    Ok(value)
 }
