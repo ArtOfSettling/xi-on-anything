@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Native code finds these classes and members by name (JNI, and the launcher's
+# calls into its Kotlin), which R8 cannot see. Without them the game aborts at start.
+-keep class org.libsdl.app.** { *; }
+-keep class com.rubymatrix.xionanything.** { *; }
