@@ -20,6 +20,12 @@
 #include "../../host/appdefaults.h"
 #include "../../host/pol_req.h"
 #include "gfx.h"
+#ifdef XI_IOS_EMBED
+#include "../../host/signin/lsb_login.h"
+#include "gwin.h"
+#include "plat.h"
+#include "winapi/ws2.h"
+#endif
 
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -95,6 +101,43 @@ static int has_arg(int argc, char **argv, const char *name)
 	return 0;
 }
 
+#ifdef XI_IOS_EMBED
+static int g_clean; /* end_run gave everything back */
+
+/*
+ * The launcher runs the game again in this process by putting this
+ * library's data back as it was loaded (ios_game.rs). Before that, all the
+ * run holds outside that data goes: its threads and sockets, its Metal
+ * objects, SDL and the guest's address space.
+ */
+static void end_run(void)
+{
+	ws2_end(0);
+	lsb_end(0);
+	uint32_t left = plat_threads_quit(5000);
+
+	if (left) {
+		fprintf(stderr,
+			"[ios] %u game threads still running: the game runs again after the app restarts\n",
+			left);
+		return;
+	}
+	ws2_end(1);
+	lsb_end(1);
+	gfx_shutdown();
+	SDL_Quit();
+	gwin_end();
+	g_clean = 1;
+	fprintf(stderr, "[ios] the run is over and given back\n");
+}
+
+/* Whether the last run ended clean, so the game can run again. */
+int xi_ios_clean(void)
+{
+	return g_clean;
+}
+#endif
+
 /*
  * embedded: called by the launcher on the main thread, and returns when the
  * game ends. Otherwise this is SDL_main, and the app ends with the game.
@@ -148,6 +191,9 @@ static int run_game(int argc, char **argv, int embedded)
 	fprintf(stderr, "[ios] host64 with %d arguments\n", n - 1);
 	int ret = xi_host_main(n, args);
 	fprintf(stderr, "[ios] host exit %d\n", ret);
+#ifdef XI_IOS_EMBED
+	end_run();
+#endif
 	fflush(NULL);
 	if (embedded)
 		return ret;

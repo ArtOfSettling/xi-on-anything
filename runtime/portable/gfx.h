@@ -384,6 +384,11 @@ typedef struct GfxDraw {
 uint64_t gfx_window_flags(void);
 /* Brings the device up on an SDL window. 0 on failure (nothing is drawn, nothing fails). */
 int gfx_init(void *sdl_window, int vsync);
+/*
+ * Metal on the iPhone: everything the game made, given back when it ends,
+ * for the next run in the same process.
+ */
+void gfx_shutdown(void);
 /* A window of this many pixels: the back buffer's new size after Reset. */
 void gfx_resize(uint32_t w, uint32_t h);
 #if defined(XI_GFX_VULKAN)
