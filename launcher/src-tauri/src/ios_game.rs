@@ -1,7 +1,9 @@
 //! iOS: the game in this app's own process (one process an app). The game is xi-on-anything's host
 //! and one game build's translation as one library. The app carries one per game build in its
-//! Frameworks, XIGame-<build>.dylib, which Sideloadly signs with the rest of the app. Play calls its xi_ios_play (platforms/ios/ios_main.c) on the main thread, where it runs
-//! until the game ends, SDL pumping the run loop as it goes, and the launcher's view comes back after.
+//! Frameworks, XIGame-<build>.dylib, which Sideloadly signs with the rest of the app. Play calls its
+//! xi_ios_play (platforms/ios/ios_main.c) on the main thread, where it runs until the game ends, SDL
+//! pumping the run loop as it goes, and the launcher's view comes back after. A later Play runs the
+//! game again in the same library (Image).
 
 use std::ffi::{c_char, c_int, CString};
 use std::path::{Path, PathBuf};
@@ -26,16 +28,10 @@ fn lookup(handle: *mut libc::c_void) -> Option<Play> {
     (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut libc::c_void, Play>(p) })
 }
 
-/// Whether the game is already in the process: injected (Sideloadly), or loaded by an earlier Play.
+/// Whether the game is in the process from its start: injected (Sideloadly), or linked into the app.
 pub fn loaded() -> bool {
     lookup(libc::RTLD_DEFAULT).is_some()
 }
-
-/// How many times the game has run in this process: the game keeps state of its own in its library's
-/// globals (and threads) that a second run in the same library trips over, so each later run is a
-/// fresh copy of the library (its own globals), loaded from a copy of the file.
-static LAST: std::sync::Mutex<Option<Play>> = std::sync::Mutex::new(None);
-static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn open(path: &Path) -> Result<Play, String> {
     let c = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
@@ -47,47 +43,203 @@ fn open(path: &Path) -> Result<Play, String> {
     lookup(h).ok_or_else(|| format!("{}: no xi_ios_play in it", path.display()))
 }
 
-/// The file the game's code came from (the library an earlier run loaded, or Sideloadly's).
-fn library_of(play: Play) -> Option<PathBuf> {
-    let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-    if unsafe { libc::dladdr(play as *const libc::c_void, &mut info) } == 0 || info.dli_fname.is_null() {
-        return None;
-    }
-    Some(PathBuf::from(unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }.to_string_lossy().into_owned()))
-}
-
-/// The game's entry: in the process already, else the library at `path` (the phone's own build, or one
-/// a Mac made, put in the app's Frameworks) loaded now; after a first run, a fresh copy of it.
+/// The game's entry: in the process already (a developer's build, or Sideloadly's), else the
+/// library at the first of `paths` loaded now. dyld opens a path once, so a later Play of the same
+/// build gets the same library back.
 fn play_fn(paths: &[PathBuf]) -> Result<Play, String> {
-    let runs = RUNS.load(std::sync::atomic::Ordering::SeqCst);
-    // a fresh copy each run, as dyld opens a path once: this account's library first, as it may be
-    // on another game build than the last run
-    if runs > 0 {
-        let first = paths
-            .iter()
-            .find(|p| p.is_file())
-            .cloned()
-            .or_else(|| lookup(libc::RTLD_DEFAULT).or_else(|| LAST.lock().ok().and_then(|l| *l)).and_then(library_of))
-            .ok_or("The game library is gone.")?;
-        let copy = std::env::temp_dir().join(format!("XIGame-{}-{runs}.dylib", std::process::id()));
-        let _ = std::fs::remove_file(&copy);
-        std::fs::copy(&first, &copy).map_err(|e| format!("{}: {e}", copy.display()))?;
-        return open(&copy);
-    }
     if let Some(p) = lookup(libc::RTLD_DEFAULT) {
         return Ok(p);
     }
     let mut why = String::new();
     for path in paths.iter().filter(|p| p.is_file()) {
         match open(path) {
-            Ok(p) => {
-                *LAST.lock().unwrap() = Some(p);
-                return Ok(p);
-            }
+            Ok(p) => return Ok(p),
             Err(e) => why = e,
         }
     }
     Err(if why.is_empty() { "The app has no game library.".into() } else { format!("The game library didn't load ({why}).") })
+}
+
+/// A game library in this process. iOS runs only signed code from the app, and dyld never unloads a
+/// library with Objective-C or thread-locals in it, so the game runs again in the same library: its
+/// writable data is copied as it was loaded and put back before the next run. The run gives back
+/// all it holds outside that data first (end_run, platforms/ios/ios_main.c).
+struct Image {
+    /// the data sections' addresses and contents as loaded; None for the app's own executable
+    data: Option<Vec<(usize, Vec<u8>)>>,
+    /// a thread-local's descriptor and the thread-locals' first contents
+    tls: Option<(usize, Vec<u8>)>,
+    /// xi_ios_clean: whether the last run gave everything back
+    clean: usize,
+    ran: bool,
+}
+
+static IMAGES: std::sync::Mutex<Vec<(usize, Image)>> = std::sync::Mutex::new(Vec::new());
+
+#[repr(C)]
+struct MachHeader {
+    magic: u32,
+    cputype: i32,
+    cpusubtype: i32,
+    filetype: u32,
+    ncmds: u32,
+    sizeofcmds: u32,
+    flags: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+struct Segment {
+    cmd: u32,
+    cmdsize: u32,
+    segname: [u8; 16],
+    vmaddr: u64,
+    vmsize: u64,
+    fileoff: u64,
+    filesize: u64,
+    maxprot: i32,
+    initprot: i32,
+    nsects: u32,
+    flags: u32,
+}
+
+#[repr(C)]
+struct Section {
+    sectname: [u8; 16],
+    segname: [u8; 16],
+    addr: u64,
+    size: u64,
+    offset: u32,
+    align: u32,
+    reloff: u32,
+    nreloc: u32,
+    flags: u32,
+    reserved: [u32; 3],
+}
+
+#[repr(C)]
+struct TlvDescriptor {
+    thunk: unsafe extern "C" fn(*mut TlvDescriptor) -> *mut u8,
+    key: usize,
+    offset: usize,
+}
+
+const LC_SEGMENT_64: u32 = 0x19;
+const S_THREAD_LOCAL_REGULAR: u32 = 0x11;
+const S_THREAD_LOCAL_ZEROFILL: u32 = 0x12;
+const S_THREAD_LOCAL_VARIABLES: u32 = 0x13;
+
+fn name(b: &[u8; 16]) -> &str {
+    std::str::from_utf8(&b[..b.iter().position(|&c| c == 0).unwrap_or(16)]).unwrap_or("")
+}
+
+/// Every section of the loaded image at `header`, with its address in memory.
+fn sections(header: usize) -> Vec<(String, String, usize, usize, u32)> {
+    let mh = unsafe { &*(header as *const MachHeader) };
+    let mut segs = Vec::new();
+    let mut at = header + std::mem::size_of::<MachHeader>();
+    for _ in 0..mh.ncmds {
+        let seg = unsafe { &*(at as *const Segment) };
+        if seg.cmd == LC_SEGMENT_64 {
+            segs.push(at);
+        }
+        at += seg.cmdsize as usize;
+    }
+    let text = segs.iter().map(|&a| unsafe { &*(a as *const Segment) }).find(|s| name(&s.segname) == "__TEXT");
+    let slide = header.wrapping_sub(text.map_or(0, |t| t.vmaddr as usize));
+    let mut out = Vec::new();
+    for a in segs {
+        let seg = unsafe { &*(a as *const Segment) };
+        for i in 0..seg.nsects as usize {
+            let s = unsafe { &*((a + std::mem::size_of::<Segment>() + i * std::mem::size_of::<Section>()) as *const Section) };
+            out.push((name(&s.segname).to_string(), name(&s.sectname).to_string(), slide.wrapping_add(s.addr as usize), s.size as usize, s.flags & 0xff));
+        }
+    }
+    out
+}
+
+/// The image's writable data and its thread-locals' first contents, as loaded. Objective-C's own
+/// sections are the runtime's, which keeps its classes in them: they stay as they are.
+fn snapshot(header: usize) -> Image {
+    extern "C" {
+        fn _dyld_get_image_header(index: u32) -> *const libc::c_void;
+    }
+    let main = unsafe { _dyld_get_image_header(0) } as usize;
+    if header == main {
+        return Image { data: None, tls: None, clean: 0, ran: false };
+    }
+    let all = sections(header);
+    let mut data = Vec::new();
+    for (seg, sect, addr, size, _) in &all {
+        if seg.starts_with("__DATA") && matches!(sect.as_str(), "__data" | "__bss" | "__common") {
+            data.push((*addr, unsafe { std::slice::from_raw_parts(*addr as *const u8, *size) }.to_vec()));
+        }
+    }
+    let tls = all.iter().find(|s| s.4 == S_THREAD_LOCAL_VARIABLES && s.3 > 0).map(|s| s.2).and_then(|desc| {
+        let parts: Vec<_> = all.iter().filter(|s| s.4 == S_THREAD_LOCAL_REGULAR || s.4 == S_THREAD_LOCAL_ZEROFILL).collect();
+        let lo = parts.iter().map(|s| s.2).min()?;
+        let hi = parts.iter().map(|s| s.2 + s.3).max()?;
+        let mut first = vec![0u8; hi - lo];
+        for s in parts.iter().filter(|s| s.4 == S_THREAD_LOCAL_REGULAR) {
+            first[s.2 - lo..s.2 - lo + s.3].copy_from_slice(unsafe { std::slice::from_raw_parts(s.2 as *const u8, s.3) });
+        }
+        Some((desc, first))
+    });
+    Image { data: Some(data), tls, clean: 0, ran: false }
+}
+
+/// Puts the image's data back as it was loaded, and this thread's (the main thread's, where the game
+/// runs) thread-locals as they start. Only once the last run gave everything back.
+fn restore(img: &Image) {
+    for (addr, bytes) in img.data.iter().flatten() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), *addr as *mut u8, bytes.len()) };
+    }
+    if let Some((desc, first)) = &img.tls {
+        let d = *desc as *mut TlvDescriptor;
+        unsafe {
+            // newer dyld keeps the variable's offset in the key's high half and the block's size
+            // in the offset's
+            let (key, offset) = ((*d).key, (*d).offset);
+            let packed = offset & 0xffff_ffff == 0 && offset >> 32 != 0;
+            let block = ((*d).thunk)(d).sub(if packed { key >> 32 } else { offset });
+            let len = if packed { first.len().min(offset >> 32) } else { first.len() };
+            std::ptr::copy_nonoverlapping(first.as_ptr(), block, len);
+        }
+    }
+}
+
+/// The image `play` is in, noted (its data copied) the first time.
+fn note(play: Play) -> Result<usize, String> {
+    let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+    if unsafe { libc::dladdr(play as *const libc::c_void, &mut info) } == 0 {
+        return Err("The game library can't be found in the app.".into());
+    }
+    let header = info.dli_fbase as usize;
+    let mut images = IMAGES.lock().map_err(|e| e.to_string())?;
+    if !images.iter().any(|(h, _)| *h == header) {
+        let mut img = snapshot(header);
+        let h = unsafe { libc::dlopen(info.dli_fname, libc::RTLD_NOLOAD | libc::RTLD_LOCAL) };
+        if !h.is_null() {
+            img.clean = unsafe { libc::dlsym(h, c"xi_ios_clean".as_ptr()) } as usize;
+        }
+        images.push((header, img));
+    }
+    Ok(header)
+}
+
+/// Readies the image for a run, on the main thread: after a first run, its data goes back as loaded.
+fn ready(header: usize) -> Result<(), String> {
+    let mut images = IMAGES.lock().map_err(|e| e.to_string())?;
+    let img = &mut images.iter_mut().find(|(h, _)| *h == header).ok_or("The game library was not noted.")?.1;
+    if img.ran {
+        let clean = img.clean != 0 && unsafe { std::mem::transmute::<usize, unsafe extern "C" fn() -> c_int>(img.clean)() } != 0;
+        if img.data.is_none() || !clean {
+            return Err("Close the app and open it again to play again.".into());
+        }
+        restore(img);
+    }
+    img.ran = true;
+    Ok(())
 }
 
 /// Starts the game with `args` (after the app's own defaults) and `env` (its sign-in), returning at
@@ -121,26 +273,30 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
                 }
             }
         };
-        let play = match play_fn(&paths) {
+        let play = match play_fn(&paths).and_then(|p| note(p).map(|h| (p, h))) {
             Ok(p) => p,
             Err(e) => {
                 let _ = app2.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
                 return;
             }
         };
-        let _ = app2.emit("game-state", serde_json::json!({ "state": "playing", "message": "" }));
+        let (play, header) = play;
         let app3 = app2.clone();
         // from a run loop timer, not in tao's run_on_main_thread: the game runs for as long as it is
         // played, pumping the run loop, and tao panics at an event (a window losing focus) that comes
         // while one of its own callbacks is still running
         on_main(move || {
+            if let Err(e) = ready(header) {
+                let _ = app3.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
+                return;
+            }
+            let _ = app3.emit("game-state", serde_json::json!({ "state": "playing", "message": "" }));
             for (k, v) in &env {
                 std::env::set_var(k, v);
             }
             let owned: Vec<CString> = all.iter().filter_map(|a| CString::new(a.as_str()).ok()).collect();
             let mut argv: Vec<*mut c_char> = owned.iter().map(|c| c.as_ptr() as *mut c_char).collect();
             argv.push(std::ptr::null_mut());
-            RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let code = unsafe { play((argv.len() - 1) as c_int, argv.as_mut_ptr()) };
             // the sign-in goes with the game
             for (k, _) in &env {
