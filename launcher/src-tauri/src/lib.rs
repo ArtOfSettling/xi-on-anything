@@ -363,11 +363,12 @@ fn install_info_now(game_path: String) -> InstallInfo {
 }
 
 /// Starts the game for an account (see credentials). Returns which passwords the keychain holds.
+/// Off the main thread: a phone signs in to PlayOnline here, and the window must keep drawing.
 #[tauri::command]
-fn launch(
+async fn launch(
     app: AppHandle,
-    running: State<Arc<Running>>,
-    passwords: State<Passwords>,
+    running: State<'_, Arc<Running>>,
+    passwords: State<'_, Passwords>,
     account_id: String,
     password: String,
     second_password: String,
@@ -377,7 +378,11 @@ fn launch(
     let account = find_account(&cfg, &account_id)?;
     let (password, second_password, saved) = credentials(&passwords, &account, password, second_password)?;
     let paths = paths(&app, &cfg)?;
-    game::launch(app, running.inner().clone(), cfg, paths, LaunchRequest { account, password, second_password, otp })?;
+    let running = running.inner().clone();
+    let req = LaunchRequest { account, password, second_password, otp };
+    tauri::async_runtime::spawn_blocking(move || game::launch(app, running, cfg, paths, req))
+        .await
+        .map_err(|e| e.to_string())??;
     Ok(saved)
 }
 

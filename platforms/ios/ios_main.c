@@ -18,6 +18,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "../../host/appdefaults.h"
+#include "../../host/pol_req.h"
 #include "gfx.h"
 #ifdef XI_IOS_EMBED
 #include "../../host/signin/lsb_login.h"
@@ -214,6 +215,18 @@ int xi_ios_play(int argc, char **argv)
 {
 	SDL_SetMainReady();
 	return run_game(argc, argv, 1);
+}
+
+/* --pol-status app: the launcher's side of host/pol_req.h */
+
+void xi_ios_pol(void (*line)(const char *line))
+{
+	host_pol_line = line;
+}
+
+void xi_ios_pol_answer(const char *line)
+{
+	host_pol_answer(line);
 }
 #else
 int main(int argc, char **argv)

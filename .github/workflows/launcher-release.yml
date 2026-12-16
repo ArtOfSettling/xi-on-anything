@@ -35,6 +35,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      provider_ref:
+        description: "The account provider's branch, tag or commit (default: the PROVIDER_REF variable)"
+        required: false
 
 permissions:
   contents: write
@@ -125,7 +129,7 @@ jobs:
         with:
           repository: ${{ vars.PROVIDER_REPO }}
           token: ${{ secrets.PROVIDER_TOKEN }}
-          ref: ${{ vars.PROVIDER_REF }}
+          ref: ${{ inputs.provider_ref || vars.PROVIDER_REF }}
           path: provider-src
       - name: The provider's art
         if: ${{ vars.PROVIDER_REPO != '' }}
@@ -264,7 +268,7 @@ jobs:
         with:
           repository: ${{ vars.PROVIDER_REPO }}
           token: ${{ secrets.PROVIDER_TOKEN }}
-          ref: ${{ vars.PROVIDER_REF }}
+          ref: ${{ inputs.provider_ref || vars.PROVIDER_REF }}
           path: provider-src
       - name: The provider's art
         if: ${{ vars.PROVIDER_REPO != '' }}
@@ -349,7 +353,7 @@ jobs:
         with:
           repository: ${{ vars.PROVIDER_REPO }}
           token: ${{ secrets.PROVIDER_TOKEN }}
-          ref: ${{ vars.PROVIDER_REF }}
+          ref: ${{ inputs.provider_ref || vars.PROVIDER_REF }}
           path: provider-src
       - name: The provider's art
         if: ${{ vars.PROVIDER_REPO != '' }}
