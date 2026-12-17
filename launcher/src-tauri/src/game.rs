@@ -242,6 +242,11 @@ fn check(paths: &Paths, account: &Account, host_given: bool) -> Result<(), Strin
     } else if let Some(msg) = provider::call("account.check", json!({ "account": account }))?.as_str() {
         return Err(msg.to_string());
     }
+    check_dats(account)
+}
+
+/// A CatsEyeXI or Phoenix account needs its server's DATs: the game starts without them, then fails.
+fn check_dats(account: &Account) -> Result<(), String> {
     if account.profile.cexi_client() {
         let name = account.profile.name();
         match account.dats.iter().find(|d| !d.is_empty()) {
@@ -270,6 +275,7 @@ pub fn launch(app: AppHandle, running: Arc<Running>, cfg: LauncherConfig, paths:
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &LaunchRequest) -> Result<(), String> {
     let account = &req.account;
+    check_dats(account)?;
     fs::create_dir_all(&paths.config_dir).map_err(|e| e.to_string())?;
     let settings = paths.config_dir.join("settings.reg");
     fs::write(&settings, cfg.game.to_reg()).map_err(|e| e.to_string())?;
@@ -305,7 +311,13 @@ fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &Lau
     if !account.is_lsb() {
         // as on a PC: the provider signs in and checks the game's version, but the files stay as
         // the app shipped them, as only an app with the new version's game can play it
-        provider::call("play.begin", json!({ "account": account, "secrets": secrets(req), "check_only": true }))?;
+        // the version is the one FFXiMain.dll is, which the app has a game for: patch.ver may lag it
+        let installed = crate::gamever::host64_version(Path::new(&account.game_path)).ok().flatten();
+        let begun = provider::call("play.begin", json!({ "account": account, "secrets": secrets(req), "check_only": true, "installed": installed }));
+        // the check sends only "updating": this ends it, and iOS's hold on the app
+        #[cfg(target_os = "ios")]
+        crate::ios_game::game_state(&json!({ "state": "checked" }));
+        begun?;
         let mut extra = prepare(account, Some(RUNTIME_VERSION.as_str()), false)?;
         // the game's PlayOnline requests, which host64 on a PC sends through stdin: on iOS to this
         // process (ios_game.rs), on Android from the game's own process over a local socket
@@ -336,6 +348,9 @@ fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &Lau
             }
         }
         env.push(("FFXI_PASSWORD".into(), req.password.clone()));
+        // one sign-in for the launcher and the game: a second would replace this session
+        state(app, "signing-in", format!("Signing in to {} as {}…", account.server, account.login));
+        env.push(("FFXI_LSB_SESSION".into(), lsb_session_for_play(account, req)?.env_value()));
     }
     #[cfg(target_os = "android")]
     if let Some(id) = pol_account {
@@ -344,7 +359,12 @@ fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &Lau
     #[cfg(target_os = "android")]
     crate::android_game::start(&account.game_path, &args, &env)?;
     #[cfg(target_os = "ios")]
-    crate::ios_game::start(app, &account.game_path, &args, &env, pol_account)?;
+    {
+        crate::ios_game::start(app, &account.game_path, &args, &env, pol_account)?;
+        // "playing" from ios_game ends this, once the game is on screen
+        state(app, "running", "Loading the game…");
+    }
+    #[cfg(target_os = "android")]
     state(app, "exited", format!("{} opened in the game.", account.login));
     Ok(())
 }

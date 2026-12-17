@@ -23,7 +23,7 @@ use std::time::Duration;
 /// Set to stop the install under way (installs_cancel); each install clears it when it starts.
 pub static CANCEL: AtomicBool = AtomicBool::new(false);
 
-const CANCELLED: &str = "Stopped.";
+pub(crate) const CANCELLED: &str = "Stopped.";
 
 /// Where installs other than Square Enix's go: beside its install root (PlayOnline).
 pub fn installs_dir() -> PathBuf {
@@ -165,7 +165,7 @@ pub fn from_url(url: &str, dest: &Path, report: &mut dyn FnMut(Progress)) -> Res
 }
 
 /// `rel` (an archive's or listing's path) as a path under `dest`, or None when it would leave it.
-fn inside(dest: &Path, rel: &Path) -> Option<PathBuf> {
+pub(crate) fn inside(dest: &Path, rel: &Path) -> Option<PathBuf> {
     let mut out = dest.to_path_buf();
     let mut any = false;
     for c in rel.components() {

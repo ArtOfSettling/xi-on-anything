@@ -3,7 +3,9 @@
 //! version files and bringing it up to date, is the account provider's (docs/provider.md).
 
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 /// The FFXiMain.dll builds host64 can run (resources/host64-builds.json, from xi-on-anything).
 #[derive(serde::Deserialize)]
@@ -25,9 +27,22 @@ fn builds() -> Vec<Build> {
         .unwrap_or_default()
 }
 
+/// Hashes already made, by file, size and time changed: a Play asks several times.
+static HASHES: Mutex<Vec<(PathBuf, u64, Option<SystemTime>, String)>> = Mutex::new(Vec::new());
+
 pub fn ffximain_sha256(game_path: &Path) -> Result<String, String> {
-    let data = std::fs::read(game_path.join("FFXiMain.dll")).map_err(|e| format!("cannot read FFXiMain.dll: {e}"))?;
-    Ok(Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect())
+    let file = game_path.join("FFXiMain.dll");
+    let meta = std::fs::metadata(&file).map_err(|e| format!("cannot read FFXiMain.dll: {e}"))?;
+    let (len, time) = (meta.len(), meta.modified().ok());
+    let mut known = HASHES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(h) = known.iter().find(|h| h.0 == file && h.1 == len && h.2 == time && time.is_some()) {
+        return Ok(h.3.clone());
+    }
+    let data = std::fs::read(&file).map_err(|e| format!("cannot read FFXiMain.dll: {e}"))?;
+    let sha: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+    known.retain(|h| h.0 != file);
+    known.push((file, len, time, sha.clone()));
+    Ok(sha)
 }
 
 /// The version host64 knows this install's FFXiMain.dll as, or None when it does not know it

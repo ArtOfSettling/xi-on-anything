@@ -36,6 +36,8 @@ gilrs = "0.11"
 msi = "0.8"
 miniz_oxide = "0.8"
 tauri-plugin-opener = "2"
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1.54.2", features = ["time"] }
 
 # Android: starting the game's activity (android_game.rs), through the VM Tauri's activity runs in
 [target.'cfg(target_os = "android")'.dependencies]
@@ -49,6 +51,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 
+
 [profile.release]
 codegen-units = 1
 lto = true
@@ -61,3 +64,8 @@ strip = true
 inherits = "release"
 debug = "line-tables-only"
 strip = false
+
+# librqbit's socket crate binds a device by name on every system but macOS and Windows, and iOS
+# has no such call. This copy treats iOS like macOS (bind by interface index).
+[patch.crates-io]
+librqbit-dualstack-sockets = { path = "third_party/librqbit-dualstack-sockets" }

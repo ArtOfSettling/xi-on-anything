@@ -46,6 +46,9 @@ permissions:
 env:
   PUBLIC_REPO: ${{ github.repository }}
   TAURI_CLI: "@tauri-apps/cli@2"
+  # the DAT overlay downloads (launcher/overlays): built into the launchers, none without them
+  XIOA_OVERLAY_URL: ${{ vars.XIOA_OVERLAY_URL }}
+  XIOA_OVERLAY_TOKEN: ${{ secrets.XIOA_OVERLAY_TOKEN }}
 
 defaults:
   run:

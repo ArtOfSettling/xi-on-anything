@@ -147,6 +147,12 @@ pub fn collect(app: &AppHandle, cfg: &config::LauncherConfig, paths: &Paths) -> 
         files.push(("launcher.log".into(), d.join("launcher.log")));
     }
     files.push(("host64.log".into(), paths.log_dir.join("host64.log")));
+    // the iPhone game writes its log to Documents (ios_main.c), where the Files app shows it
+    #[cfg(target_os = "ios")]
+    if let Ok(docs) = app.path().document_dir() {
+        files.push(("host64.log".into(), docs.join("host64.log")));
+        files.push(("host64.prev.log".into(), docs.join("host64.prev.log")));
+    }
     for f in ["settings.reg", "saved.reg", "modern.cfg", "addons.cfg"] {
         files.push((f.into(), paths.config_dir.join(f)));
     }

@@ -15,6 +15,7 @@ mod discord;
 mod game;
 mod gamefiles;
 mod gfx;
+mod horizon;
 mod installer;
 #[cfg(target_os = "ios")]
 mod ios_game;
@@ -24,6 +25,7 @@ mod gamever;
 mod phone;
 mod provider;
 mod selfupdate;
+mod serverfiles;
 #[cfg(any(target_os = "linux", test))]
 mod steamart;
 
@@ -513,6 +515,141 @@ async fn install_from_url(app: AppHandle, id: String, url: String) -> Result<Str
     result?
 }
 
+/// Installs or updates HorizonXI's client (horizon.rs) as install `id`. A computer's progress goes
+/// out as game-files-progress, as the Square Enix install does, a phone's as install-progress:
+/// { id, progress }. Returns { game, dats, version }.
+#[tauri::command]
+async fn install_horizon(app: AppHandle, id: String) -> Result<serde_json::Value, String> {
+    let dest = installs::dir_of(&id)?;
+    #[cfg(target_os = "android")]
+    android_game::install_started("Installing HorizonXI", "Starting");
+    #[cfg(target_os = "ios")]
+    ios_game::notify_request();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _awake = Awake::new();
+        #[cfg(target_os = "android")]
+        let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut report = |p: installer::Progress| {
+            #[cfg(target_os = "android")]
+            if shown.elapsed() >= std::time::Duration::from_secs(1) {
+                shown = std::time::Instant::now();
+                android_game::install_progress(&p.label, &p.detail, p.fraction.unwrap_or(-1.0));
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let _ = app.emit("install-progress", serde_json::json!({ "id": id, "progress": p }));
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let _ = app.emit("game-files-progress", p);
+        };
+        let got = horizon::install(&dest, &mut report)?;
+        Ok::<_, String>(serde_json::json!({
+            "game": got.game.to_string_lossy(),
+            "dats": got.dats.map(|d| d.to_string_lossy().into_owned()),
+            "version": got.version,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string());
+    #[cfg(target_os = "android")]
+    {
+        android_game::install_stopped();
+        match &result {
+            Ok(Ok(_)) => android_game::notify_done("HorizonXI install complete", "The game is ready to play."),
+            Ok(Err(e)) if e.as_str() != installs::CANCELLED => android_game::notify_done("The install did not finish", e),
+            _ => {}
+        }
+    }
+    #[cfg(target_os = "ios")]
+    if let Ok(Ok(_)) = &result {
+        ios_game::notify_done("HorizonXI install complete", "The game is ready to play.");
+    }
+    result?
+}
+
+/// The DAT overlays folder of the HorizonXI install that `game_path` is in or is, or null.
+#[tauri::command]
+fn horizon_dats(game_path: String) -> Option<String> {
+    horizon::dats_near(std::path::Path::new(&game_path)).map(|d| d.to_string_lossy().into_owned())
+}
+
+/// The DAT overlay packs a private server offers (serverfiles.rs).
+#[tauri::command]
+async fn server_overlays(server: String) -> Result<Vec<serverfiles::Part>, String> {
+    tauri::async_runtime::spawn_blocking(move || serverfiles::catalog(&server)).await.map_err(|e| e.to_string())?
+}
+
+/// A long download for a server, with progress as install-progress (phones, under `id`) or
+/// game-files-progress (desktop), a notification on phones, and the app kept awake.
+async fn server_job<T: Send + 'static>(
+    app: AppHandle,
+    id: String,
+    title: &'static str,
+    job: impl FnOnce(&mut dyn FnMut(installer::Progress)) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    #[cfg(target_os = "android")]
+    android_game::install_started(title, "Starting");
+    #[cfg(target_os = "ios")]
+    ios_game::notify_request();
+    let app2 = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _awake = Awake::new();
+        #[cfg(target_os = "android")]
+        let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut report = |p: installer::Progress| {
+            #[cfg(target_os = "android")]
+            if shown.elapsed() >= std::time::Duration::from_secs(1) {
+                shown = std::time::Instant::now();
+                android_game::install_progress(&p.label, &p.detail, p.fraction.unwrap_or(-1.0));
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let _ = app2.emit("install-progress", serde_json::json!({ "id": id, "progress": p }));
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let _ = app2.emit("game-files-progress", p);
+        };
+        job(&mut report)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    let _ = (&app, title);
+    #[cfg(target_os = "android")]
+    android_game::install_stopped();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    match &result {
+        Ok(_) => notify_done(&format!("{title}: done"), "Ready to play."),
+        Err(e) if e.as_str() != installs::CANCELLED => notify_done(&format!("{title}: not finished"), e),
+        _ => {}
+    }
+    result
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn notify_done(title: &str, text: &str) {
+    #[cfg(target_os = "android")]
+    android_game::notify_done(title, text);
+    #[cfg(target_os = "ios")]
+    ios_game::notify_done(title, text);
+}
+
+/// Downloads a server's overlay packs (`ids`, and those it needs) into its overlays folder; returns
+/// that folder, for the account's DATs. Progress under install `id` on phones.
+#[tauri::command]
+async fn install_server_overlays(app: AppHandle, server: String, ids: Vec<String>, id: String) -> Result<String, String> {
+    server_job(app, id, "Downloading DAT overlays", move |report| {
+        serverfiles::install(&server, &ids, report).map(|d| d.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// Installs CatsEyeXI's game client as install `id`; returns the folder holding FFXiMain.dll.
+#[tauri::command]
+async fn install_cexi_game(app: AppHandle, id: String) -> Result<String, String> {
+    let dest = installs::dir_of(&id)?;
+    server_job(app, id, "Installing CatsEyeXI", move |report| {
+        serverfiles::install_cexi_game(&dest, report).map(|d| d.to_string_lossy().into_owned())
+    })
+    .await
+}
+
 /// Android's folder picker, then the folder copied in as install `id` (FolderCopy.kt). Returns at
 /// once: install_device_status says how it goes.
 #[tauri::command]
@@ -601,6 +738,11 @@ async fn pick_file(extension: Option<String>) -> Result<Option<String>, String> 
 /// whose screen no one is looking at (and a player's report).
 #[tauri::command]
 fn ui_log(app: AppHandle, line: String) {
+    launch_log(&app, &line);
+}
+
+/// A line in launcher.log, which a bug report sends.
+pub(crate) fn launch_log(app: &AppHandle, line: &str) {
     use std::io::Write;
     let Ok(dir) = app.path().app_data_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
@@ -710,6 +852,9 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
         #[cfg(target_os = "android")]
         android_game::install_progress("Updating FINAL FANTASY XI", "", -1.0);
         let update_error = update().err();
+        // the provider says only "updating": this ends it, and the hold on the app
+        #[cfg(target_os = "ios")]
+        ios_game::game_state(&serde_json::json!({ "state": "updated" }));
         Ok(GameInstalled { game: game.to_string_lossy().into_owned(), update_error })
         };
         let out = run();
@@ -1177,6 +1322,11 @@ pub fn run() {
             install_remove,
             install_locate,
             install_from_url,
+            install_horizon,
+            horizon_dats,
+            server_overlays,
+            install_server_overlays,
+            install_cexi_game,
             install_from_device,
             autoplay,
             pick_file,

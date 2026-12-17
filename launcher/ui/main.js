@@ -32,6 +32,7 @@ const CEXI_WALL = "CatsEyeXI.jpeg";
 const PRESETS = {
   phoenix: { name: "Phoenix XI", server: "game.phoenix-xi.com", wall: DEFAULT_WALL, dats: "" },
   cexi: { name: "CatsEyeXI", server: "server.catseyexi.com", wall: CEXI_WALL, dats: "its launcher's Ashita/polplugins/DATs" },
+  horizon: { name: "HorizonXI", server: "play.horizonxi.com", wall: DEFAULT_WALL, dats: "polplugins/DATs in its Ashita folder; the launcher's install has it" },
 };
 const preset = (profile) => (profile && profile !== "none" ? PRESETS[profile] : null);
 // an account's wallpaper when it has chosen none: its server's, for a server the launcher knows
@@ -287,10 +288,11 @@ function render() {
   $("#acct-kind").textContent = a ? kindName(a) : "";
   $("#acct-sub").textContent = a ? sub(a) : "Add an account to sign in";
 
-  $("#no-accounts").hidden = !!a;
+  // an install for the first account shows its progress before any account exists
+  $("#no-accounts").hidden = !!a || phase === "busy";
   setShown($("#phase-select"), !!(a && phase === "select"));
   setShown($("#phase-otp"), !!(a && phase === "otp"));
-  setShown($("#phase-busy"), !!(a && phase === "busy"));
+  setShown($("#phase-busy"), phase === "busy");
   setShown($("#phase-ready"), !!(a && phase === "ready"));
   if (phase === "busy") {
     // the sign-in dialog goes at once, so it is never seen over the status dialog
@@ -655,9 +657,10 @@ function barLabels(first, second) {
   b.textContent = second;
 }
 listen("install-progress", ({ payload: p }) => showSteps("Installing the client", p));
+let serverJobTitle = ""; // a server's download under way (wizard.js serverJob)
 listen("game-files-progress", ({ payload: p }) => {
   const stopping = phase === "busy" && $("#busy-cancel").disabled;
-  showSteps("Installing FINAL FANTASY XI", p);
+  showSteps(serverJobTitle || (/HorizonXI/.test(p.label) ? "Installing HorizonXI" : "Installing FINAL FANTASY XI"), p);
   if (stopping) return;
   allowCancel(true);
 });

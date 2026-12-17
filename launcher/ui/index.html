@@ -179,9 +179,10 @@
           <div class="wz-choices" id="wz-kinds">
             <button type="button" class="wz-choice" data-kind="phoenix"><b>Phoenix XI</b><span>A free, community-run server. Make an account on its website first.</span></button>
             <button type="button" class="wz-choice" data-kind="cexi"><b>CatsEyeXI</b><span>A free, community-run server with its own items and story. Make an account on its website first.</span></button>
+            <button type="button" class="wz-choice" data-kind="horizon"><b>HorizonXI</b><span>A free, community-run server set in 2003's Vana'diel. The launcher installs and updates its game files.</span></button>
             <button type="button" class="wz-choice" data-kind="lsb"><b>Another private server</b><span>Any other community server, or one you run yourself. You'll need its address.</span></button>
           </div>
-          <div class="wz-fields" data-for="lsb phoenix cexi">
+          <div class="wz-fields" data-for="lsb phoenix cexi horizon">
             <label class="wz-field">Server address<input name="server" class="mono" placeholder="play.example.com or 192.168.1.20" spellcheck="false"></label>
             <p class="wz-help">The name or number the server's website gives you to connect to.</p>
             <details data-for="lsb" class="wz-more">
@@ -202,7 +203,7 @@
         <!-- 2: signing in -->
         <section class="wz-step" data-step="signin">
           <h2>Your sign-in</h2>
-          <div class="wz-fields" data-for="lsb phoenix cexi">
+          <div class="wz-fields" data-for="lsb phoenix cexi horizon">
             <label class="wz-field">Username<input name="login_lsb" class="mono" spellcheck="false" autocomplete="off"></label>
             <label class="wz-field">Password<input name="password_lsb" type="password" class="mono"></label>
             <label class="wz-check"><input type="checkbox" name="otp_lsb"> My account asks for a code from an authenticator app</label>
@@ -219,12 +220,20 @@
           <h2>The game's files</h2>
           <p class="wz-help">The launcher plays FINAL FANTASY XI from a copy of the Windows game on this computer.</p>
           <div class="wz-choices two">
-            <button type="button" class="wz-choice" data-game="install"><b>Install from Square Enix</b><span id="wz-install-size">Download the game (about 15 GB with updates) and set it up.</span></button>
+            <button type="button" class="wz-choice" data-game="install"><b id="wz-install-title">Install from Square Enix</b><span id="wz-install-size">Download the game (about 15 GB with updates) and set it up.</span></button>
             <button type="button" class="wz-choice" data-game="locate"><b>Locate game files</b><span>Use a copy that's already on this computer.</span></button>
           </div>
           <div class="wz-fields" data-for-game="install">
             <p class="wz-help" id="wz-install-where"></p>
             <div class="wz-row"><button type="button" id="wz-download" class="button primary">Download and install</button><button type="button" id="wz-from-installer" class="button">I already downloaded the installer…</button></div>
+          </div>
+          <div class="wz-fields" data-for-game="install" data-for-kind="horizon">
+            <p class="wz-help">HorizonXI's files come by torrent: its full client (about 9.4 GB), then each update over it. This takes a while and needs a connection that allows torrents.</p>
+            <div class="wz-row"><button type="button" id="wz-horizon" class="button primary">Download HorizonXI</button></div>
+          </div>
+          <div class="wz-fields" data-for-game="install" data-for-kind="cexi">
+            <p class="wz-help">CatsEyeXI's own client and its DATs, from its launcher's files. This is a large download; it carries on where it stopped.</p>
+            <div class="wz-row"><button type="button" id="wz-cexi" class="button primary">Download CatsEyeXI</button></div>
           </div>
           <div class="wz-fields" data-for-game="locate">
             <div id="wz-games" class="wz-games"></div>
@@ -241,8 +250,9 @@
             <button type="button" class="wz-hint" data-hint="dats">What's this?</button></p>
           <p class="wz-hint-text" id="hint-dats" hidden>These are DAT overlays, used the way XIPivot uses them: each folder holds replacement copies of some of the game's DAT files, and the game reads those instead of its own. Nothing in the game folder is changed, and taking a folder off the list puts things back. If two folders change the same file, the one higher in the list wins. A folder of several overlays (XIPivot's DATs folder) works too; turn each one on or off from the Mods box on the main screen.</p>
           <p class="wz-need" id="wz-dats-need" hidden></p>
+          <div id="wz-packs" class="wz-dats" hidden></div>
           <div id="wz-dats" class="wz-dats"></div>
-          <div class="wz-row"><button type="button" id="wz-add-dats" class="button">Add a folder…</button></div>
+          <div class="wz-row"><button type="button" id="wz-get-dats" class="button primary" hidden></button><button type="button" id="wz-add-dats" class="button">Add a folder…</button></div>
         </section>
 
         <!-- 5: everything, to check before saving -->

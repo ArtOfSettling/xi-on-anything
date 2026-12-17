@@ -21,6 +21,9 @@ pub enum Profile {
     /// CatsEyeXI (catseyexi.com), a LandSandBoat server whose content runs past the retail ids:
     /// host64 --cexi full, with its DATs in the first overlay ("pivot") folder.
     Cexi,
+    /// HorizonXI (play.horizonxi.com): signs in the old way, as CatsEyeXI does. Its client comes
+    /// from its own updater (horizon.rs).
+    Horizon,
 }
 
 impl Profile {
@@ -35,6 +38,7 @@ impl Profile {
             Profile::None => "The server",
             Profile::Cexi => "CatsEyeXI",
             Profile::Phoenix => "Phoenix XI",
+            Profile::Horizon => "HorizonXI",
         }
     }
 }
