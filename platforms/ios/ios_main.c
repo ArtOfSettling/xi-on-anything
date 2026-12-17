@@ -153,7 +153,7 @@ static int run_game(int argc, char **argv, int embedded)
 		char prev[1100];
 		snprintf(path, sizeof path, "%s/host64.log", docs);
 		/* the last run's log stays for a bug report */
-		snprintf(prev, sizeof prev, "%s/host64.prev.log", docs);
+		snprintf(prev, sizeof(prev), "%s/host64.prev.log", docs);
 		rename(path, prev);
 		if (freopen(path, "w", stderr))
 			setvbuf(stderr, NULL, _IOLBF, 0);

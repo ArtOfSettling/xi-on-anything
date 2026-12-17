@@ -34,7 +34,7 @@ def sha256(path):
 
 
 def game_file(rel):
-    """Whether the game reads it from an overlay: ROM and sound folders, tables."""
+    """Whether the game reads it from an overlay: ROM, sound, tables."""
     top = rel.split('/', 1)[0].lower()
     return top.startswith(('rom', 'sound')) or top.endswith('.dat')
 
@@ -66,7 +66,7 @@ def get_json(key):
     """An object of the bucket as JSON, or None when it is not there."""
     with tempfile.TemporaryDirectory() as tmp:
         dest = os.path.join(tmp, 'o.json')
-        wrangler('get', '%s/%s' % (BUCKET, key), '--file', dest, capture=True)
+        wrangler('get', f'{BUCKET}/{key}', '--file', dest, capture=True)
         if not os.path.exists(dest):
             return None
         with open(dest, encoding='utf-8') as f:
@@ -79,7 +79,7 @@ def put_json(key, value):
         src = os.path.join(tmp, 'o.json')
         with open(src, 'w', encoding='utf-8') as f:
             json.dump(value, f, indent=1)
-        wrangler('put', '%s/%s' % (BUCKET, key), '--file', src,
+        wrangler('put', f'{BUCKET}/{key}', '--file', src,
                  '--content-type', 'application/json')
 
 
@@ -96,25 +96,25 @@ def main():
 
     files = scan(a.folder)
     if not files:
-        sys.exit('%s has no files' % a.folder)
+        sys.exit(f'{a.folder} has no files')
     manifest = {'id': a.id, 'name': a.name, 'server': a.server,
                 'version': time.strftime('%Y%m%d%H%M%S'), 'files': files}
     total = sum(f['size'] for f in files)
-    print('%s: %d files, %.1f MB' % (a.id, len(files), total / 1048576))
+    print(f'{a.id}: {len(files)} files, {total / 1048576:.1f} MB')
     if a.dry_run:
         print(json.dumps(manifest, indent=1)[:2000])
         return
 
-    old = get_json('packs/%s/manifest.json' % a.id) or {'files': []}
+    old = get_json(f'packs/{a.id}/manifest.json') or {'files': []}
     had = {f['path']: f['sha256'] for f in old['files']}
     for i, f in enumerate(files, 1):
         if had.get(f['path']) == f['sha256']:
             continue
-        print('[%d/%d] %s' % (i, len(files), f['path']))
-        wrangler('put', '%s/packs/%s/files/%s' % (BUCKET, a.id, f['path']),
+        print(f"[{i}/{len(files)}] {f['path']}")
+        wrangler('put', f"{BUCKET}/packs/{a.id}/files/{f['path']}",
                  '--file', os.path.join(a.folder, f['path']),
                  '--content-type', 'application/octet-stream')
-    put_json('packs/%s/manifest.json' % a.id, manifest)
+    put_json(f'packs/{a.id}/manifest.json', manifest)
 
     index = get_json('index.json') or {'packs': []}
     entry = {k: manifest[k] for k in ('id', 'name', 'server', 'version')}
@@ -122,7 +122,7 @@ def main():
     index['packs'] = [p for p in index['packs'] if p['id'] != a.id]
     index['packs'].append(entry)
     put_json('index.json', index)
-    print('done: %s %s' % (a.id, manifest['version']))
+    print(f"done: {a.id} {manifest['version']}")
 
 
 if __name__ == '__main__':
