@@ -219,17 +219,8 @@ label.field { margin-top: 10px; }
   }
   #tabbar button { flex: none; height: 64px; }
   .tab { padding: 4px 24px 12px; }
-  #tab-play {
-    display: grid; grid-template-columns: minmax(200px, 38%) minmax(0, 1fr); column-gap: 24px; align-content: start;
-    grid-template-areas: "top top" "hero rows" ". rows" ". bottom";
-  }
   body[data-tab="play"] .wall::after { background: linear-gradient(to right, rgba(11, 15, 20, 0.55), rgba(11, 15, 20, 0.75)); }
-  #tab-play > .top { grid-area: top; }
-  #tab-play > .hero { grid-area: hero; align-self: start; }
-  #tab-play > .rows { grid-area: rows; margin-top: 0; }
-  #tab-play > .bottom {
-    grid-area: bottom; align-self: end; position: sticky; bottom: 0; margin: 0; padding: 0 0 4px; background: none;
-  }
+  #tab-play > .rows { margin-top: 0; }
   .sheet {
     left: calc(var(--rail) + (100% - var(--rail) - min(640px, 100% - var(--rail) - 24px)) / 2);
     right: auto; width: min(640px, calc(100% - var(--rail) - 24px)); max-height: calc(100% - var(--safe-top) - 8px);

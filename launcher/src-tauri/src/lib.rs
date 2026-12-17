@@ -36,6 +36,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 const KEYCHAIN_SERVICE: &str = "com.rubymatrix.xi-launcher";
 
 fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -43,17 +44,28 @@ fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// An account's keychain entry: `<id>` for its password, `<id>:second` for the provider's second one.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn keychain(key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYCHAIN_SERVICE, key).map_err(|e| e.to_string())
 }
 
-/// Linux: the saved passwords in a file only this user can read (~/.config/<identifier>/passwords.json,
-/// mode 0600). A Steam Deck in Game Mode runs no keyring service, so there is nothing safer to ask.
-#[cfg(target_os = "linux")]
+/// Linux and Android: the saved passwords in a file only this user (Android: this app) can read, mode
+/// 0600. A Steam Deck in Game Mode runs no keyring service, and the keyring crate has no Android store.
+/// Linux keeps it in ~/.config/<identifier>/passwords.json, Android in the app's config folder (DIR).
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod secret_file {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
+    #[cfg(target_os = "android")]
+    pub static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+    #[cfg(target_os = "android")]
+    fn path() -> Option<PathBuf> {
+        DIR.get().map(|d| d.join("passwords.json"))
+    }
+
+    #[cfg(target_os = "linux")]
     fn path() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .filter(|d| !d.is_empty())
@@ -78,32 +90,32 @@ mod secret_file {
     }
 }
 
-/// A saved password: the OS keychain's, or (Linux) the passwords file's.
+/// A saved password: the OS keychain's, or (Linux, Android) the passwords file's.
 fn secret_get(key: &str) -> Option<String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     return secret_file::load().remove(key);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     keychain(key).ok()?.get_password().ok()
 }
 
 fn secret_set(key: &str, value: &str) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let mut all = secret_file::load();
         all.insert(key.to_string(), value.to_string());
         return secret_file::save(&all);
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     keychain(key)?.set_password(value).map_err(|e| e.to_string())
 }
 
 fn secret_delete(key: &str) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let mut all = secret_file::load();
         return if all.remove(key).is_some() { secret_file::save(&all) } else { Ok(()) };
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     match keychain(key)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.to_string()),
@@ -1377,6 +1389,10 @@ pub fn run() {
             android_send_account
         ])
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            if let Ok(dir) = app.path().app_config_dir() {
+                let _ = secret_file::DIR.set(dir);
+            }
             if let Ok(resources) = app.path().resource_dir() {
                 installer::set_games_dir(&resources);
             }
