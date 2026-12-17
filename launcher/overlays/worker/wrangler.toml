@@ -1,4 +1,4 @@
-# The launcher's DAT overlay downloads (docs/overlays.md). The bucket is private:
+# The launcher's DAT overlay downloads (src-tauri/src/serverfiles.rs). The bucket is private:
 # only this Worker reads it, and only for a request with an app token.
 name = "xioa-overlays"
 main = "src/index.js"
