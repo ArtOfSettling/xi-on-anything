@@ -449,7 +449,7 @@ $("#wz-get-dats").addEventListener("click", async () => {
   for (const p of parts) {
     const row = document.createElement("label");
     row.className = "wz-dat";
-    const extra = [p.required ? "needed to play" : "", `${p.files} files`, p.size ? `${(p.size / 1048576).toFixed(0)} MB` : "", p.installed ? "downloaded" : ""].filter(Boolean).join(" · ");
+    const extra = [p.required ? "needed to play" : "", `${p.files} files`, p.size ? `${Math.max(1, Math.round(p.size / 1048576))} MB` : "", p.installed ? "downloaded" : ""].filter(Boolean).join(" · ");
     row.innerHTML = '<input type="checkbox"><span class="grow"><b></b> <span class="dim"></span></span>';
     const box2 = row.querySelector("input");
     box2.value = p.id;

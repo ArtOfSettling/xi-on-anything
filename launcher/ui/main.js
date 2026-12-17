@@ -288,10 +288,11 @@ function render() {
   $("#acct-kind").textContent = a ? kindName(a) : "";
   $("#acct-sub").textContent = a ? sub(a) : "Add an account to sign in";
 
-  $("#no-accounts").hidden = !!a;
+  // an install for the first account shows its progress before any account exists
+  $("#no-accounts").hidden = !!a || phase === "busy";
   setShown($("#phase-select"), !!(a && phase === "select"));
   setShown($("#phase-otp"), !!(a && phase === "otp"));
-  setShown($("#phase-busy"), !!(a && phase === "busy"));
+  setShown($("#phase-busy"), phase === "busy");
   setShown($("#phase-ready"), !!(a && phase === "ready"));
   if (phase === "busy") {
     // the sign-in dialog goes at once, so it is never seen over the status dialog
