@@ -25,6 +25,7 @@ mod gamever;
 mod phone;
 mod provider;
 mod selfupdate;
+mod serverfiles;
 #[cfg(any(target_os = "linux", test))]
 mod steamart;
 
@@ -568,6 +569,85 @@ async fn install_horizon(app: AppHandle, id: String) -> Result<serde_json::Value
 #[tauri::command]
 fn horizon_dats(game_path: String) -> Option<String> {
     horizon::dats_near(std::path::Path::new(&game_path)).map(|d| d.to_string_lossy().into_owned())
+}
+
+/// The DAT overlay packs a private server offers (serverfiles.rs).
+#[tauri::command]
+async fn server_overlays(server: String) -> Result<Vec<serverfiles::Part>, String> {
+    tauri::async_runtime::spawn_blocking(move || serverfiles::catalog(&server)).await.map_err(|e| e.to_string())?
+}
+
+/// A long download for a server, with progress as install-progress (phones, under `id`) or
+/// game-files-progress (desktop), a notification on phones, and the app kept awake.
+async fn server_job<T: Send + 'static>(
+    app: AppHandle,
+    id: String,
+    title: &'static str,
+    job: impl FnOnce(&mut dyn FnMut(installer::Progress)) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    #[cfg(target_os = "android")]
+    android_game::install_started(title, "Starting");
+    #[cfg(target_os = "ios")]
+    ios_game::notify_request();
+    let app2 = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _awake = Awake::new();
+        #[cfg(target_os = "android")]
+        let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut report = |p: installer::Progress| {
+            #[cfg(target_os = "android")]
+            if shown.elapsed() >= std::time::Duration::from_secs(1) {
+                shown = std::time::Instant::now();
+                android_game::install_progress(&p.label, &p.detail, p.fraction.unwrap_or(-1.0));
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let _ = app2.emit("install-progress", serde_json::json!({ "id": id, "progress": p }));
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let _ = app2.emit("game-files-progress", p);
+        };
+        job(&mut report)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    let _ = (&app, title);
+    #[cfg(target_os = "android")]
+    android_game::install_stopped();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    match &result {
+        Ok(_) => notify_done(&format!("{title}: done"), "Ready to play."),
+        Err(e) if e.as_str() != installs::CANCELLED => notify_done(&format!("{title}: not finished"), e),
+        _ => {}
+    }
+    result
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn notify_done(title: &str, text: &str) {
+    #[cfg(target_os = "android")]
+    android_game::notify_done(title, text);
+    #[cfg(target_os = "ios")]
+    ios_game::notify_done(title, text);
+}
+
+/// Downloads a server's overlay packs (`ids`, and those it needs) into its overlays folder; returns
+/// that folder, for the account's DATs. Progress under install `id` on phones.
+#[tauri::command]
+async fn install_server_overlays(app: AppHandle, server: String, ids: Vec<String>, id: String) -> Result<String, String> {
+    server_job(app, id, "Downloading DAT overlays", move |report| {
+        serverfiles::install(&server, &ids, report).map(|d| d.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// Installs CatsEyeXI's game client as install `id`; returns the folder holding FFXiMain.dll.
+#[tauri::command]
+async fn install_cexi_game(app: AppHandle, id: String) -> Result<String, String> {
+    let dest = installs::dir_of(&id)?;
+    server_job(app, id, "Installing CatsEyeXI", move |report| {
+        serverfiles::install_cexi_game(&dest, report).map(|d| d.to_string_lossy().into_owned())
+    })
+    .await
 }
 
 /// Android's folder picker, then the folder copied in as install `id` (FolderCopy.kt). Returns at
@@ -1244,6 +1324,9 @@ pub fn run() {
             install_from_url,
             install_horizon,
             horizon_dats,
+            server_overlays,
+            install_server_overlays,
+            install_cexi_game,
             install_from_device,
             autoplay,
             pick_file,
