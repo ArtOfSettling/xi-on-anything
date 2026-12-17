@@ -541,7 +541,7 @@ async fn install_horizon(app: AppHandle, id: String) -> Result<serde_json::Value
             let _ = app.emit("game-files-progress", p);
         };
         let got = horizon::install(&dest, &mut report)?;
-        Ok(serde_json::json!({
+        Ok::<_, String>(serde_json::json!({
             "game": got.game.to_string_lossy(),
             "dats": got.dats.map(|d| d.to_string_lossy().into_owned()),
             "version": got.version,
