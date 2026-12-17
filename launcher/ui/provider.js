@@ -51,8 +51,9 @@ window.xi = {
   $: (s) => document.querySelector(s),
 };
 
-// the provider's window code runs from a custom scheme: the page allows no inline scripts
-const PROVIDER_ORIGIN = /Windows/.test(navigator.userAgent) ? "http://provider.localhost/" : "provider://localhost/";
+// the provider's window code runs from a custom scheme: the page allows no inline scripts. WebView2
+// and Android's WebView serve one as http://<scheme>.localhost, WebKit as <scheme>://localhost.
+const PROVIDER_ORIGIN = /Android|Windows/.test(navigator.userAgent) ? "http://provider.localhost/" : "provider://localhost/";
 
 PROV.ready = (async () => {
   let m = null;

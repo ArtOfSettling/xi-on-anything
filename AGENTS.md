@@ -46,6 +46,14 @@ the lines you changed:
 - C: the kernel's `checkpatch.pl`, plus `/* */` comments and 80 columns.
 - Python: pylint with Google's rules.
 
+## No Claude references
+
+- Never mention Claude, Anthropic or AI anywhere in the project: branch
+  names, commits, PRs, comments, docs or code.
+- Branch names say what the change is, in plain words, with no tool
+  prefix: `android-r8-keep`, not `claude/android-r8-keep`.
+- No `Co-Authored-By` trailers or "Generated with" lines.
+
 ## Commit messages
 
 - Short and to the point. Not a book.
