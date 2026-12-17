@@ -556,4 +556,16 @@ mod tests {
         assert_eq!(lines.last().map(String::as_str), Some("0 files"));
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    #[ignore] // live: the overlay Worker; build with XIOA_OVERLAY_URL and XIOA_OVERLAY_TOKEN set
+    fn phoenix_pack_downloads() {
+        let a = agent();
+        let (part, plan) = pack_plans(&a, "phoenix").unwrap().into_iter().next().unwrap();
+        assert_eq!(part.id, "phoenix-era");
+        let dir = std::env::temp_dir().join(format!("xioa-phoenix-{}", std::process::id()));
+        fetch(&a, &plan, &dir, &mut |_, _| {}).unwrap();
+        assert!(dir.join("ROM/0/4.DAT").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

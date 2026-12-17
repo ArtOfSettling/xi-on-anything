@@ -66,8 +66,9 @@ def get_json(key):
     """An object of the bucket as JSON, or None when it is not there."""
     with tempfile.TemporaryDirectory() as tmp:
         dest = os.path.join(tmp, 'o.json')
-        wrangler('get', f'{BUCKET}/{key}', '--file', dest, capture=True)
-        if not os.path.exists(dest):
+        # a missing key fails but can leave an empty file
+        if wrangler('get', f'{BUCKET}/{key}', '--file', dest,
+                    capture=True) is None:
             return None
         with open(dest, encoding='utf-8') as f:
             return json.load(f)
