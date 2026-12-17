@@ -741,7 +741,7 @@ function openEditor(id) {
           ${cfg.installs
             .map((i) => `<button class="choice ${samePath(d.game_path, i.path) ? "on" : ""}" data-inst="${esc(i.id)}"><span class="title">${esc(i.name)}</span><span class="sub">${esc(SOURCE_NAMES[i.source] || "")} · ${job?.id === i.id ? "installing now" : esc(versionLine(installs[i.path]))}</span></button>`)
             .join("")}
-          <button class="choice" data-act="add-inst"><span class="title">Add an install…</span><span class="sub">From Square Enix, HorizonXI, a server's mirror, an SD card, a USB drive or the phone's storage</span></button>
+          <button class="choice" data-act="add-inst"><span class="title">Add an install…</span><span class="sub">From Square Enix, HorizonXI, CatsEyeXI, a server's mirror, an SD card, a USB drive or the phone's storage</span></button>
         </div>`;
     },
     mods: () => {

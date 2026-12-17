@@ -19,7 +19,7 @@ fn library_for(game: &str) -> Result<PathBuf, String> {
     if lib.is_file() {
         Ok(lib)
     } else {
-        Err(format!("This app has no game for game version {build}."))
+        Err(format!("This app has no game for game version {build} yet. Update the app, or report it if this is the newest."))
     }
 }
 
