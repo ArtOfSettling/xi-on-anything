@@ -71,6 +71,16 @@ public final class GameActivity extends SDLActivity {
                 new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
+    /* The game's native state cannot start over in the same process, and Android keeps a finished
+     * activity's process cached. When the game is gone for good, its process goes too, so the next
+     * Play starts clean. In the launcher the game has its own process (android:process ":game"). */
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (isFinishing())
+            android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
     // platforms/android/android_overlay.c, from the game's thread or the UI thread
     public void setTouchShapes(float[] shapes, String labels) {
         if (overlay != null)
