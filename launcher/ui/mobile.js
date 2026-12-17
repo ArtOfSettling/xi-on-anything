@@ -370,18 +370,15 @@ async function play(a, typed) {
   }
   try {
     // checks the account before the game starts (and its version): an error shows here, not in game
-    if (a.kind === "lsb" && !pw.otp) {
-      busy(`Signing in to ${a.server}…`, "Checking your account");
-      const done = await invoke("login", { accountId: a.id, password, secondPassword: secondPw, otp: "" });
-      a.password_saved = done.saved.password;
-    }
+    // a private server's sign-in is part of launch, which hands its session to the game
     busy("Starting FINAL FANTASY XI…", "");
     const saved = await invoke("launch", { accountId: a.id, password, secondPassword: secondPw, otp: pw.otp || "" });
     a.password_saved = saved.password;
     a.second_password_saved = saved.second_password ?? a.second_password_saved;
     cfg.last_account = a.id;
     await save();
-    idle();
+    // on iOS the game loads after launch returns: "playing" or an error ends the wait
+    if (!IOS) idle();
   } catch (err) {
     idle();
     setError(String(err));
@@ -456,7 +453,8 @@ $("#busy-cancel").addEventListener("click", () => {
 listen("game-state", ({ payload: p }) => {
   if (p.state === "signing-in" || p.state === "running") busy(p.message, "");
   else if (p.state === "playing") idle(); // iOS: the game made, and on screen
-  else if (p.state === "updating") busy("Updating FINAL FANTASY XI", p.message);
+  // an install's own update shows on the Game tab, which has its progress
+  else if (p.state === "updating") gameJob || busy("Updating FINAL FANTASY XI", p.message);
   else if (p.state === "exited") {
     idle();
     $("#play-line").textContent = p.message || "";
@@ -1380,11 +1378,16 @@ async function installGame(from) {
     gameJob = null;
     oops(String(err));
   }
+  idle();
   gameDefs = await invoke("game_files_defaults").catch(() => gameDefs);
   render();
 }
+listen("game-exited", ({ payload: code }) => {
+  idle();
+  $("#play-line").textContent = code ? `The game exited with code ${code}.` : "";
+});
 listen("game-files-progress", ({ payload }) => {
-  if (!gameJob) gameJob = { progress: null };
+  if (!gameJob) return; // a last report after the install ended
   gameJob.progress = payload;
   if (tab === "game" || tab === "play") render();
 });

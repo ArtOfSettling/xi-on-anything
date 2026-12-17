@@ -150,7 +150,11 @@ static int run_game(int argc, char **argv, int embedded)
 	mkdir(docs, 0755);
 	/* launched from the home screen there is no terminal; from simctl --console-pty there is */
 	if (!isatty(2)) {
+		char prev[1100];
 		snprintf(path, sizeof path, "%s/host64.log", docs);
+		/* the last run's log stays for a bug report */
+		snprintf(prev, sizeof prev, "%s/host64.prev.log", docs);
+		rename(path, prev);
 		if (freopen(path, "w", stderr))
 			setvbuf(stderr, NULL, _IOLBF, 0);
 		freopen(path, "a", stdout);

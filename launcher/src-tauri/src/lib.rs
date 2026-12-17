@@ -658,6 +658,11 @@ async fn pick_file(extension: Option<String>) -> Result<Option<String>, String> 
 /// whose screen no one is looking at (and a player's report).
 #[tauri::command]
 fn ui_log(app: AppHandle, line: String) {
+    launch_log(&app, &line);
+}
+
+/// A line in launcher.log, which a bug report sends.
+pub(crate) fn launch_log(app: &AppHandle, line: &str) {
     use std::io::Write;
     let Ok(dir) = app.path().app_data_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
@@ -767,6 +772,9 @@ async fn install_game(app: AppHandle, from: Option<String>) -> Result<GameInstal
         #[cfg(target_os = "android")]
         android_game::install_progress("Updating FINAL FANTASY XI", "", -1.0);
         let update_error = update().err();
+        // the provider says only "updating": this ends it, and the hold on the app
+        #[cfg(target_os = "ios")]
+        ios_game::game_state(&serde_json::json!({ "state": "updated" }));
         Ok(GameInstalled { game: game.to_string_lossy().into_owned(), update_error })
         };
         let out = run();

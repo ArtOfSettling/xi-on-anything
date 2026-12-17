@@ -247,6 +247,10 @@ fn ready(header: usize) -> Result<(), String> {
 /// main thread; game-exited (its exit code) says when it
 /// ended, and game-state an error before it started.
 pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, String)], pol: Option<String>) -> Result<(), String> {
+    if PLAYING.swap(true, Ordering::SeqCst) {
+        return Err("The game is already starting.".into());
+    }
+    let begun = std::time::Instant::now();
     // argv[0] the app's own path, and the base registry (the game's defaults, gamepad map included)
     // from the launcher's resources: the game looks beside argv[0], where the app has none
     let exe = std::env::current_exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|_| "XI on Anything".into());
@@ -267,19 +271,14 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
         } else {
             match library_for(&game) {
                 Ok(lib) => vec![lib],
-                Err(e) => {
-                    let _ = app2.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
-                    return;
-                }
+                Err(e) => return failed(&app2, e),
             }
         };
         let play = match play_fn(&paths).and_then(|p| note(p).map(|h| (p, h))) {
             Ok(p) => p,
-            Err(e) => {
-                let _ = app2.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
-                return;
-            }
+            Err(e) => return failed(&app2, e),
         };
+        crate::launch_log(&app2, &format!("ios: game library ready in {} ms", begun.elapsed().as_millis()));
         let (play, header) = play;
         let app3 = app2.clone();
         // from a run loop timer, not in tao's run_on_main_thread: the game runs for as long as it is
@@ -288,9 +287,9 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
         on_main(move || {
             // the hook after ready, which puts the library's data back as loaded
             if let Err(e) = ready(header).and_then(|_| pol.map_or(Ok(()), |account| pol_bridge(play, account))) {
-                let _ = app3.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
-                return;
+                return failed(&app3, e);
             }
+            crate::launch_log(&app3, &format!("ios: game started {} ms after Play", begun.elapsed().as_millis()));
             let _ = app3.emit("game-state", serde_json::json!({ "state": "playing", "message": "" }));
             for (k, v) in &env {
                 std::env::set_var(k, v);
@@ -303,10 +302,21 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
             for (k, _) in &env {
                 std::env::remove_var(k);
             }
+            PLAYING.store(false, Ordering::SeqCst);
+            crate::launch_log(&app3, &format!("ios: game exited with code {code}"));
             let _ = app3.emit("game-exited", code);
         });
     });
     Ok(())
+}
+
+/// Set from Play until the game exits: a second Play meanwhile would start a second game.
+static PLAYING: AtomicBool = AtomicBool::new(false);
+
+fn failed(app: &AppHandle, message: String) {
+    PLAYING.store(false, Ordering::SeqCst);
+    crate::launch_log(app, &format!("ios: game did not start: {message}"));
+    let _ = app.emit("game-state", serde_json::json!({ "state": "error", "message": message }));
 }
 
 /// The file of the library that holds `play`.
