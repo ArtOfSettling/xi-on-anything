@@ -15,6 +15,7 @@ mod discord;
 mod game;
 mod gamefiles;
 mod gfx;
+mod horizon;
 mod installer;
 #[cfg(target_os = "ios")]
 mod ios_game;
@@ -511,6 +512,62 @@ async fn install_from_url(app: AppHandle, id: String, url: String) -> Result<Str
         }
     }
     result?
+}
+
+/// Installs or updates HorizonXI's client (horizon.rs) as install `id`. A computer's progress goes
+/// out as game-files-progress, as the Square Enix install does, a phone's as install-progress:
+/// { id, progress }. Returns { game, dats, version }.
+#[tauri::command]
+async fn install_horizon(app: AppHandle, id: String) -> Result<serde_json::Value, String> {
+    let dest = installs::dir_of(&id)?;
+    #[cfg(target_os = "android")]
+    android_game::install_started("Installing HorizonXI", "Starting");
+    #[cfg(target_os = "ios")]
+    ios_game::notify_request();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _awake = Awake::new();
+        #[cfg(target_os = "android")]
+        let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let mut report = |p: installer::Progress| {
+            #[cfg(target_os = "android")]
+            if shown.elapsed() >= std::time::Duration::from_secs(1) {
+                shown = std::time::Instant::now();
+                android_game::install_progress(&p.label, &p.detail, p.fraction.unwrap_or(-1.0));
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let _ = app.emit("install-progress", serde_json::json!({ "id": id, "progress": p }));
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let _ = app.emit("game-files-progress", p);
+        };
+        let got = horizon::install(&dest, &mut report)?;
+        Ok(serde_json::json!({
+            "game": got.game.to_string_lossy(),
+            "dats": got.dats.map(|d| d.to_string_lossy().into_owned()),
+            "version": got.version,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string());
+    #[cfg(target_os = "android")]
+    {
+        android_game::install_stopped();
+        match &result {
+            Ok(Ok(_)) => android_game::notify_done("HorizonXI install complete", "The game is ready to play."),
+            Ok(Err(e)) if e.as_str() != installs::CANCELLED => android_game::notify_done("The install did not finish", e),
+            _ => {}
+        }
+    }
+    #[cfg(target_os = "ios")]
+    if let Ok(Ok(_)) = &result {
+        ios_game::notify_done("HorizonXI install complete", "The game is ready to play.");
+    }
+    result?
+}
+
+/// The DAT overlays folder of the HorizonXI install that `game_path` is in or is, or null.
+#[tauri::command]
+fn horizon_dats(game_path: String) -> Option<String> {
+    horizon::dats_near(std::path::Path::new(&game_path)).map(|d| d.to_string_lossy().into_owned())
 }
 
 /// Android's folder picker, then the folder copied in as install `id` (FolderCopy.kt). Returns at
@@ -1177,6 +1234,8 @@ pub fn run() {
             install_remove,
             install_locate,
             install_from_url,
+            install_horizon,
+            horizon_dats,
             install_from_device,
             autoplay,
             pick_file,
