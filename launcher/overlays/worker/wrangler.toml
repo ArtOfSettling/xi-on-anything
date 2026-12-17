@@ -3,6 +3,7 @@
 name = "xioa-overlays"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
+routes = [{ pattern = "xioa.rubyred.dev", custom_domain = true }]
 
 [[r2_buckets]]
 binding = "PACKS"
