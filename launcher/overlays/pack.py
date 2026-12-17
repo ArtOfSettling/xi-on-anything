@@ -33,16 +33,22 @@ def sha256(path):
     return h.hexdigest()
 
 
+def game_file(rel):
+    """Whether the game reads it from an overlay: ROM and sound folders, tables."""
+    top = rel.split('/', 1)[0].lower()
+    return top.startswith(('rom', 'sound')) or top.endswith('.dat')
+
+
 def scan(root):
     """The pack's files, sorted, as manifest entries."""
     files = []
     for top, dirs, names in os.walk(root):
         dirs.sort()
         for name in sorted(names):
-            if name.startswith('.'):
-                continue
             full = os.path.join(top, name)
             rel = os.path.relpath(full, root).replace(os.sep, '/')
+            if name.startswith('.') or not game_file(rel):
+                continue
             files.append({'path': rel, 'size': os.path.getsize(full),
                           'sha256': sha256(full)})
     return files
