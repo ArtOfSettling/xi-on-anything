@@ -656,9 +656,10 @@ function barLabels(first, second) {
   b.textContent = second;
 }
 listen("install-progress", ({ payload: p }) => showSteps("Installing the client", p));
+let serverJobTitle = ""; // a server's download under way (wizard.js serverJob)
 listen("game-files-progress", ({ payload: p }) => {
   const stopping = phase === "busy" && $("#busy-cancel").disabled;
-  showSteps(/HorizonXI/.test(p.label) ? "Installing HorizonXI" : "Installing FINAL FANTASY XI", p);
+  showSteps(serverJobTitle || (/HorizonXI/.test(p.label) ? "Installing HorizonXI" : "Installing FINAL FANTASY XI"), p);
   if (stopping) return;
   allowCancel(true);
 });

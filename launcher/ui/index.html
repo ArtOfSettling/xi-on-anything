@@ -231,6 +231,10 @@
             <p class="wz-help">HorizonXI's files come by torrent: its full client (about 9.4 GB), then each update over it. This takes a while and needs a connection that allows torrents.</p>
             <div class="wz-row"><button type="button" id="wz-horizon" class="button primary">Download HorizonXI</button></div>
           </div>
+          <div class="wz-fields" data-for-game="install" data-for-kind="cexi">
+            <p class="wz-help">CatsEyeXI's own client and its DATs, from its launcher's files. This is a large download; it carries on where it stopped.</p>
+            <div class="wz-row"><button type="button" id="wz-cexi" class="button primary">Download CatsEyeXI</button></div>
+          </div>
           <div class="wz-fields" data-for-game="locate">
             <div id="wz-games" class="wz-games"></div>
             <div class="wz-row"><button type="button" id="wz-browse" class="button">Browse…</button><span id="wz-searching" class="note"></span></div>
@@ -246,8 +250,9 @@
             <button type="button" class="wz-hint" data-hint="dats">What's this?</button></p>
           <p class="wz-hint-text" id="hint-dats" hidden>These are DAT overlays, used the way XIPivot uses them: each folder holds replacement copies of some of the game's DAT files, and the game reads those instead of its own. Nothing in the game folder is changed, and taking a folder off the list puts things back. If two folders change the same file, the one higher in the list wins. A folder of several overlays (XIPivot's DATs folder) works too; turn each one on or off from the Mods box on the main screen.</p>
           <p class="wz-need" id="wz-dats-need" hidden></p>
+          <div id="wz-packs" class="wz-dats" hidden></div>
           <div id="wz-dats" class="wz-dats"></div>
-          <div class="wz-row"><button type="button" id="wz-add-dats" class="button">Add a folder…</button></div>
+          <div class="wz-row"><button type="button" id="wz-get-dats" class="button primary" hidden></button><button type="button" id="wz-add-dats" class="button">Add a folder…</button></div>
         </section>
 
         <!-- 5: everything, to check before saving -->

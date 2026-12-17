@@ -212,15 +212,15 @@ async function renderGameStep() {
   wizard.querySelectorAll("[data-game]").forEach((b) => b.classList.toggle("on", b.dataset.game === wzGameMode));
   // HorizonXI's own download replaces Square Enix's for its accounts
   wizard.querySelectorAll("[data-for-game]").forEach(
-    (e) => (e.hidden = e.dataset.forGame !== wzGameMode || (e.dataset.forKind ? e.dataset.forKind !== editTab : e.dataset.forGame === "install" && editTab === "horizon"))
+    (e) => (e.hidden = e.dataset.forGame !== wzGameMode || (e.dataset.forKind ? e.dataset.forKind !== editTab : e.dataset.forGame === "install" && (editTab === "horizon" || editTab === "cexi")))
   );
   const state = $("#wz-game-state");
   state.className = "wz-state";
   state.textContent = draft.game_path ? `Using: ${draft.game_path}` : "";
-  const horizon = editTab === "horizon";
-  $("#wz-install-title").textContent = horizon ? "Install from HorizonXI" : "Install from Square Enix";
-  if (wzGameMode === "install" && horizon) {
-    $("#wz-install-size").textContent = "Download HorizonXI's game files (about 9.4 GB, plus updates) and set them up.";
+  const own = { horizon: "HorizonXI", cexi: "CatsEyeXI" }[editTab];
+  $("#wz-install-title").textContent = own ? `Install from ${own}` : "Install from Square Enix";
+  if (wzGameMode === "install" && own) {
+    $("#wz-install-size").textContent = editTab === "horizon" ? "Download HorizonXI's game files (about 9.4 GB, plus updates) and set them up." : "Download CatsEyeXI's game files and its DATs, and set them up.";
     return;
   }
   if (wzGameMode === "install") {
@@ -350,6 +350,46 @@ async function installHorizon() {
   if (stopped) toast("Install stopped. Start it again to carry on.", { key: "wizard" });
 }
 $("#wz-horizon").addEventListener("click", installHorizon);
+
+// A long server download from the wizard: the sheet steps aside for the progress, then comes back on
+// the same step. `work` changes the draft; an error shows as a toast.
+async function serverJob(title, work) {
+  const d = draft;
+  const was = phase;
+  let failed = "";
+  $("#sheet").hidden = true;
+  setError("");
+  serverJobTitle = title;
+  busy(title, "");
+  allowCancel(true);
+  try {
+    await work(d);
+  } catch (err) {
+    failed = String(err);
+  }
+  serverJobTitle = "";
+  const stopped = failed === "Stopped.";
+  if (stopped) failed = "";
+  phase = was;
+  render();
+  if (draft !== d) return;
+  openSheet("wizard");
+  wzGameMode = d.game_path ? "locate" : "install";
+  gamesListed = null;
+  wzGo(wzStep);
+  if (failed) toast(failed, { kind: "error", key: "wizard" });
+  if (stopped) toast("Download stopped. Start it again to carry on.", { key: "wizard" });
+}
+
+// CatsEyeXI's client and the server's DATs (serverfiles.rs)
+$("#wz-cexi").addEventListener("click", () =>
+  serverJob("Installing CatsEyeXI", async (d) => {
+    d.game_path = await invoke("install_cexi_game", { id: "catseyexi" });
+    delete installs[d.game_path];
+    const dir = await invoke("install_server_overlays", { server: "cexi", ids: [], id: "catseyexi" });
+    d.dats = [dir, ...d.dats.filter((x) => x !== dir)];
+  })
+);
 $("#wz-download").addEventListener("click", () => installGameFiles(null));
 $("#wz-from-installer").addEventListener("click", async () => {
   const dir = await pickFolder();
@@ -357,11 +397,17 @@ $("#wz-from-installer").addEventListener("click", async () => {
 });
 
 // --- step 4: DAT overlays --------------------------------------------------------------------------
+const OVERLAY_SERVERS = { cexi: "CatsEyeXI", phoenix: "Phoenix XI" };
 function renderDats() {
   const d = draft;
   const need = $("#wz-dats-need");
+  const server = OVERLAY_SERVERS[editTab];
   need.hidden = !(preset(editTab) && !d.dats.length);
-  if (!need.hidden) need.textContent = `${preset(editTab).name} needs its DATs folder${preset(editTab).dats ? `: ${preset(editTab).dats}` : ""}.`;
+  if (!need.hidden) need.textContent = `${preset(editTab).name} needs its DATs folder${server ? ": download it here" : preset(editTab).dats ? `: ${preset(editTab).dats}` : ""}.`;
+  const get = $("#wz-get-dats");
+  get.hidden = !server;
+  if (server) get.textContent = `Download ${server}'s DATs…`;
+  if (!server) $("#wz-packs").hidden = true;
   const list = $("#wz-dats");
   list.innerHTML = d.dats.length ? "" : '<p class="wz-help">None. The game uses its own files, which is fine for most servers.</p>';
   d.dats.forEach((dir, i) => {
@@ -385,6 +431,45 @@ function renderDats() {
     list.append(row);
   });
 }
+// A server's packs (serverfiles.rs): each to pick, then the download, whose folder goes first
+$("#wz-get-dats").addEventListener("click", async () => {
+  const server = editTab;
+  const box = $("#wz-packs");
+  box.hidden = false;
+  box.innerHTML = '<p class="wz-help">Getting the list…</p>';
+  let parts;
+  try {
+    parts = await invoke("server_overlays", { server });
+  } catch (err) {
+    box.innerHTML = "";
+    box.append(Object.assign(document.createElement("p"), { className: "wz-help", textContent: String(err) }));
+    return;
+  }
+  box.innerHTML = "";
+  for (const p of parts) {
+    const row = document.createElement("label");
+    row.className = "wz-dat";
+    const extra = [p.required ? "needed to play" : "", `${p.files} files`, p.size ? `${(p.size / 1048576).toFixed(0)} MB` : "", p.installed ? "downloaded" : ""].filter(Boolean).join(" · ");
+    row.innerHTML = '<input type="checkbox"><span class="grow"><b></b> <span class="dim"></span></span>';
+    const box2 = row.querySelector("input");
+    box2.value = p.id;
+    box2.checked = p.required || p.default_on || p.installed;
+    box2.disabled = p.required;
+    row.querySelector("b").textContent = p.name;
+    row.querySelector(".dim").textContent = extra;
+    box.append(row);
+  }
+  const go = Object.assign(document.createElement("button"), { type: "button", className: "button primary", textContent: "Download" });
+  go.addEventListener("click", () => {
+    const ids = [...box.querySelectorAll("input:checked")].map((i) => i.value);
+    box.hidden = true;
+    serverJob(`Downloading ${OVERLAY_SERVERS[server]}'s DATs`, async (d) => {
+      const dir = await invoke("install_server_overlays", { server, ids, id: "overlays" });
+      d.dats = [dir, ...d.dats.filter((x) => x !== dir)];
+    });
+  });
+  box.append(go);
+});
 $("#wz-add-dats").addEventListener("click", async () => {
   const path = await pickFolder();
   if (!path || draft.dats.includes(path)) return;
