@@ -311,7 +311,13 @@ fn launch_mobile(app: &AppHandle, cfg: &LauncherConfig, paths: &Paths, req: &Lau
     if !account.is_lsb() {
         // as on a PC: the provider signs in and checks the game's version, but the files stay as
         // the app shipped them, as only an app with the new version's game can play it
-        provider::call("play.begin", json!({ "account": account, "secrets": secrets(req), "check_only": true }))?;
+        // the version is the one FFXiMain.dll is, which the app has a game for: patch.ver may lag it
+        let installed = crate::gamever::host64_version(Path::new(&account.game_path)).ok().flatten();
+        let begun = provider::call("play.begin", json!({ "account": account, "secrets": secrets(req), "check_only": true, "installed": installed }));
+        // the check sends only "updating": this ends it, and iOS's hold on the app
+        #[cfg(target_os = "ios")]
+        crate::ios_game::game_state(&json!({ "state": "checked" }));
+        begun?;
         let mut extra = prepare(account, Some(RUNTIME_VERSION.as_str()), false)?;
         // the game's PlayOnline requests, which host64 on a PC sends through stdin: on iOS to this
         // process (ios_game.rs), on Android from the game's own process over a local socket
