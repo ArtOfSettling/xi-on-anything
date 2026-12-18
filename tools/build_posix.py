@@ -16,6 +16,8 @@
   python3 tools/build_posix.py keytest                   the graphics back ends' map hash and compare
   python3 tools/build_posix.py grasstest                 grass tufts
         (runtime/portable/gfx/gfx_key.h), without a GPU (tests/gfx/gfx_key_test.c)
+  python3 tools/build_posix.py svctest                   the host services
+        (host/svc), without the game (tests/svc/svc_test.c)
   python3 tools/build_posix.py pacetest                  frame pacing
         (host/pace.c) against a made-up display, without the game
         (tests/host/pace_test.c), plus the group clock on Linux
@@ -233,7 +235,8 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'host/kzpose.c', 'host/kzpose_core.c', 'host/kzpose_fast.c',
                 'host/kzpose_trace.c', 'host/calclight.c', 'host/envfast.c',
                 'host/mathfast.c', 'host/ftol.c', 'host/uifast.c',
-                'host/uipkt.c', 'host/kzdraw.c'] + GFX_SOURCES
+                'host/uipkt.c', 'host/kzdraw.c', 'host/svc/life.c',
+                'host/svc/config.c'] + GFX_SOURCES
 # the addon host (host/addons/, docs/addons.md): C, C++ (ImGui) and its embedded Lua
 ADDON_SOURCES = sorted('host/addons/' + f for f in os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'host', 'addons'))
                        if f.endswith('.c') or f.endswith('.cpp')) + ['generated/addons_lua.c']
@@ -686,6 +689,15 @@ def keytest():
     run(['build/gfx_key_test'])
 
 
+def svctest():
+    """Test the host services (host/svc) without the game."""
+    os.makedirs(os.path.join(ROOT, 'build', 'svc_test'), exist_ok=True)
+    run(CC + CFLAGS + ['-o', 'build/svc_test/svc_test',
+                       'tests/svc/svc_test.c', 'host/svc/life.c',
+                       'host/svc/config.c'])
+    run(['build/svc_test/svc_test', 'build/svc_test'])
+
+
 def pacetest():
     """Test display pacing and the Linux group clock without the game."""
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
@@ -906,7 +918,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('target', choices=[
         'prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest',
-        'grasstest', 'pacetest', 'giltest', 'datuitest', 'app', 'kit',
+        'grasstest', 'pacetest', 'svctest', 'giltest', 'datuitest', 'app',
+        'kit',
         'desktop', 'host64-headless', 'host64-headless-vk'])
     ap.add_argument('--out', default='build/kit')  # kit: where it goes
     ap.add_argument('--kit')  # host64: build from this kit
@@ -939,6 +952,8 @@ def main():
         return grasstest()
     if args.target == 'pacetest':
         return pacetest()
+    if args.target == 'svctest':
+        return svctest()
     if args.target == 'giltest':
         return giltest()
     if args.target == 'kit':

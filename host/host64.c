@@ -168,6 +168,13 @@
 #include "../runtime/portable/geometry/geometry_guest.h"
 #include "watermark.h"
 #include "scene.h"
+#include "svc/config.h"
+#include "svc/life.h"
+#ifdef __SWITCH__
+#include "../platforms/switch/nx_bridge.h"
+#elif defined(__EMSCRIPTEN__)
+#include "../platforms/web/web_bridge.h"
+#endif
 #include "calclight.h"
 #include "envfast.h"
 #include "ftol.h"
@@ -1997,94 +2004,164 @@ static uint8_t *vicons_read(const char *rel, size_t *size)
 #include "levers.inc"
 
 #endif
-static void present_hook(void)
+/* The frame list's own steps, for what is more than one call. */
+static void profile_shims_frame(void)
 {
-	frametrace_hook_begin();
-#if defined(FFXI_ANDROID_VULKAN)
-	benchmark_frame();
-#endif
-#ifdef FFXI_WII
-	levers_frame();
-#endif
-	if (g_profile_shims) {
-		static uint64_t last;
-		uint64_t now = rt_monotonic_ns();
-		thunk_prof_thread = plat_thread_id();
-		if (!last)
-			last = now;
-		if (now - last >= 2000000000ull)
-			thunk_prof_report(), last = now;
-	}
-	fix_aspect();
-	fix_draw_distance();
-	lod_frame();
-	cull_prime_frame();
+	static uint64_t last;
+	uint64_t now;
+
+	if (!g_profile_shims)
+		return;
+	now = rt_monotonic_ns();
+	thunk_prof_thread = plat_thread_id();
+	if (!last)
+		last = now;
+	if (now - last >= 2000000000ull)
+		thunk_prof_report(), last = now;
+}
+
 #ifndef XI_HEADLESS_VK
+static void scene_life(void)
+{
 	gfx_cpu_enter(GFX_CPU_HOOK_SCENE);
 	scene_frame();
 	gfx_cpu_leave(GFX_CPU_HOOK_SCENE);
+}
 #endif
-	kzpose_frame();
-	mathfast_frame();
-	kzdraw_frame();
-	calclight_frame();
-	ftol_frame();
-	uifast_frame();
-	uipkt_frame();
-	envfast_frame();
-	gxshadow_frame();
-#ifdef FFXI_WII
-	gxzone_frame();
-	dispobj_frame();
-	fastsqrt_frame();
-	gxworld_frame();
-#endif
+
+static void modern_life(void)
+{
 	gfx_cpu_enter(GFX_CPU_HOOK_MODERN);
 	modern_frame();
 	gfx_cpu_leave(GFX_CPU_HOOK_MODERN);
-	cexi_frame();
-	shadow_focus();
-	if (g_addons_on) {
-		gfx_cpu_enter(GFX_CPU_HOOK_ADDONS);
-		addons_frame();
-		gfx_cpu_leave(GFX_CPU_HOOK_ADDONS);
-	}
-	discord_frame();
+}
+
+static void addons_life(void)
+{
+	if (!g_addons_on)
+		return;
+	gfx_cpu_enter(GFX_CPU_HOOK_ADDONS);
+	addons_frame();
+	gfx_cpu_leave(GFX_CPU_HOOK_ADDONS);
+}
+
+/* watermark_frame is a macro in builds without it */
+static void watermark_life(void)
+{
 	watermark_frame();
-#ifdef FFXI_WII
-	heap_log_frame();
-	visit_log_poll();
-	faultmap_frame();
-#ifdef HAVE_CHARS_CAP
+}
+
+#if defined(FFXI_WII) && defined(HAVE_CHARS_CAP)
+static void chars_cap_life(void)
+{
 	if (g_cap_mode)
 		chars_cap_log();
+}
 #endif
-	memsites_frame();
-	codesets_frame();
+
+#ifdef FFXI_MOBILE
+static void touch_life(void)
+{
+	touch_frame(1);
+}
+#endif
+
+#if defined(__EMSCRIPTEN__)
+/* The page was resized: the game's resolution follows. */
+static void web_life(void)
+{
+	int w, h, mw, mh;
+
+	web_frame();
+	if (web_take_resize(&w, &h, &mw, &mh))
+		modern_window_size(w, h, mw, mh);
+}
+#endif
+
+/*
+ * The built-in frame steps (svc/life.h), in order. Mods place theirs among
+ * them by order: LIFE_ORDER_NORMAL runs after the addon host's frame.
+ */
+static const struct {
+	int order;
+	const char *name;
+	life_fn fn;
+} g_host_frame[] = {
+#if defined(FFXI_ANDROID_VULKAN)
+	{ LIFE_ORDER_FIRST, "benchmark", benchmark_frame },
+#endif
+#ifdef FFXI_WII
+	{ LIFE_ORDER_FIRST, "levers", levers_frame },
+#endif
+	{ LIFE_ORDER_FIRST, "profile shims", profile_shims_frame },
+	{ LIFE_ORDER_FIXES, "aspect", fix_aspect },
+	{ LIFE_ORDER_FIXES, "draw distance", fix_draw_distance },
+	{ LIFE_ORDER_FIXES, "lod", lod_frame },
+	{ LIFE_ORDER_FIXES, "cull prime", cull_prime_frame },
+#ifndef XI_HEADLESS_VK
+	{ LIFE_ORDER_FIXES, "scene", scene_life },
+#endif
+	{ LIFE_ORDER_FIXES, "kzpose", kzpose_frame },
+	{ LIFE_ORDER_FIXES, "mathfast", mathfast_frame },
+	{ LIFE_ORDER_FIXES, "kzdraw", kzdraw_frame },
+	{ LIFE_ORDER_FIXES, "calclight", calclight_frame },
+	{ LIFE_ORDER_FIXES, "ftol", ftol_frame },
+	{ LIFE_ORDER_FIXES, "uifast", uifast_frame },
+	{ LIFE_ORDER_FIXES, "uipkt", uipkt_frame },
+	{ LIFE_ORDER_FIXES, "envfast", envfast_frame },
+	{ LIFE_ORDER_FIXES, "gxshadow", gxshadow_frame },
+#ifdef FFXI_WII
+	{ LIFE_ORDER_FIXES, "gxzone", gxzone_frame },
+	{ LIFE_ORDER_FIXES, "dispobj", dispobj_frame },
+	{ LIFE_ORDER_FIXES, "fastsqrt", fastsqrt_frame },
+	{ LIFE_ORDER_FIXES, "gxworld", gxworld_frame },
+#endif
+	{ LIFE_ORDER_UI, "modern", modern_life },
+	{ LIFE_ORDER_UI, "cexi", cexi_frame },
+	{ LIFE_ORDER_UI, "shadow focus", shadow_focus },
+	{ LIFE_ORDER_UI, "addons", addons_life },
+	{ LIFE_ORDER_LATE, "discord", discord_frame },
+	{ LIFE_ORDER_LATE, "watermark", watermark_life },
+#ifdef FFXI_WII
+	{ LIFE_ORDER_LATE, "heap log", heap_log_frame },
+	{ LIFE_ORDER_LATE, "visit log", visit_log_poll },
+	{ LIFE_ORDER_LATE, "fault map", faultmap_frame },
+#ifdef HAVE_CHARS_CAP
+	{ LIFE_ORDER_LATE, "chars cap", chars_cap_life },
+#endif
+	{ LIFE_ORDER_LATE, "memsites", memsites_frame },
+	{ LIFE_ORDER_LATE, "codesets", codesets_frame },
 #endif
 #ifdef FFXI_MOBILE
-	display_fit_frame();
-	chat_keyboard();
-	touch_frame(1);
+	{ LIFE_ORDER_LATE, "display fit", display_fit_frame },
+	{ LIFE_ORDER_LATE, "chat keyboard", chat_keyboard },
+	{ LIFE_ORDER_LATE, "touch", touch_life },
 #elif defined(__SWITCH__)
-	chat_keyboard();
-	switch_fit();
-	switch_fps();
-	extern void switch_clock_frame(
-		void); /* switch_main.c: the loading boost, the CPU's clock */
-	switch_clock_frame();
+	{ LIFE_ORDER_LATE, "chat keyboard", chat_keyboard },
+	{ LIFE_ORDER_LATE, "switch fit", switch_fit },
+	{ LIFE_ORDER_LATE, "switch fps", switch_fps },
+	{ LIFE_ORDER_LATE, "switch clock", switch_clock_frame },
 #endif
 #if defined(__EMSCRIPTEN__)
-	extern void web_frame(void); /* sdl_web.c */
-	extern int web_take_resize(int *w, int *h, int *menu_w, int *menu_h);
-	web_frame();
-	{
-		int w, h, mw,
-			mh; /* the page was resized: the game's resolution follows */
-		if (web_take_resize(&w, &h, &mw, &mh))
-			modern_window_size(w, h, mw, mh);
-	}
+	{ LIFE_ORDER_LATE, "web", web_life },
 #endif
+};
+
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+
+static void host_frame_add(void)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(g_host_frame); ++i)
+		life_add(LIFE_FRAME, g_host_frame[i].order,
+			 g_host_frame[i].name, g_host_frame[i].fn);
+}
+
+static void present_hook(void)
+{
+	frametrace_hook_begin();
+	life_run(LIFE_FRAME);
 	frame60_frame();
 	if (!g_fps_global)
 		find_fps_global();
@@ -3252,6 +3329,7 @@ int main(int argc, char **argv)
 	geometry_hooks_init();
 	probe_hooks_init();
 	d3d8_setup();
+	host_frame_add();
 	d3d8_set_present_hook(present_hook);
 	ModernSetup ms = { game,
 			   data_dir,
@@ -3360,6 +3438,8 @@ int main(int argc, char **argv)
 			1; /* the profile splits the game's time into its code and our API calls */
 	dsound_setup();
 	dinput_setup();
+	config_load(data_dir);
+	life_run(LIFE_SETUP);
 	if (getenv("FFXI_RECOMP_MISSING"))
 		thunk_report_missing();
 
@@ -3431,6 +3511,7 @@ int main(int argc, char **argv)
 	int held = gt_holds();
 	if (!held)
 		gt_lock();
+	life_run(LIFE_SHUTDOWN);
 	addons_shutdown();
 	if (!held)
 		gt_unlock();
