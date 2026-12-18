@@ -42,6 +42,7 @@ Water page and no Display › FPS Counter row; Addons shows only with `--android
 | Background (world) resolution | | | | `FFXIBackground` | The world is drawn at the window's size times `render_scale` (below). `FFXI_WORLD_SIZE=<w>x<h>` sets another size; `FFXI_WORLD_SIZE=config` uses the settings file's (2048 / 4096 / 6144 / 8192, next start). Not on the Wii or Switch |
 | Frame rate | Display › [Performance] Frame Rate | | `--fps-divisor`, `--fps-limit` | | 30 (as shipped), 60 (default), 120, 144 or Uncapped (the last three only in game builds with frame sites in `recomp/meta/builds.json`, from `tools/version/frame_sites.py`; in others `--fps-divisor 0` is the game's own uncapped pacing, the world as fast as the frames). 60, 120 and 144 run uncapped held to that rate (60 only in those builds; in others it is the game's own pacing) (`--fps-limit n`; `FFXI_FPS_LIMIT=n` overrides); 30 does too where frames are timed to the display (`FFXI_DISPLAY_PACE`, [running.md](running.md#environment-variables)); uncapped keeps the world at its speed. `FFXI_VSYNC=0` lets it past the display. Behind another app, uncapped is held to 30 (`FFXI_BG_FPS`). The menus before the game keep the pace they have at 30 fps |
 | FPS counter | Display › [Performance] FPS Counter | `fps` | | | 1 shown |
+| Map | Display › [Map] Map | | | | Full Screen / Box; the `mapbox` mod, mods.cfg `[mapbox] on` (and `x`, `y`, `size`). Box puts the map (Main menu › Map) in a square over the world. You walk and turn the camera with it open, your marker follows you, the wheel zooms it, a left drag moves it and M closes it. Shift+drag moves the box and Shift+wheel sizes it, kept at once; the first open in a run says so in the chat log. Only in game builds with the mod's sites (`mods/mapbox/sites.json`); elsewhere the mod is not built and the row is absent |
 | GPU pick (Vulkan) | | | | | `FFXI_GPU` env |
 
 ## 2. Image quality and color
@@ -188,6 +189,7 @@ when its texture is mostly green. `FFXI_GRASS_LOG=1` logs each ground texture an
 | Hide Unity | Interface › [Menus: Status Pages] Unity | | | Show |
 | Hide Job Points | Interface › [Menus: Status Pages] Job Points | | | Show |
 | Hide Alter Ego Points | Interface › [Menus: Status Pages] Alter Ego Points | | | Show |
+| Item list rows | Interface › [Menus: Item Lists] Rows | | | 10 (10–30); the `itemrows` mod, mods.cfg `[itemrows] rows`. The Items list and the Mog House's inventory and storage lists, from the next time one opens. Only in game builds with the mod's sites (`mods/itemrows/sites.json`); elsewhere the mod is not built and the row is absent |
 | Menu buttons without the PC's light rim on their top and left edges, as on the PS2 (after [portfix](https://github.com/voetre/portfix)) | (fx.txt only), with Graphics › PS2 Accuracy | | fx `fix_button_rims` | 1 PS2; 0 as the PC draws them |
 | High Res Glyphs | Interface › [Text] High Res Glyphs | | | On / Off; modern.cfg `hires_glyphs`, `FFXI_HIRES_GLYPHS=0` for a run. The texture pack's glyph entries: the menu title font (`menu2fon`), the small label font and the nameplate font (`font/font`) as distance fields the shader cuts sharp at any size (Metal, Vulkan; `<hash>_<w>x<h>_sdf.dds`, `_sdfa.dds` premultiplied, made by `tools/make_menu2fon.py --sdf` and `tools/make_font_font.py`), and an 8x title font for the other back ends (`_hr.dds`). Off: the game's own images, or the ordinary pack entries. Takes at once |
 | Addon scale | Interface › [Addons] Addon Scale | | | 1 (0.5–3), apart from UI Scale; modern.cfg `addon_scale`. Addons draw, place and get the mouse in their own pixels, the back buffer's over this (Windower's UI resolution, Ashita's screen size); the overlay scales them up, ImGui's text made at that size |
@@ -332,7 +334,8 @@ Config
     ├── Display
     │   ├── [Window] ........ Window Mode, Resolution
     │   ├── [Scaling] ....... UI Scale, Interface Shape, Background Resolution
-    │   └── [Performance] ... Frame Rate, FPS Counter
+    │   ├── [Performance] ... Frame Rate, FPS Counter
+    │   └── [Map] ........... Map (the mapbox mod)
     ├── Graphics
     │   ├── [Quality] ....... Overall Quality, Renderer, Anti-Aliasing, Texture Filtering, Sharpening
     │   ├── [Upscaling] ..... Upscaling, Render Scale, Upscale Sharpening
@@ -364,7 +367,8 @@ Config
     │   ├── [Menus: Buttons]  Button Edges
     │   ├── [Text] .......... High Res Glyphs
     │   ├── [Addons] ........ Addon Scale
-    │   └── [Keyboard] ...... Command Key (macOS, iOS)
+    │   ├── [Keyboard] ...... Command Key (macOS, iOS)
+    │   └── [Menus: Item Lists] Rows (the itemrows mod)
     ├── Gamepad (also the game's Gamepad buttons)
     │   ├── [Buttons] ....... Select / Confirm, Cancel, Active Window, Main Menu, Autorun,
     │   │                     Macro Palette (Ctrl), Macro Palette (Alt), Heal / Lock Target,

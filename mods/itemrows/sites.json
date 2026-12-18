@@ -1,0 +1,48 @@
+{
+  "builds": {
+    "2026-11-02": {
+      "wraps": {
+        "list_init": "0x101f7ec0",
+        "list_set_line": "0x101f7d20",
+        "list_reposition": "0x1011a5a0",
+        "list_jump": "0x1011c6b0"
+      },
+      "addresses": {
+        "list_clip": "0x101f7cd0",
+        "list_resize": "0x1011ba30",
+        "game_new": "0x103131fb",
+        "button_ctor": "0x1011ad60",
+        "button_resource": "0x1011aee0",
+        "button_locate": "0x1011af60",
+        "button_shape": "0x1011b090",
+        "list_add_tail": "0x10127910",
+        "item_ctrl_list": "0x1066490c",
+        "item_info": "0x105793bc",
+        "item_ctrl_move": "0x10664624",
+        "ui_windows": "0x106229f0"
+      }
+    },
+    "2026-12-03": {
+      "wraps": {
+        "list_init": "0x101f7fc0",
+        "list_set_line": "0x101f7e20",
+        "list_reposition": "0x1011a690",
+        "list_jump": "0x1011c7a0"
+      },
+      "addresses": {
+        "list_clip": "0x101f7dd0",
+        "list_resize": "0x1011bb20",
+        "game_new": "0x103132fb",
+        "button_ctor": "0x1011ae50",
+        "button_resource": "0x1011afd0",
+        "button_locate": "0x1011b050",
+        "button_shape": "0x1011b180",
+        "list_add_tail": "0x10127a00",
+        "item_ctrl_list": "0x1066490c",
+        "item_info": "0x105793bc",
+        "item_ctrl_move": "0x10664624",
+        "ui_windows": "0x106229f0"
+      }
+    }
+  }
+}

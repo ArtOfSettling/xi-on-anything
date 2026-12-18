@@ -64,6 +64,7 @@
 #include "../runtime/portable/winapi/k32.h"
 #include "modern.h"
 #include "addons/host.h"
+#include "svc/config.h"
 #ifdef FFXI_MOBILE
 #include "display_fit.h"
 #endif
@@ -683,6 +684,11 @@ static void quality_fill(void)
 
 static float get(const Row *r)
 {
+	if (r->key[0] == '&') {
+		const struct config_row *c = config_row(atoi(r->key + 1));
+
+		return config_get_float(c->section, c->key, c->dflt);
+	}
 	if (pmap_ctl(r->key) >= 0)
 		return (float)padmap_get(pmap_ctl(r->key));
 	if (!strncmp(r->key, "@pad", 4))
@@ -744,6 +750,14 @@ static void fx_put(const char *key, float v)
 
 static void set(const Row *r, float v)
 {
+	if (r->key[0] == '&') {
+		const struct config_row *c = config_row(atoi(r->key + 1));
+
+		config_set_float(c->section, c->key, v);
+		if (c->changed)
+			c->changed(v);
+		return;
+	}
 	List *l = list_of(r->key);
 	if (pmap_ctl(r->key) >=
 	    0) /* the controller's mapping, applied and saved at once (padmap.c) */
@@ -4909,6 +4923,72 @@ static int adv_setup(uint32_t page_vt)
 }
 
 /* Returns 0 when this is not the build the addresses are for. */
+/*
+ * The rows mods add (svc/config.h): each page they name gets a copy of its
+ * rows with theirs put in, at the end of the group of their header, or
+ * under a new header at the page's end. A row's key is "&" and its index.
+ * Not on Gamepad or Addons, whose rows are drawn their own way.
+ */
+static Row g_page_rows[NPAGES][MAX_ROWS];
+static char g_mod_keys[32][8];
+
+static void add_mod_rows(void)
+{
+	static int done;
+
+	if (done)
+		return;
+	done = 1;
+	for (int i = 0; i < config_rows() && i < 32; ++i) {
+		const struct config_row *c = config_row(i);
+		int k = 0, at, h;
+
+		while (k < PAGE_GAMEPAD && strcmp(PAGES[k].title, c->page))
+			++k;
+		if (k == PAGE_GAMEPAD || PAGES[k].nrows + 2 > MAX_ROWS) {
+			fprintf(stderr, "[modern] no room for %s on %s\n",
+				c->label, c->page);
+			continue;
+		}
+		Page *p = &PAGES[k];
+		Row *rows = g_page_rows[k];
+
+		if (p->rows != rows) {
+			memcpy(rows, p->rows, sizeof(Row) * (size_t)p->nrows);
+			p->rows = rows;
+		}
+		for (h = 0; h < p->nrows; ++h)
+			if (rows[h].kind == HEADER &&
+			    !strcmp(rows[h].label, c->group))
+				break;
+		if (h == p->nrows) {
+			rows[p->nrows++] = (Row){ .label = c->group,
+						  .key = "",
+						  .kind = HEADER,
+						  .help = "" };
+			at = p->nrows;
+		} else {
+			for (at = h + 1;
+			     at < p->nrows && rows[at].kind != HEADER; ++at)
+				;
+		}
+		memmove(&rows[at + 1], &rows[at],
+			sizeof(Row) * (size_t)(p->nrows - at));
+		p->nrows++;
+		snprintf(g_mod_keys[i], sizeof(g_mod_keys[i]), "&%d", i);
+		Row *r = &rows[at];
+		*r = (Row){ c->label, g_mod_keys[i], CHOICE, c->nopt };
+		if (c->nopt == 2 && !strcmp(c->opt[0], "ON") &&
+		    !strcmp(c->opt[1], "OFF"))
+			r->kind = TOGGLE;
+		for (int o = 0; o < c->nopt; ++o) {
+			r->opt[o] = c->opt[o];
+			r->val[o] = c->val[o];
+		}
+		r->help = c->help ? c->help : "";
+	}
+}
+
 static int setup(void)
 {
 	static const uint32_t CONFIG_KNOWN[7] = { FFXI_MODERN_CONFIG_SLOT0,
@@ -4927,6 +5007,7 @@ static int setup(void)
 		    rd32(CONFIG_VTBL + 4u * i) != CONFIG_KNOWN[i])
 			return 0;
 	g_npages = g_addons ? NPAGES : NPAGES - 1;
+	add_mod_rows();
 	for (size_t k = 0; k < sizeof SPARES / sizeof SPARES[0]; ++k)
 		if (!guest_is(SPARES[k].at, SPARES[k].was, 16) ||
 		    (SPARES[k].dup &&

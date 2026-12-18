@@ -9,6 +9,7 @@
 #ifndef XI_SVC_MOD_H
 #define XI_SVC_MOD_H
 
+#include "../../runtime/portable/gthread.h"
 #include "../../runtime/runtime.h"
 #include "chat.h"
 #include "cmd.h"
@@ -20,6 +21,7 @@
 #include "mods.h"
 #include "overlay.h"
 #include "packets.h"
+#include "panel.h"
 #include "res.h"
 #include "xi.h"
 
