@@ -79,8 +79,8 @@ float modern_saved_ui_scale(const char *data_dir);
 float modern_addon_scale(void);
 
 /*
- * Config > Addons: the addon host's installed addons, one row each
- * (host/addons/manage.c). Every call is on the game's thread.
+ * Config > Addons: native mods and the addon host's installed addons, one
+ * row each (host/mod_list.c). Every call is on the game's thread.
  */
 typedef struct ModernAddons {
 	int (*scan)(void); /* reads the folders again; returns the count */
@@ -92,6 +92,7 @@ typedef struct ModernAddons {
 		int i,
 		int on); /* loads or unloads on the next frame, and remembers it */
 	void (*seen)(void); /* the page closed: clears every is_new */
+	int (*restart)(int i); /* NULL, or set takes effect at the next start */
 } ModernAddons;
 
 /*

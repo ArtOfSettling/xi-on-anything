@@ -285,16 +285,11 @@ static int g_nfx_keys;
 enum {
 	ADDON_VIS = 10,
 };
-#define ADDON_ROW          \
-	{ "",              \
-	  "@addon",        \
-	  TOGGLE,          \
-	  2,               \
-	  { "ON", "OFF" }, \
-	  { 1, 0 },        \
-	  0,               \
-	  0,               \
-	  "ON loads it now and each time the game starts. OFF unloads it." }
+#define ADDON_HELP                                                    \
+	"ON loads it now and each time the game starts. OFF unloads " \
+	"it. Mods change at the next start."
+#define ADDON_ROW \
+	{ "", "@addon", TOGGLE, 2, { "ON", "OFF" }, { 1, 0 }, 0, 0, ADDON_HELP }
 static const Row ADDON_ROWS[ADDON_VIS] = { ADDON_ROW, ADDON_ROW, ADDON_ROW,
 					   ADDON_ROW, ADDON_ROW, ADDON_ROW,
 					   ADDON_ROW, ADDON_ROW, ADDON_ROW,
@@ -2541,9 +2536,9 @@ static Page PAGES[] = {
 	{ "menu    gamepadw", "Gamepad",
 	  "Which button does what: the game's gamepad settings.", 0x1c0209u,
 	  GAMEPAD_ROWS, sizeof GAMEPAD_ROWS / sizeof GAMEPAD_ROWS[0] },
-	/* last: there only with the addon host (g_npages) */
+	/* last: there only with mods or the addon host (g_npages) */
 	{ "menu    addonw10", "Addons",
-	  "Turn the installed addons (Ashita, Windower and xi) on and off.",
+	  "Turn mods and the installed addons (Ashita, Windower and xi) on and off.",
 	  0x1c0201u, ADDON_ROWS, ADDON_VIS },
 };
 enum {
@@ -2576,8 +2571,7 @@ static const Spare SPARES[] = {
 	{ ADVANCED_ENTRY, "menu    conf1win", 1 },
 };
 
-static int
-	g_npages; /* the pages there are: all but Addons without the addon host */
+static int g_npages; /* all but Addons without mods or the addon host */
 static int g_spr_track,
 	g_spr_fill; /* a slider's hit area (nothing to see) and its fill */
 /*
@@ -2585,8 +2579,8 @@ static int g_spr_track,
  * scroll bar's track and thumb (a 4-tall piece each, repeated down its length),
  * and the panel for each row count.
  */
-static int g_spr_glyph[95], g_spr_kind[3], g_spr_new, g_spr_bar_track,
-	g_spr_bar_thumb, g_addon_panel[ADDON_VIS + 1];
+static int g_spr_glyph[95], g_spr_kind[4], g_spr_new, g_spr_restart,
+	g_spr_bar_track, g_spr_bar_thumb, g_addon_panel[ADDON_VIS + 1];
 static uint32_t g_addon_layout[ADDON_VIS + 1], g_addon_size[ADDON_VIS + 1],
 	g_addon_str[ADDON_VIS + 1];
 
@@ -2863,13 +2857,16 @@ static int build_sheet(void)
 		g_spr_glyph[c] = sprite_begin();
 		words(0, 0, one, 0);
 	}
-	static const char *const KINDS[3] = { "xi", "Ashita", "Windower" };
-	for (int k = 0; k < 3; ++k) {
+	static const char *const KINDS[4] = { "xi", "Ashita", "Windower",
+					      "Mod" };
+	for (int k = 0; k < 4; ++k) {
 		g_spr_kind[k] = sprite_begin();
 		words_in(0, 0, KINDS[k], 0x5a5a5a7fu);
 	}
 	g_spr_new = sprite_begin();
 	words_in(0, 0, "New", 0x7f6c207fu);
+	g_spr_restart = sprite_begin();
+	words_in(0, 0, "Restart", 0x7f6c207fu);
 	g_spr_bar_track = sprite_begin();
 	part(0, 0, 6, 4, 64, 8, 0, 0, 0x7f7f7f20u, M_ITEM, GAUGE);
 	g_spr_bar_thumb = sprite_begin();
@@ -3321,11 +3318,15 @@ static void addons_draw(const Page *p, uint32_t window)
 		const char *kind = g_addons->kind(i);
 		int k = !strcmp(kind, "Ashita")	  ? 1 :
 			!strcmp(kind, "Windower") ? 2 :
+			!strcmp(kind, "Mod")	  ? 3 :
 						    0,
 		    kx = ox + last->x + last->w + 12;
 		draw_at(list, g_spr_kind[k], kx, y);
 		if (g_addons->is_new(i))
 			draw_at(list, g_spr_new,
+				kx + text_width("Windower") + 8, y);
+		else if (g_addons->restart && g_addons->restart(i))
+			draw_at(list, g_spr_restart,
 				kx + text_width("Windower") + 8, y);
 	}
 	if (g_addon_n > p->nrows) {

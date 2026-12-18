@@ -28,8 +28,15 @@ def sha256(path):
 
 
 def known():
+    """recomp/meta/builds.json's builds, with each one's mod sites
+    (tools/mods.py) merged into its hooks, wraps and addresses."""
+    import mods  # pylint: disable=import-outside-toplevel
     with open(BUILDS) as f:
-        return json.load(f)['builds']
+        builds = json.load(f)['builds']
+    for label, b in builds.items():
+        for section, values in mods.sites(label).items():
+            b.setdefault(section, {}).update(values)
+    return builds
 
 
 def match(ffximain_sha):

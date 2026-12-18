@@ -1,6 +1,6 @@
 /*
- * The host services (host/svc): life's order, the overlay's layers and
- * config's sections.
+ * The host services (host/svc): life's order, the overlay's layers,
+ * config's sections and the mods' states.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +8,7 @@
 
 #include "../../host/svc/config.h"
 #include "../../host/svc/life.h"
+#include "../../host/svc/mods.h"
 #include "../../host/svc/overlay.h"
 
 static char g_ran[16];
@@ -167,11 +168,60 @@ static void config_tests(const char *dir)
 	remove(path);
 }
 
+void rt_log(const char *fmt, ...)
+{
+	(void)fmt;
+}
+
+static int g_setups;
+
+static int mod_ok(void)
+{
+	g_setups++;
+	return 0;
+}
+
+static int mod_bad(void)
+{
+	g_setups++;
+	return -1;
+}
+
+const struct xi_mod xi_mods[] = {
+	{ "ok", "Ok", "1", mod_ok, 0 },
+	{ "bad", "Bad", "1", mod_bad, 0 },
+	{ "off", "Off", "1", mod_ok, 0 },
+	{ "absent", "Absent", "1", 0, "this game build has no wraps.x" },
+};
+const int xi_nmods = 4;
+
+static void mods_tests(const char *dir)
+{
+	char path[1100];
+
+	snprintf(path, sizeof(path), "%s/mods.cfg", dir);
+	remove(path);
+	config_load(dir);
+	mods_want(2, 0);
+	mods_setup();
+	need(g_setups == 2, "only built mods that are on set up");
+	need(mods_state(0) == MOD_ON && mods_state(1) == MOD_FAILED &&
+		     mods_state(2) == MOD_OFF && mods_state(3) == MOD_NOT_BUILT,
+	     "mod states");
+	need(mods_wanted(0) && !mods_wanted(2), "wanted by default, or not");
+	mods_want(0, 0);
+	config_load(dir);
+	need(!mods_wanted(0) && mods_state(0) == MOD_ON,
+	     "a switch is saved and applies at the next start");
+	remove(path);
+}
+
 int main(int argc, char **argv)
 {
 	life_tests();
 	overlay_tests();
 	config_tests(argc > 1 ? argv[1] : ".");
+	mods_tests(argc > 1 ? argv[1] : ".");
 	puts(g_fail ? "svc_test: FAIL" : "svc_test: ok");
 	return g_fail;
 }
