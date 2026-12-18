@@ -115,3 +115,24 @@ runs each mod's finder on the prepared build and records the result in its
 `sites.json`. The build merges these into the build's own sites, so mods add
 sites without editing `recomp/meta/builds.json`. `python3 tools/mods.py
 list` shows each mod and any site this build lacks.
+
+## Shims
+
+A shim is a Windows DLL the host stands in for. There are two sides:
+
+- **guest**: the game and translated code reach it with `LoadLibrary` and
+  `GetProcAddress`. Its functions are `ShimDef` tables in
+  `runtime/portable/winapi/`.
+- **host**: an addon's `ffi.load` of it gets the host's own exports, such
+  as `host/addons/win32_ffi.c` and `gdifont_ffi.c`.
+
+The list is `runtime/portable/winapi/shims.json`. A mod that serves a DLL,
+such as a plugin port with exports for addons, adds it to its manifest:
+
+```json
+"shims": [{"dll": "gdifonttexture.dll", "host": true}]
+```
+
+`tools/mods.py` writes both sides' lists into `generated/`. A mod's DLLs
+are listed only where the mod is built. A DLL may be listed once. Add
+guest DLLs at the end of `shims.json`: their order sets module handles.

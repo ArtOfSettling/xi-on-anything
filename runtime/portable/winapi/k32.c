@@ -14,6 +14,7 @@
 #include "../memsites.h"
 #endif
 #include "k32.h"
+#include "mods/mods.h" /* XI_MOD_<NAME>_OFF, for the mods' shims */
 #include "pe.h"
 #include "../plat.h"
 #include "thunk.h"
@@ -39,28 +40,9 @@ static char g_game_dir[512], g_exe_path[600];
 #define MODULE_STRIDE 0x100u
 #define EXE_HANDLE 0x00400000u
 
+/* shims.json's guest DLLs, and the built mods' (tools/mods.py) */
 static const char *const KNOWN_DLLS[] = {
-	"kernel32.dll",
-	"user32.dll",
-	"gdi32.dll",
-	"advapi32.dll",
-	"ws2_32.dll",
-	"winmm.dll",
-	"ole32.dll",
-	"oleaut32.dll",
-	"imm32.dll",
-	"dsound.dll",
-	"dinput8.dll",
-	"d3d8.dll",
-	"version.dll",
-	"shell32.dll",
-	"ntdll.dll",
-	"wsock32.dll",
-	/* DirectX 8.1's NAT helper: FFXiMain only checks that it loads (0x100160b0), as its
-     * "DirectX 8.1 is installed" test, and quits without it */
-	"dpnhpast.dll",
-	/* the game folder's XInput wrapper; its exports are dinput.c's XInput shims */
-	"xinputdll.dll",
+#include "xi_guest_dlls.inc"
 	NULL,
 };
 
