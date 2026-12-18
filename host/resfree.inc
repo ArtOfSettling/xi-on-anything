@@ -100,7 +100,7 @@ static int resfree_wanted(void)
 static void resfree_set(int on)
 {
 	g_rf_on = on;
-	rt_hook_res_subref = on ? resfree_subref : NULL;
+	RT_HOOK_IF(res_subref, on, RT_ORDER_NORMAL, resfree_subref);
 	if (!on)
 		g_rf.n = 0;
 }

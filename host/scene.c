@@ -3640,12 +3640,12 @@ static void mesh_draw_body(Guest *g)
 	if ((!g_on && !g_chars_only) || g_flushing || g_chars_off) {
 		if (!g_on && !g_flushing && gxchars_on() && mesh_draw_gx(g))
 			return;
-		rt_orig_mesh_draw(g);
+		RT_NEXT(mesh_draw, mesh_draw, g);
 #else
 static void mesh_draw(Guest *g)
 {
 	if ((!g_on && !g_chars_only) || g_flushing || g_chars_off) {
-		rt_orig_mesh_draw(g);
+		RT_NEXT(mesh_draw, mesh_draw, g);
 #endif
 		return;
 	}
@@ -3712,7 +3712,8 @@ static void mesh_draw(Guest *g)
 			d3d8_probe_draws = 3;
 		}
 		uint64_t t0 = g_log ? rt_monotonic_ns() : 0;
-		rt_orig_mesh_draw(g);
+
+		RT_NEXT(mesh_draw, mesh_draw, g);
 		d3d8_probe_draws = 0;
 		if (t0) {
 			int w = 0;
@@ -4109,7 +4110,7 @@ void scene_setup(void)
 		g_scratch = gheap_alloc(0x200, 1);
 		d3d8_set_world_flush(world_flush);
 #ifdef HAVE_CHARS
-		rt_wrap_mesh_draw = mesh_draw;
+		RT_WRAP(mesh_draw, RT_ORDER_NORMAL, mesh_draw);
 		if (g_chars_only) /* worker on: sent by chars_send */
 			d3d8_set_world_front_flush(chars_send);
 		if (g_chars_only)
@@ -4120,7 +4121,7 @@ void scene_setup(void)
 #ifdef HAVE_SCENE
 #ifdef FFXI_HOOK_FX_DRAW
 	if (g_log)
-		rt_hook_fx_draw = fx_draw;
+		RT_HOOK(fx_draw, RT_ORDER_NORMAL, fx_draw);
 #endif
 #else
 	if (gfx_fx_get("scene") != 0.0f)

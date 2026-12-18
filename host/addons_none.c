@@ -82,7 +82,7 @@ static void wrap_packet_decrypt(Guest *g)
 
 		log = e && *e && *e != '0';
 	}
-	rt_orig_packet_decrypt(g);
+	RT_NEXT(packet_decrypt, wrap_packet_decrypt, g);
 	n = (int32_t)g->eax;
 	if (n <= 0x1C || (uint32_t)n > capacity || !gwin_is_committed(out) ||
 	    !gwin_is_committed(out + (uint32_t)n - 1))
@@ -107,7 +107,7 @@ void addons_init(const AddonsSetup *s)
 	const char *e = getenv("FFXI_WII_ZONE_TIME");
 
 	xi_zone_time_on = e && !strcmp(e, "1");
-	rt_wrap_packet_decrypt = wrap_packet_decrypt;
+	RT_WRAP(packet_decrypt, RT_ORDER_NORMAL, wrap_packet_decrypt);
 #endif
 }
 

@@ -60,7 +60,7 @@ int ftol_set(int on)
 	if (!g_since)
 		g_since = rt_monotonic_ns();
 	g_on = on != 0;
-	rt_wrap_ftol = g_on ? ftol_wrap : NULL;
+	RT_WRAP_IF(ftol, g_on, RT_ORDER_NORMAL, ftol_wrap);
 	fprintf(stderr,
 		"[ftol] _ftol (f_%08x) %s (FFXI_FTOL, the ftolnat lever)\n",
 		FFXI_WRAP_FTOL, g_on ? "native" : "the translation's");
