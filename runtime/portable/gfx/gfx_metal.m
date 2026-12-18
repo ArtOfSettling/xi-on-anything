@@ -6963,7 +6963,7 @@ static const char WORLD_MSL[] =
 		LAMP_MSL GI_MSL AO_MSL
 	"struct WF { float4x4 vp; float4 params; };\n" /* params: alpha reference 0..255, the pixel-centre fixup */
 	"struct WL { float4 pos, diffuse, ambient, att; };\n"
-	"struct WI { float4x4 wvp, world, world_inv; float4 sun_dir, sun_col, sun2_dir, sun2_col, ambient, fog, fog_col; int4 light; };\n"
+	"struct WI { float4x4 world, world_inv; float4 sun_dir, sun_col, sun2_dir, sun2_col, ambient, fog, fog_col; int4 light; };\n"
 	"struct WD { uint inst, flags; };\n"
 	"struct VI { float3 pos [[attribute(0)]]; float3 nrm [[attribute(1)]]; float4 col [[attribute(2)]]; float2 uv [[attribute(3)]]; };\n"
 	"struct VO { float4 pos [[position]]; float2 uv; float4 col; float3 sun; float3 wpos; float3 nrm; float z;\n"
@@ -7023,7 +7023,10 @@ static const char WORLD_MSL[] =
 	"  float3 n = (float4(v.nrm, 0.0) * in.world_inv).xyz;\n"
 	"  if (D.flags & 32u) n = normalize(n);\n"
 	"  VO o;\n"
-	"  o.pos = in.wvp * float4(v.pos, 1.0);\n"
+	/* Join rotated terrain tiles on the world grid, as in WORLD_GLSL. */
+	"  float3 grid = round(wp.xyz);\n"
+	"  wp.xyz = select(wp.xyz, grid, abs(wp.xyz - grid) < 0.0005);\n"
+	"  o.pos = F.vp * wp;\n"
 	"  o.z = o.pos.w;\n"
 	"  o.pos.x += o.pos.w * F.params.y;\n" /* D3D's pixel centres onto Metal's, as gfx_msl.c's fixup */
 	"  o.pos.y -= o.pos.w * F.params.z;\n"
@@ -7102,7 +7105,12 @@ static const char WORLD_MSL[] =
 	"    c = saturate(c + sun);\n"
 	"  } else if (k_pixel || k_ao) c = saturate(c + sun);\n"
 	"  float4 tx = t.sample(s, i.uv);\n"
-	"  float4 o = float4(saturate(2.0 * tx.rgb * c), saturate(4.0 * tx.a * i.col.a));\n" /* MODULATE2X, MODULATE4X */
+	"  float3 rgb = 2.0 * tx.rgb * c;\n"
+	"  if (F.params.w == 0.0) {\n"
+	"    float3 hi = max(rgb - 0.75, 0.0);\n"
+	"    rgb = min(rgb, 0.75) + hi / (1.0 + 4.0 * hi);\n"
+	"  }\n"
+	"  float4 o = float4(rgb, saturate(4.0 * tx.a * i.col.a));\n"
 	"  if (k_atest && !(o.a * 255.0 > F.params.x)) discard_fragment();\n"
 	"  if (k_spec && k_shadow) {\n" /* the sun's (or moon's) highlight, where it reaches, and the lamps' */
 	"    constant WI& in = I[i.inst];\n"
@@ -8196,9 +8204,11 @@ static int world_draw(const GfxWorldFrame *f)
 			float vp[16];
 			float params[4];
 		} fu;
-		mat_mul(fu.vp, f->view, f->proj);
+		memcpy(fu.vp, f->view_proj, sizeof(fu.vp));
 		fu.params[0] = f->alpha_ref, fu.params[1] = f->pixel[0],
-		fu.params[2] = f->pixel[1], fu.params[3] = 0.0f;
+		fu.params[2] = f->pixel[1];
+		fu.params[3] = cf == MTLPixelFormatRGBA16Float &&
+			       g_fxs.tonemap > 0.0f;
 		id<MTLBuffer> fb, ib, lb;
 		NSUInteger fo, io, lo;
 		memcpy(ring(sizeof fu, 256, &fb, &fo), &fu, sizeof fu);

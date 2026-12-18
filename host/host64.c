@@ -155,6 +155,9 @@
 #include "../runtime/portable/winapi/user32.h"
 #include "../runtime/portable/winapi/d3d8.h"
 #include "gfx.h"
+#if defined(XI_GFX_VULKAN) || defined(XI_GFX_METAL) || defined(XI_GFX_PBR_PACK)
+#include "../runtime/portable/gfx/gfx_pbr_pack.h"
+#endif
 #include "../runtime/portable/gfx/gfx_select.h"
 #include "../runtime/portable/gfx/gfx_queue.h" /* -DGFX_QUEUE: the calls go through the render queue */
 #include "../runtime/portable/winapi/dsound.h"
@@ -1442,6 +1445,9 @@ static void moghouse_tap(const uint8_t *p, size_t n)
 	static int in = -1;
 	if (((p[0] | p[1] << 8) & 0x1FF) != 0x00A || n <= 0x80)
 		return;
+#if defined(XI_GFX_VULKAN) || defined(XI_GFX_METAL) || defined(XI_GFX_PBR_PACK)
+	gfx_pbr_pack_set_zone((uint32_t)(p[0x30] | (p[0x31] << 8)));
+#endif
 	int now = p[0x80] == 1; /* 1 in it, 2 elsewhere: not merely nonzero */
 	if (now != in) {
 		in = now;

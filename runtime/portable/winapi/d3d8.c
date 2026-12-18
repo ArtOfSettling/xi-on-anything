@@ -9178,14 +9178,12 @@ static void cap_draw(GfxDraw *d, uint32_t prim, uint32_t count, uint32_t first,
  */
 static struct {
 	GfxTex *rt; /* the scene's target */
-	/* the world's view: the target that took the most 3D draws the frame before. FFXI draws the world
-     * into one 4096 target and copies it into another, where nameplates and effects go on; other
-     * targets' scenes get no effects, cast no shadows and give no camera. */
+	/* Last frame's zone target, or its busiest 3D target. */
 	GfxTex *world;
 	int world_done; /* the effects ran on it this frame: once a frame */
 	struct {
 		GfxTex *t;
-		uint32_t n;
+		uint32_t n, zone;
 	} tally[4]; /* this frame's 3D draws per target */
 	uint32_t draws; /* 3D draws to it since the effects last ran */
 	int done; /* the effects ran this frame */
@@ -9364,7 +9362,7 @@ static void scene_forget(GfxTex *t)
 		g_scene.world = NULL;
 	for (int i = 0; i < 4; ++i)
 		if (g_scene.tally[i].t == t)
-			g_scene.tally[i].t = NULL, g_scene.tally[i].n = 0;
+			memset(&g_scene.tally[i], 0, sizeof(g_scene.tally[i]));
 }
 
 #if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
@@ -9450,6 +9448,26 @@ static void scene_finish(const char *why)
 	g_scene.done = 1;
 }
 
+/*
+ * A whole zone can arrive in one batch. Count its meshes separately so
+ * characters fading in on a scratch target cannot win by draw count.
+ */
+static void scene_tally(GfxTex *c, uint32_t zone_items)
+{
+	int i;
+
+	for (i = 0; i < 3; ++i)
+		if (g_scene.tally[i].t == c || !g_scene.tally[i].t)
+			break;
+	if (g_scene.tally[i].t != c) {
+		g_scene.tally[i].t = c;
+		g_scene.tally[i].n = 0;
+		g_scene.tally[i].zone = 0;
+	}
+	g_scene.tally[i].n++;
+	g_scene.tally[i].zone += zone_items;
+}
+
 static void scene_note(GfxDraw *d)
 {
 	d->caster = 0;
@@ -9505,13 +9523,7 @@ static void scene_note(GfxDraw *d)
 	    (uint64_t)rt->width * rt->height * 2 <
 		    (uint64_t)g_dev.pp[0] * g_dev.pp[1])
 		return;
-	for (int i = 0; i < 4; ++i)
-		if (g_scene.tally[i].t == c || !g_scene.tally[i].t || i == 3) {
-			if (g_scene.tally[i].t != c)
-				g_scene.tally[i].t = c, g_scene.tally[i].n = 0;
-			g_scene.tally[i].n++;
-			break;
-		}
+	scene_tally(c, 0);
 	/* 3D into other targets - the game draws characters into one partway through the world, then
      * goes on with the world - is not the world's scene: it neither ends nor starts one */
 	if (g_scene.world && c != g_scene.world)
@@ -9730,13 +9742,7 @@ static int scene_hoist_x(GfxDraw *d, int apply, const GfxLight *lights,
 	if (!apply)
 		return 1;
 	d->caster = 0;
-	for (int i = 0; i < 4; ++i)
-		if (g_scene.tally[i].t == c || !g_scene.tally[i].t || i == 3) {
-			if (g_scene.tally[i].t != c)
-				g_scene.tally[i].t = c, g_scene.tally[i].n = 0;
-			g_scene.tally[i].n++;
-			break;
-		}
+	scene_tally(c, 0);
 	if (other)
 		return 1;
 	if (after) {
@@ -9834,12 +9840,18 @@ static void scene_present(void)
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 #endif
 	GfxTex *world_before = g_scene.world;
-	/* next frame's world: this frame's busiest target */
-	uint32_t best = 0;
-	for (int i = 0; i < 4; ++i)
-		if (g_scene.tally[i].t && g_scene.tally[i].n > best)
-			best = g_scene.tally[i].n,
+	uint32_t zone = 0, best = 0;
+
+	for (int i = 0; i < 4; ++i) {
+		uint32_t items = g_scene.tally[i].zone;
+		uint32_t draws = g_scene.tally[i].n;
+
+		if (items > zone || (items == zone && draws > best)) {
+			zone = items;
+			best = draws;
 			g_scene.world = g_scene.tally[i].t;
+		}
+	}
 	scene_trace(world_before);
 	g_sunv.idle =
 		g_scene.world_done ?
@@ -9849,8 +9861,7 @@ static void scene_present(void)
 	g_scene.world_done = 0;
 	for (int i = 0; i < 8; ++i)
 		g_sunv.c[i].score *= 0.99f;
-	for (int i = 0; i < 4; ++i)
-		g_scene.tally[i].t = NULL, g_scene.tally[i].n = 0;
+	memset(g_scene.tally, 0, sizeof(g_scene.tally));
 	if (gfx_profiling && ++g_scene.st_frames == 120) {
 		rt_log("[recomp] d3d8: scenes (120 frames, the last on %s): ended sampled %u, interface %u, present %u, switch %u; camera fogged %u, "
 		       "unfogged %u, none %u; 3D after the effects %u; over the scene before them %u (%u screen-space); the game's own shadows left out %u\n",
@@ -12648,7 +12659,7 @@ GfxBuf *d3d8_world_ibuf(uint32_t iface, uint32_t *size, uint32_t *index_size)
  * Only a stand-in: taken over the game's camera whenever this drew first, the effects' camera and fog changed with the
  * order of the frame's draws, from frame to frame - a strobe. */
 void d3d8_world_scene(const float view[16], const float proj[16],
-		      const uint32_t vp[6])
+		      const uint32_t vp[6], uint32_t zone_items)
 {
 	d3dw_sync_at(
 		"d3d8_world_scene"); /* (the device's state is the worker's while it runs) */
@@ -12660,14 +12671,7 @@ void d3d8_world_scene(const float view[16], const float proj[16],
 		    (uint64_t)g_dev.pp[0] * g_dev.pp[1] ||
 	    proj[11] == 0.0f)
 		return;
-	for (int i = 0; i < 4;
-	     ++i) /* (counted as scene_note counts the game's: the world's target is the most drawn to) */
-		if (g_scene.tally[i].t == c || !g_scene.tally[i].t || i == 3) {
-			if (g_scene.tally[i].t != c)
-				g_scene.tally[i].t = c, g_scene.tally[i].n = 0;
-			g_scene.tally[i].n++;
-			break;
-		}
+	scene_tally(c, zone_items);
 	if (g_scene.world && c != g_scene.world)
 		return;
 	if (c != g_scene.rt) {

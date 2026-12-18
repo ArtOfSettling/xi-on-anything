@@ -368,13 +368,14 @@ SDL3 = os.environ.get('SDL3_DIR', r'C:\Dev\SDL3\SDL3-3.4.16')  # the SDL3 VC dev
 GFX_SOURCES = ['runtime\\portable\\gfx\\gfx_fx.c',
                'runtime\\portable\\gfx\\gfx_hlsl.c',
                'runtime\\portable\\gfx\\gfx_hlsl_shaders.c',
+               'runtime\\portable\\gfx\\gfx_pbr_pack.c',
                'runtime\\portable\\gfx\\gfx_d3d12.c']
 # Direct3D 11 (gfx_d3d11.c) beside Direct3D 12 in one host, for adapters
 # Direct3D 12 cannot use. --gfx picks one, and gfx_select.c falls back to the
 # other when the first fails.
 MULTI_SOURCES = ['runtime\\portable\\gfx\\gfx_d3d11.c',
                  'runtime\\portable\\gfx\\gfx_select.c']
-MULTI_CFLAGS = ['/DGFX_MULTI']
+MULTI_CFLAGS = ['/DGFX_MULTI', '/DXI_GFX_PBR_PACK']
 # gfx_rt.hlsl's entry points and their targets. Ray tracing (inline ray
 # queries, the heap read directly) needs shader model 6.6 and the Windows
 # SDK's dxc at build time. The other shaders are built at run time
@@ -687,7 +688,9 @@ def host64_headless(env):
 #   - host64's main renamed host_main for the app to call
 # The app's link against WindowsApp.lib alone checks which Win32 calls UWP
 # allows.
-UWP_CFLAGS = [f for f in CFLAGS64 if f != '/MT'] + ['/MD', '/DFFXI_UWP']
+UWP_CFLAGS = [f for f in CFLAGS64 if f != '/MT'] + [
+    '/MD', '/DFFXI_UWP', '/DXI_GFX_PBR_PACK'
+]
 
 
 def uwp_lib(env):
