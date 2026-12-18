@@ -4,6 +4,9 @@ Each mod is mods/<name>/ with a mod.json, its C sources in src/, and
 optionally a site finder (sites.py) and the sites it found (sites.json).
 See docs/mods.md.
 
+The host services' own sites are found the same way, by host/svc/sites.py
+into host/svc/sites.json.
+
 Shims, the Windows DLLs the host stands in for, are listed in
 runtime/portable/winapi/shims.json and in the mods' manifests. write()
 turns them into the lists LoadLibrary and the addons' ffi.load use.
@@ -15,7 +18,8 @@ source lists are the same for every target and game build.
 
   python3 tools/mods.py list            each mod, and whether this build
                                         has the sites it needs
-  python3 tools/mods.py sites [name]    run the mods' site finders on
+  python3 tools/mods.py sites [name]    run the mods' site finders (and
+                                        the services', named svc) on
                                         generated/FFXiMain.unpacked.dll and
                                         record the result in their
                                         sites.json
@@ -34,6 +38,7 @@ MODS = os.path.join(ROOT, 'mods')
 OUT = os.path.join(ROOT, 'generated', 'mods')
 IMAGE = os.path.join(ROOT, 'generated', 'FFXiMain.unpacked.dll')
 API = os.path.join(ROOT, 'generated', 'xi_mod.h')
+SVC = os.path.join(ROOT, 'host', 'svc')
 SHIMS = os.path.join(ROOT, 'runtime', 'portable', 'winapi', 'shims.json')
 GUEST_DLLS = os.path.join(ROOT, 'generated', 'xi_guest_dlls.inc')
 HOST_DLLS = os.path.join(ROOT, 'generated', 'xi_host_dlls.inc')
@@ -263,12 +268,19 @@ def write():
             os.remove(os.path.join(OUT, old))
 
 
+def finders():
+    """[(name, folder, needed sites or None)]: the services', then each
+    mod's."""
+    return [('svc', SVC, None)] + [(m.name, os.path.join(MODS, m.name),
+                                    m.sites) for m in manifests()]
+
+
 def sites(label):
-    """{section: {key: address}} for a game build, from every mod's
-    sites.json."""
+    """{section: {key: address}} for a game build, from the services' and
+    every mod's sites.json."""
     out = {}
-    for m in manifests():
-        path = os.path.join(MODS, m.name, 'sites.json')
+    for _, folder, _ in finders():
+        path = os.path.join(folder, 'sites.json')
         try:
             with open(path, encoding='utf-8') as f:
                 found = json.load(f).get('builds', {}).get(label, {})
@@ -320,24 +332,24 @@ class Image:
         return hits[0]
 
 
-def run_finder(m, image, label, dry_run):
-    path = os.path.join(MODS, m.name, 'sites.py')
-    spec = importlib.util.spec_from_file_location(f'mod_{m.name}_sites',
-                                                  path)
+def run_finder(name, folder, needs, image, label, dry_run):
+    """Runs one sites.py and records what it found in its sites.json."""
+    path = os.path.join(folder, 'sites.py')
+    spec = importlib.util.spec_from_file_location(f'mod_{name}_sites', path)
     finder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(finder)
     found = {sec: {k: v if isinstance(v, str) else f'0x{v:08x}'
                    for k, v in values.items()}
              for sec, values in finder.find(image).items()}
     got = {f'{sec}.{key}' for sec, values in found.items() for key in values}
-    extra = got - set(m.sites)
+    extra = got - set(needs) if needs is not None else set()
     if extra:
-        die(f'{m.name}: found {sorted(extra)}, which mod.json does not '
+        die(f'{name}: found {sorted(extra)}, which mod.json does not '
             'list in needs.sites')
-    print(json.dumps({m.name: found}, indent=2))
+    print(json.dumps({name: found}, indent=2))
     if dry_run:
         return
-    out = os.path.join(MODS, m.name, 'sites.json')
+    out = os.path.join(folder, 'sites.json')
     try:
         with open(out, encoding='utf-8') as f:
             table = json.load(f)
@@ -373,13 +385,14 @@ def main():
             state = 'missing ' + ', '.join(missing) if missing else 'ok'
             print(f'{m.name:16} {m.version:8} {state}')
         return
-    picked = [m for m in mods if not args.name or m.name == args.name]
+    picked = [f for f in finders() if not args.name or f[0] == args.name]
     if not picked:
-        die(f'no mod {args.name!r}' if args.name else 'no mods')
+        die(f'no mod {args.name!r}')
     image = Image(IMAGE)
-    for m in picked:
-        if os.path.isfile(os.path.join(MODS, m.name, 'sites.py')):
-            run_finder(m, image, build['build'], args.dry_run)
+    for name, folder, needs in picked:
+        if os.path.isfile(os.path.join(folder, 'sites.py')):
+            run_finder(name, folder, needs, image, build['build'],
+                       args.dry_run)
 
 
 if __name__ == '__main__':

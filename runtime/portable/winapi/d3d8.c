@@ -8838,8 +8838,30 @@ static void ui_mark(float x0, float x1, float y0, float y1)
 			g_ui_grid[g_ui_cur][y][x] = 1;
 }
 
+int d3d8_hide_cursor;
+int d3d8_hide_target_arrow;
+static int g_ui_mute;
+static int g_cursor_now, g_cursor_was;
+
+static void mute_set(const void *data)
+{
+	g_ui_mute = *(const int *)data;
+}
+
+void d3d8_mute_ui(int on)
+{
+	d3d8_host_call(mute_set, &on, sizeof(on));
+}
+
+int d3d8_cursor_shown(void)
+{
+	return g_cursor_now || g_cursor_was;
+}
+
 static void ui_present(void)
 {
+	g_cursor_was = g_cursor_now;
+	g_cursor_now = 0;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	ui_direct_present();
 #endif
@@ -10016,6 +10038,84 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 		gfx_prof_front(gfx_now_ns() - t0);
 }
 
+/* The box (x0, x1, y0, y1) of the first two floats of register r. */
+static int ui_reg_box(GfxDraw *d, int r, uint32_t first, uint32_t n,
+		      uint32_t up_data, uint32_t up_stride, float b[4])
+{
+	uint32_t base, stride, size;
+
+	if (up_data) {
+		base = up_data, stride = up_stride, size = 0xFFFFFFFFu;
+	} else {
+		uint32_t st = d->vs.el[r].stream;
+		Obj *o = cur_stream(st);
+
+		if (!o || !o->mem)
+			return 0;
+		base = o->mem, stride = g_dev.cur.stride[st], size = o->size;
+	}
+	b[0] = 1e30f;
+	b[1] = -1e30f;
+	b[2] = 1e30f;
+	b[3] = -1e30f;
+	for (uint32_t i = 0; i < n; ++i) {
+		uint32_t at = (first + i) * stride + (uint32_t)d->u.offset[r];
+
+		if (at > size - 8)
+			return 0;
+		float x = u2f(rd32(base + at)), y = u2f(rd32(base + at + 4));
+
+		b[0] = fminf(b[0], x);
+		b[1] = fmaxf(b[1], x);
+		b[2] = fminf(b[2], y);
+		b[3] = fmaxf(b[3], y);
+	}
+	return 1;
+}
+
+/*
+ * The cursor's frames on its sheet, learned from draws matched to the mouse.
+ * The game sometimes draws its cursor away from every point it was given, so
+ * while the cursor is hidden a frame seen before is hidden wherever it lands.
+ */
+#define CURSOR_FRAMES 16
+static struct {
+	const Obj *tex;
+	float uv[4];
+} g_cursor_frame[CURSOR_FRAMES];
+static int g_cursor_frames;
+
+static int ui_is_world_pointer(uint32_t first, uint32_t n, uint32_t up_data,
+			       uint32_t up_stride);
+
+static int cursor_frame(GfxDraw *d, uint32_t first, uint32_t n,
+			uint32_t up_data, uint32_t up_stride, int learn)
+{
+	const Obj *t = cur_tex(0);
+	float uv[4];
+	int i, k;
+
+	/* The target arrow shares the sheet and must stay. */
+	if (ui_is_world_pointer(first, n, up_data, up_stride) ||
+	    !d->vs.el[GFX_R_TEXCOORD0].used ||
+	    !ui_reg_box(d, GFX_R_TEXCOORD0, first, n, up_data, up_stride, uv))
+		return 0;
+	for (i = 0; i < g_cursor_frames; ++i) {
+		if (g_cursor_frame[i].tex != t)
+			continue;
+		for (k = 0; k < 4; ++k)
+			if (fabsf(g_cursor_frame[i].uv[k] - uv[k]) > 1e-3f)
+				break;
+		if (k == 4)
+			return 1;
+	}
+	if (learn && g_cursor_frames < CURSOR_FRAMES) {
+		g_cursor_frame[g_cursor_frames].tex = t;
+		memcpy(g_cursor_frame[g_cursor_frames++].uv, uv, sizeof(uv));
+	}
+	return 0;
+}
+
 /*
  * The game's cursor: a small screen-space draw (18 pixels in a 1280-wide menu)
  * from the cursor's 64x64 sheet, whose box holds a point where the game was
@@ -10023,47 +10123,39 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
  * sheet check matters. With the mouse outside the interface box, that point is
  * raw, and a menu glyph under it would otherwise be taken for the cursor.
  * Returns 0 for no cursor, 1 for one given raw (drawn where it is), 2 for one
- * given unsqueezed (squeezed like the interface).
+ * given unsqueezed (squeezed like the interface), 3 for a hidden cursor's
+ * frame drawn away from the mouse.
  */
 static int ui_is_cursor(GfxDraw *d, uint32_t first, uint32_t n,
 			uint32_t up_data, uint32_t up_stride)
 {
 	Obj *t = cur_tex(0);
-	if (!t || t->width > 64 || t->height > 64)
+	float b[4], W, H, fx, fy;
+
+	if (!t || t->width > 64 || t->height > 64 ||
+	    !ui_reg_box(d, GFX_R_POSITION, first, n, up_data, up_stride, b))
 		return 0;
-	uint32_t base, stride, size;
-	if (up_data)
-		base = up_data, stride = up_stride, size = 0xFFFFFFFFu;
-	else {
-		uint32_t st = d->vs.el[GFX_R_POSITION].stream;
-		Obj *b = cur_stream(st);
-		if (!b || !b->mem)
-			return 0;
-		base = b->mem, stride = g_dev.cur.stride[st], size = b->size;
-	}
-	float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f, W, H, fx, fy;
-	for (uint32_t i = 0; i < n; ++i) {
-		uint32_t at = (first + i) * stride +
-			      (uint32_t)d->u.offset[GFX_R_POSITION];
-		if (at > size - 8)
-			return 0;
-		float x = u2f(rd32(base + at)), y = u2f(rd32(base + at + 4));
-		lo = x < lo ? x : lo, hi = x > hi ? x : hi,
-		ylo = y < ylo ? y : ylo, yhi = y > yhi ? y : yhi;
-	}
 	ui_target_size(&W, &H);
 	float most = 48.0f * W / 1280.0f;
-	if (hi - lo > most || yhi - ylo > most)
+
+	if (b[1] - b[0] > most || b[3] - b[2] > most)
 		return 0;
 	for (int i = 0; i < USER32_MOUSE_GIVEN; ++i) {
 		int raw = user32_mouse_given(i, &fx, &fy);
+
 		if (raw < 0)
 			break;
 		float mx = fx * W, my = fy * H;
-		if (mx >= lo - 2.0f && mx <= hi + 2.0f && my >= ylo - 2.0f &&
-		    my <= yhi + 2.0f)
+
+		if (mx >= b[0] - 2.0f && mx <= b[1] + 2.0f &&
+		    my >= b[2] - 2.0f && my <= b[3] + 2.0f) {
+			cursor_frame(d, first, n, up_data, up_stride, 1);
 			return raw ? 1 : 2;
+		}
 	}
+	if (d3d8_hide_cursor && t->width == 64 && t->height == 64 &&
+	    cursor_frame(d, first, n, up_data, up_stride, 0))
+		return 3;
 	return 0;
 }
 
@@ -10578,7 +10670,8 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 		return; /* wholly outside the clip */
 	if (d->vs.rhw &&
 	    (g_dev.rt == g_dev.backbuffer || menu_target(cur_rt()))) {
-		if (g_ui_squeezed) {
+		if (g_ui_squeezed || d3d8_hide_cursor || g_ui_mute ||
+		    d3d8_hide_target_arrow) {
 			/*
 			 * The cursor is drawn where the mouse was given to the
 			 * game: squeezed when that position was unsqueezed
@@ -10587,13 +10680,22 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 			 */
 			int cursor = ui_is_cursor(d, first, nverts, up_data,
 						  up_stride);
-			if (!cursor && ui_is_world_pointer(first, nverts,
-							   up_data, up_stride))
-				; /* the target arrow: where the game put it */
-			else if (cursor != 1)
+
+			if (cursor)
+				g_cursor_now = 1;
+			if (cursor ? d3d8_hide_cursor : g_ui_mute)
+				return;
+			if (!cursor &&
+			    ui_is_world_pointer(first, nverts, up_data,
+						up_stride)) {
+				/* the target arrow: where the game put it */
+				if (d3d8_hide_target_arrow)
+					return;
+			} else if (g_ui_squeezed && cursor != 1) {
 				/* The cursor never marks the interface. */
 				ui_squeeze(d, first, nverts, up_data, up_stride,
 					   !cursor);
+			}
 		}
 		if (g_dev.rt == g_dev.backbuffer && !g_ui_composited) {
 			Obj *t0 = cur_tex(0);

@@ -6,7 +6,8 @@ cannot load code at run time (iOS, consoles, the web).
 
 Mods build on the host services in `host/svc/`: frame steps, settings,
 commands, chat, packets, input, overlay layers, drawing, panels (part of the
-interface in a box over the world) and game state. Lua addons are separate
+interface in a box over the world), the game's windows, claims and game
+state. Lua addons are separate
 (see [addons.md](addons.md)).
 
 ## A mod's folder
@@ -115,6 +116,24 @@ runs each mod's finder on the prepared build and records the result in its
 `sites.json`. The build merges these into the build's own sites, so mods add
 sites without editing `recomp/meta/builds.json`. `python3 tools/mods.py
 list` shows each mod and any site this build lacks.
+
+The services find their own sites the same way, in `host/svc/sites.py`
+(`python3 tools/mods.py sites svc`).
+
+## Replacing the game's interface
+
+A mod that draws its own interface in place of the game's uses:
+
+- **gameui** (`gameui.h`): hide the game's windows by name, or mute one so
+  it runs but nothing it draws shows. A hidden window keeps its logic and
+  takes keys, and the pointer passes through it. `FFXI_WINDOW_NAMES=1` logs
+  the names. `FFXI_HIDE_WINDOWS=compass,logwindo` hides some without a mod.
+- **draw layers** (`draw.h`): a draw step goes under everything the addons
+  draw, with their drawing, or over their windows (a pointer).
+- **claims** (`claims.h`): one owner for the cursor (the game's and the
+  system's hide) and the target arrow.
+- **input**: mouse events reach mods on the event bus (`events.h`), marked
+  blocked when an addon window took them.
 
 ## Shims
 

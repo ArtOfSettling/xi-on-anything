@@ -19,6 +19,11 @@ void user32_set_view(float x, float y, float w, float h);
 int user32_view_point(float *x, float *y);
 /* 0 while another app has the keyboard focus */
 int user32_focused(void);
+/*
+ * For an interface that draws its own pointer (host/svc/claims.h): while on,
+ * the system pointer hides over the game while it has the focus.
+ */
+void user32_hide_cursor(int on);
 /* The SDL_Window behind a guest HWND (for the graphics layer), or NULL. */
 void *user32_sdl_window(uint32_t hwnd);
 /* A window's client size (unchanged if hwnd is not ours); the desktop's mode. */

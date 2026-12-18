@@ -232,6 +232,6 @@ static void draw(uint32_t w, uint32_t h)
 int mod_timers(void)
 {
 	life_add(LIFE_FRAME, LIFE_ORDER_NORMAL, "timers", step);
-	draw_add("timers", draw);
+	draw_add("timers", DRAW_OVER, draw);
 	return xi_cmd_add("timers", command);
 }

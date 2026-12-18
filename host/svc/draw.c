@@ -13,6 +13,7 @@
 
 static struct {
 	const char *name;
+	int layer;
 	void (*fn)(uint32_t w, uint32_t h);
 } g_steps[STEPS_MAX];
 static int g_nsteps;
@@ -23,22 +24,31 @@ static struct {
 } g_images[IMAGES_MAX];
 static int g_nimages;
 
-int draw_add(const char *name, void (*fn)(uint32_t w, uint32_t h))
+int draw_add(const char *name, int layer, void (*fn)(uint32_t w, uint32_t h))
 {
 	for (int i = 0; i < g_nsteps; ++i)
 		if (g_steps[i].fn == fn)
 			return 0;
-	if (g_nsteps == STEPS_MAX)
+	if (g_nsteps == STEPS_MAX || layer < DRAW_UNDER || layer > DRAW_TOP)
 		return -1;
 	g_steps[g_nsteps].name = name;
+	g_steps[g_nsteps].layer = layer;
 	g_steps[g_nsteps++].fn = fn;
 	return 0;
 }
 
+void draw_layer(int layer)
+{
+	xi_gui_d3d_layer(layer);
+}
+
 void draw_run(uint32_t w, uint32_t h)
 {
-	for (int i = 0; i < g_nsteps; ++i)
+	for (int i = 0; i < g_nsteps; ++i) {
+		xi_gui_d3d_layer(g_steps[i].layer);
 		g_steps[i].fn(w, h);
+	}
+	xi_gui_d3d_layer(DRAW_OVER);
 }
 
 static void quad(uint32_t tex, float x0, float y0, float x1, float y1,
