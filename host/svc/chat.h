@@ -25,13 +25,6 @@ size_t xi_game_line_len(const char *line);
  */
 int xi_chat_game_lines(void);
 
-/*
- * Who decides what a typed line is: returns 1 if it was a command and is
- * handled. The addon host routes lines through its aliases and host
- * commands. Without a router, each line is a "command" event (events.h).
- * NULL puts that back.
- */
-void xi_chat_set_router(int (*route)(const char *line, int mode, int injected));
 /* Installs the chat hooks. Call once, before the game starts. */
 void xi_chat_init(void);
 /* Runs the chat lines and commands queued for the game. Each frame. */

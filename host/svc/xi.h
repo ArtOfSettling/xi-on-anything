@@ -72,9 +72,29 @@ const char *xi_game_dir(void);
  * Turns a Windows-style or host path from an addon into a host path. It
  * fixes slashes, maps the Ashita and Windower install prefixes, and looks
  * up without case each component that doesn't exist as written. Writes
- * out and returns it. Only in builds with the addon host.
+ * out and returns it.
  */
 char *xi_host_path(const char *in, char *out, size_t n);
+/*
+ * Where xi_host_path sends C:\Windows\Fonts\<file>: fn writes a font of
+ * this system's and returns 1, or returns 0. The addon host's overlay sets it.
+ */
+void xi_paths_font_map(int (*fn)(const char *file, char *out, size_t n));
+
+/* Which API an addon or script is written for. */
+enum {
+	XI_KIND_XI, /* ours: xi.* */
+	XI_KIND_ASHITA, /* Ashita v4 */
+	XI_KIND_WINDOWER, /* Windower 4 */
+	XI_KINDS,
+};
+/* "xi", "ashita", "windower" */
+extern const char *const xi_kind_name[XI_KINDS];
+/*
+ * <data dir>/<kind>/ (ashita/, windower/, xi/), with a trailing '/'. Each
+ * follows that ecosystem's install layout.
+ */
+const char *xi_kind_root(int kind);
 
 /* --- the game ------------------------------------------------------------- */
 

@@ -1444,6 +1444,7 @@ extern "C" void xi_gui_init(void)
 	ImGui::StyleColorsDark();
 	g_default_font = add_ashita_fonts(io.Fonts);
 	overlay_add(OVERLAY_ORDER_ADDONS, "addons", overlay);
+	xi_paths_font_map(xi_gui_windows_font);
 }
 
 static void ensure_up(void)

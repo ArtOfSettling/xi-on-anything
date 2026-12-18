@@ -27,6 +27,7 @@
 #include "gwin.h"
 #include "plat.h"
 #include "chat.h"
+#include "cmd.h"
 #include "events.h"
 #include "sites.h"
 #include "xi.h"
@@ -47,35 +48,6 @@ static size_t guest_str(uint32_t a, char *out, size_t n)
 	}
 	out[i] = 0;
 	return i;
-}
-
-/* --- commands ------------------------------------------------------------ */
-
-/* Without a router, a line is a "command" event for the bus's clients. */
-static int raise_command(const char *line, int mode, int injected)
-{
-	struct xi_event e;
-
-	while (*line == ' ' || *line == '\t')
-		++line;
-	if (!*line)
-		return 0;
-	memset(&e, 0, sizeof(e));
-	e.name = "command";
-	e.mode = mode;
-	e.injected = injected;
-	e.data = (const uint8_t *)line, e.size = strlen(line);
-	xi_raise(&e);
-	return e.blocked || e.handled;
-}
-
-static int (*g_router)(const char *line, int mode,
-		       int injected) = raise_command;
-
-void xi_chat_set_router(int (*route)(const char *line, int mode,
-				     int injected))
-{
-	g_router = route ? route : raise_command;
 }
 
 /* --- the command line ----------------------------------------------------- */
@@ -151,7 +123,7 @@ static void wrap_parse_input(Guest *g)
 	 * (host64.c, after GameStart returns), as Ashita's do when the client
 	 * exits.
 	 */
-	if (g_router(line, mode, injected)) {
+	if (xi_command(line, mode, injected)) {
 		rt_return(g, 0, 0);
 		return;
 	}
@@ -276,7 +248,7 @@ static void game_write(int mode, const char *text)
 static void game_run(int mode, const char *line, int raw)
 {
 	if (xi_headless) {
-		if (raw || !g_router(line, mode, 1))
+		if (raw || !xi_command(line, mode, 1))
 			printf("[game] %.*s\n", (int)xi_game_line_len(line),
 			       line);
 		fflush(stdout);

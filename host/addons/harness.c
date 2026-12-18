@@ -363,6 +363,7 @@ static void harness_frame(void)
 {
 	xi_patch_watch();
 	xi_chat_frame();
+	xi_cmd_frame();
 	addons_frame();
 }
 
