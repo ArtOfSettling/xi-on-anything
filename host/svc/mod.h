@@ -14,6 +14,7 @@
 #include "chat.h"
 #include "cmd.h"
 #include "config.h"
+#include "draw.h"
 #include "events.h"
 #include "game.h"
 #include "keys.h"

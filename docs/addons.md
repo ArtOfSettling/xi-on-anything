@@ -27,8 +27,9 @@ windows, text and images over the game's frame.
   Skip the `injected=true` copies, or put the addon's line after LuAshitacast's.
 - Addons that patch the game's code (instantchat, macrofix, fastswap and the like) work through
   translated variants of the patched functions, chosen while the addon's bytes are in place.
-- **Native plugins** (Ashita and Windower DLLs) don't run: they're 32-bit Windows code. Addons that
-  need one (Windower's Timers-based ones, for example) won't either.
+- **Native plugins** (Ashita and Windower DLLs) don't run: they're 32-bit Windows code. Some have
+  native ports as mods ([mods.md](mods.md)): Windower's Timers is `mods/timers`, so addons that
+  send `timers create` and `timers delete` work.
 - **Which addon makes the game stutter**: `/addon prof` lists the addons by the time they take per
   second of play (`/addon prof <name>` for one addon's events, `/addon prof reset` to start
   counting again). Frames that come late are logged in `host64.log` with the addons' share of them.

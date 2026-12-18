@@ -46,9 +46,6 @@ void panel_input(struct panel_input *in);
  */
 void panel_close_key(const char *key, int (*open)(void));
 
-/* A clock, in nanoseconds. */
-uint64_t panel_now_ns(void);
-
 #ifdef __cplusplus
 }
 #endif

@@ -445,6 +445,8 @@ HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\
              'host\\svc\\packets.c', 'host\\svc\\patch.c', 'host\\svc\\game.c',
              'host\\svc\\res.c', 'host\\svc\\keys.c',
              'host\\svc\\overlay.c', 'host\\svc\\cmd.c', 'host\\svc\\panel.c',
+             'host\\svc\\clock.c',
+             'host\\svc\\draw.c',
              'host\\svc\\mods.c', 'host\\mod_list.c',
              'generated\\mods\\mods_table.c'] + mods.sources('\\')
 HOST_SOURCES = HOST_BASE + GFX_SOURCES

@@ -5,9 +5,9 @@ client at build time, so it runs on every platform, including the ones that
 cannot load code at run time (iOS, consoles, the web).
 
 Mods build on the host services in `host/svc/`: frame steps, settings,
-commands, chat, packets, input, overlay layers, panels (part of the
-interface in a box over the world) and game state. Lua addons are separate (see
-[addons.md](addons.md)).
+commands, chat, packets, input, overlay layers, drawing, panels (part of the
+interface in a box over the world) and game state. Lua addons are separate
+(see [addons.md](addons.md)).
 
 ## A mod's folder
 

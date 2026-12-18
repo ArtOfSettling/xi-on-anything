@@ -27,7 +27,7 @@ host/                host64.c: the 64-bit game host; frame, scene, modern (Confi
   ui/                datui (the game's own windows, drawn by us), uidraw, ui_art, vicons
   signin/            the sign-in screen, lsb_login.c (the LandSandBoat sign-in), keychain
   svc/               the host services mods and addons build on: frame steps, settings, chat,
-                     packets, input, overlay layers, panels, game state, and the mods' table
+                     packets, input, overlay layers, drawing, panels, game state, and the mods' table
                      (mods.c)
   addons/            Ashita and Windower addons: the native side and lua/
 mods/                native mods, one folder each, linked into the client (docs/mods.md)

@@ -241,7 +241,7 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'host/svc/patch.c', 'host/svc/game.c',
                 'host/svc/res.c', 'host/svc/keys.c',
                 'host/svc/overlay.c', 'host/svc/cmd.c', 'host/svc/mods.c',
-                'host/svc/panel.c',
+                'host/svc/panel.c', 'host/svc/clock.c', 'host/svc/draw.c',
                 'host/mod_list.c', 'generated/mods/mods_table.c'
                 ] + build.mods.sources() + GFX_SOURCES
 # the addon host (host/addons/, docs/addons.md): C, C++ (ImGui) and its embedded Lua

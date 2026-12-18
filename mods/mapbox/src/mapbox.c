@@ -469,7 +469,7 @@ static void mouse(uint32_t self, const struct box *b)
 
 static int shown(void)
 {
-	return g_mb.on && panel_now_ns() < g_mb.shown_until;
+	return g_mb.on && life_now_ns() < g_mb.shown_until;
 }
 
 /*
@@ -518,7 +518,7 @@ static void wrap_image(Guest *g)
 		rt_orig_map_image(g);
 		return;
 	}
-	opened = panel_now_ns() >= g_mb.shown_until;
+	opened = life_now_ns() >= g_mb.shown_until;
 	reapply(self);
 	cursor_limits(self, &b);
 	if (opened && !g_mb.hinted) {
@@ -541,7 +541,7 @@ static void wrap_image(Guest *g)
 	finish_glide(self);
 	let_walk();
 	track(self);
-	g_mb.shown_until = panel_now_ns() + SHOWN_NS;
+	g_mb.shown_until = life_now_ns() + SHOWN_NS;
 	panel_mouse_box(b.x / b.aw, b.y / b.ah, (b.x + b.w) / b.aw,
 			(b.y + b.h) / b.ah);
 	panel_clip(b.x, b.y, b.x + b.w, b.y + b.h);

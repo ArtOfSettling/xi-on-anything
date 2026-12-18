@@ -34,6 +34,7 @@
 
 #include "build.h"
 #include "host.h"
+#include "../svc/draw.h"
 #include "addons.h"
 #include "gui_lua.h"
 #include "../../runtime/portable/winapi/d3d8.h"
@@ -1200,6 +1201,7 @@ void addons_frame(void)
 	if (w && h) {
 		xi_gui_begin(w, h);
 		xi_frame_draw("present");
+		draw_run(w, h);
 		xi_gui_gamepad();
 		xi_gui_end();
 		xi_frame_draw("postrender");

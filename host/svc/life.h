@@ -9,6 +9,8 @@
 #ifndef XI_SVC_LIFE_H
 #define XI_SVC_LIFE_H
 
+#include <stdint.h>
+
 enum life_phase {
 	LIFE_SETUP, /* once, after the host's own setup, before the game */
 	LIFE_FRAME, /* every frame, at present, before frame pacing */
@@ -39,6 +41,9 @@ enum {
 int life_add(enum life_phase phase, int order, const char *name, life_fn fn);
 void life_remove(enum life_phase phase, life_fn fn);
 void life_run(enum life_phase phase);
+
+/* A clock, in nanoseconds (clock.c, not in the service tests). */
+uint64_t life_now_ns(void);
 
 /* The phase's handlers, in run order, for Config pages and logs. */
 int life_count(enum life_phase phase);
