@@ -239,7 +239,8 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'host/svc/config.c', 'host/svc/svc.c', 'host/svc/guest.c',
                 'host/svc/events.c', 'host/svc/chat.c', 'host/svc/packets.c',
                 'host/svc/patch.c', 'host/svc/game.c',
-                'host/svc/res.c', 'host/svc/keys.c'] + GFX_SOURCES
+                'host/svc/res.c', 'host/svc/keys.c',
+                'host/svc/overlay.c'] + GFX_SOURCES
 # the addon host (host/addons/, docs/addons.md): C, C++ (ImGui) and its embedded Lua
 ADDON_SOURCES = sorted('host/addons/' + f for f in os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'host', 'addons'))
                        if f.endswith('.c') or f.endswith('.cpp')) + ['generated/addons_lua.c']
@@ -697,7 +698,7 @@ def svctest():
     os.makedirs(os.path.join(ROOT, 'build', 'svc_test'), exist_ok=True)
     run(CC + CFLAGS + ['-o', 'build/svc_test/svc_test',
                        'tests/svc/svc_test.c', 'host/svc/life.c',
-                       'host/svc/config.c'])
+                       'host/svc/config.c', 'host/svc/overlay.c'])
     run(['build/svc_test/svc_test', 'build/svc_test'])
 
 

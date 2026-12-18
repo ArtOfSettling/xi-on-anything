@@ -13,9 +13,9 @@
  * (the game's) pixels.
  *
  * Each frame, addons_frame (the Present hook) runs xi_gui_begin, the addons'
- * drawing events, then xi_gui_end. Then d3d8's overlay hook, just before the
- * frame goes out, draws text objects and primitives in creation order, then
- * ImGui's draw data.
+ * drawing events, then xi_gui_end. Then the overlay's "addons" layer
+ * (svc/overlay.h), just before the frame goes out, draws text objects and
+ * primitives in creation order, then ImGui's draw data.
  *
  * Texture ids, both ImTextureID and the ids Lua sees, are small 32-bit numbers.
  * Ashita addons pass a texture as `tonumber(ffi.cast('uint32_t', tex))`, so an
@@ -41,6 +41,7 @@ extern "C" {
 #include "host.h"
 #include "d3d_ffi.h"
 #include "../modern.h"
+#include "../svc/overlay.h"
 #include "plat.h"
 }
 
@@ -1442,7 +1443,7 @@ extern "C" void xi_gui_init(void)
 	io.ConfigErrorRecoveryEnableTooltip = false;
 	ImGui::StyleColorsDark();
 	g_default_font = add_ashita_fonts(io.Fonts);
-	d3d8_set_overlay(overlay);
+	overlay_add(OVERLAY_ORDER_ADDONS, "addons", overlay);
 }
 
 static void ensure_up(void)

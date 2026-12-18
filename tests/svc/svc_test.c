@@ -1,10 +1,14 @@
-/* The host services (host/svc): life's order and config's sections. */
+/*
+ * The host services (host/svc): life's order, the overlay's layers and
+ * config's sections.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../../host/svc/config.h"
 #include "../../host/svc/life.h"
+#include "../../host/svc/overlay.h"
 
 static char g_ran[16];
 
@@ -78,6 +82,57 @@ static void life_tests(void)
 	run("da", "removed by a handler");
 }
 
+/* d3d8's overlay slot, as overlay.c sets it. */
+static void (*g_slot)(struct GfxTex *bb, uint32_t w, uint32_t h);
+
+void d3d8_set_overlay(void (*fn)(struct GfxTex *bb, uint32_t w, uint32_t h))
+{
+	g_slot = fn;
+}
+
+static void la(struct GfxTex *bb, uint32_t w, uint32_t h)
+{
+	(void)bb;
+	(void)w;
+	(void)h;
+	mark('a');
+}
+
+static void lb(struct GfxTex *bb, uint32_t w, uint32_t h)
+{
+	(void)bb;
+	(void)w;
+	(void)h;
+	mark('b');
+}
+
+static void draw(const char *want, const char *what)
+{
+	g_ran[0] = 0;
+	if (g_slot)
+		g_slot(NULL, 640, 480);
+	if (strcmp(g_ran, want)) {
+		fprintf(stderr, "svc_test: %s: drew %s, want %s\n", what, g_ran,
+			want);
+		g_fail = 1;
+	}
+}
+
+static void overlay_tests(void)
+{
+	need(!g_slot, "no layers, no hook");
+	overlay_add(OVERLAY_ORDER_OVER, "b", lb);
+	overlay_add(OVERLAY_ORDER_ADDONS, "a", la);
+	overlay_add(OVERLAY_ORDER_ADDONS, "a again", la);
+	draw("ab", "layers in order");
+	need(overlay_count() == 2 && !strcmp(overlay_name(1), "b"),
+	     "layer names in order");
+	overlay_remove(la);
+	draw("b", "layer removed");
+	overlay_remove(lb);
+	need(!g_slot, "last layer gone, hook gone");
+}
+
 static void config_tests(const char *dir)
 {
 	char path[1100], line[256];
@@ -115,6 +170,7 @@ static void config_tests(const char *dir)
 int main(int argc, char **argv)
 {
 	life_tests();
+	overlay_tests();
 	config_tests(argc > 1 ? argv[1] : ".");
 	puts(g_fail ? "svc_test: FAIL" : "svc_test: ok");
 	return g_fail;
