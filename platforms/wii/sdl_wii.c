@@ -1313,6 +1313,23 @@ SDL_GamepadType SDL_GetGamepadTypeForID(SDL_JoystickID id)
 	(void)id;
 	return SDL_GAMEPAD_TYPE_STANDARD;
 }
+/* No virtual pads here: FFXI_TEST_PAD is a desktop test aid. */
+SDL_JoystickID SDL_AttachVirtualJoystick(const SDL_VirtualJoystickDesc *d)
+{
+	(void)d;
+	return 0;
+}
+bool SDL_SetJoystickVirtualAxis(SDL_Joystick *j, int axis, Sint16 value)
+{
+	(void)j;
+	(void)axis;
+	(void)value;
+	return false;
+}
+const char *SDL_getenv(const char *name)
+{
+	return getenv(name);
+}
 bool SDL_GetGamepadButton(SDL_Gamepad *p, SDL_GamepadButton b)
 {
 	if (!p || b < 0 || b >= 32)

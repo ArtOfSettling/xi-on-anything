@@ -9,6 +9,7 @@
 
 #include "../svc/chat.h"
 #include "../svc/events.h"
+#include "../svc/keys.h"
 #include "../svc/packets.h"
 #include "../svc/xi.h"
 
@@ -127,15 +128,6 @@ const char *xi_kind_root(int kind);
 
 /* Raises a drawing event with no data (present, postrender). */
 void xi_frame_draw(const char *name);
-/*
- * xi_ui_scale is the size of the addons' pixel in back buffer pixels
- * (Config > Interface > Addons, modern_addon_scale). xi_ui_size is the
- * screen in addon pixels: the back buffer's size over the scale. Addons
- * draw, place and get the mouse in these units. The overlay scales them
- * up as it draws (gui.cpp).
- */
-float xi_ui_scale(void);
-void xi_ui_size(uint32_t *w, uint32_t *h);
 /* The Lua host's side of the event bus (svc/events.h): one kind, or -1. */
 void xi_lua_raise(struct xi_event *e, int kind);
 int xi_lua_listens(const char *name);
@@ -207,36 +199,6 @@ void xi_cmd_frame(void);
 void xi_manage_frame(void);
 /* Aliases: /alias add /foo /bar. */
 void xi_alias_set(const char *name, const char *expansion);
-
-/* --- input (input.c) ------------------------------------------------------ */
-
-void xi_input_init(void);
-/*
- * Binds in Ashita's /bind or Windower's bind syntax, with key text like
- * "^!f1". Returns 1 if parsed.
- */
-int xi_bind(const char *key, const char *command, int down_too);
-int xi_unbind(const char *key);
-void xi_bind_list(void);
-/* DIK key state as the game last read it. */
-int xi_key_down(uint32_t dik);
-/*
- * The DIK code of a key name as binds take it ("enter", "numpad5", "f1",
- * or "0x1C" for a DIK code). -1 if unknown.
- */
-int xi_key_code(const char *name);
-/*
- * Presses (down 1) or releases a key for the game, as the keyboard would,
- * whether or not the window has focus.
- */
-void xi_key_inject(uint32_t dik, int down);
-/*
- * Presses or releases a test gamepad button: a b x y lb rb lt rt back
- * start guide ls rs up down left right. The pad is an SDL virtual Xbox
- * pad, attached on first use, or at start with FFXI_TEST_PAD set. Returns
- * 0 for no such button.
- */
-int xi_pad_inject(const char *name, int down);
 
 /* --- the overlay (gui.cpp) ------------------------------------------------ */
 
