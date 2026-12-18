@@ -19,7 +19,7 @@
  * ImGui's frames.
  */
 #include "gui_lua.h"
-#include "xi.h" // xi_host_path
+#include "../svc/xi.h" // xi_host_path
 
 extern "C" {
 #include "lauxlib.h"

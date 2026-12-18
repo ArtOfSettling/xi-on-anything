@@ -34,7 +34,7 @@
 #include "host.h"
 #include "../frame.h"
 #include "../modern.h"
-#include "res.h"
+#include "../svc/res.h"
 #include "plat.h"
 
 #include "lauxlib.h"
@@ -109,7 +109,8 @@ static void push_addr(lua_State *L, uint32_t guest)
 static void code_write(lua_State *L, uint32_t a, const void *src, uint32_t n)
 {
 	Addon *ad = addon_of(L);
-	xi_code_patch(ad, a, (const uint8_t *)src, n);
+
+	xi_code_patch(ad ? ad->name : "?", a, (const uint8_t *)src, n);
 	xi_fps_write(a, (const uint8_t *)src, n);
 }
 
@@ -947,7 +948,7 @@ static int a_send(lua_State *L)
 	const char *to = luaL_optstring(L, 1, "");
 	size_t n;
 	const char *s = luaL_checklstring(L, 2, &n);
-	XiEvent e;
+	struct xi_event e;
 	memset(&e, 0, sizeof e);
 	e.name = "message";
 	e.data = (const uint8_t *)s, e.size = n;

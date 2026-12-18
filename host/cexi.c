@@ -78,7 +78,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "addons/addons.h"
+#include "svc/packets.h"
 #include "build.h"
 #include "cexi.h"
 #include "gthread.h"
@@ -786,7 +786,7 @@ static int setup_slots(const char *game)
 	rt_hook_cexi_ws_bank = ws_bank;
 	rt_hook_cexi_ws_join = ws_join;
 	rt_hook_cexi_file_tables = file_tables;
-	addons_packet_tap(packet_in);
+	xi_packet_tap(packet_in);
 	g_slots = 1;
 	return 1;
 }
@@ -809,7 +809,7 @@ void cexi_frame(void)
 				     1 /* version */,
 				     CEILING & 0xFF,
 				     CEILING >> 8 };
-		addons_packet_send(hello, sizeof hello);
+		xi_packet_send(hello, sizeof(hello));
 	}
 	/* the menu order; the hooks are on mov [global],eax */
 	sync_order(&g_spells, rd32(FFXI_HOOK_CEXI_SPELL_LIST + 1));

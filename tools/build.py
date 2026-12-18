@@ -435,7 +435,10 @@ HOST_BASE = ['runtime\\portable\\winapi\\user32.c', 'runtime\\portable\\winapi\\
              'host\\kzpose_trace.c', 'host\\calclight.c', 'host\\envfast.c',
              'host\\mathfast.c', 'host\\ftol.c', 'host\\uifast.c',
              'host\\uipkt.c', 'host\\kzdraw.c',
-             'host\\svc\\life.c', 'host\\svc\\config.c']
+             'host\\svc\\life.c', 'host\\svc\\config.c', 'host\\svc\\svc.c',
+             'host\\svc\\guest.c', 'host\\svc\\events.c', 'host\\svc\\chat.c',
+             'host\\svc\\packets.c', 'host\\svc\\patch.c', 'host\\svc\\game.c',
+             'host\\svc\\res.c']
 HOST_SOURCES = HOST_BASE + GFX_SOURCES
 # mbedtls: the LandSandBoat sign-in's TLS when SChannel has no TLS 1.3
 # (host/signin/lsb_login.c), built from its manifest (tools/vendor.py)

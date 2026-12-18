@@ -55,7 +55,8 @@
 #include <string.h>
 
 #include "addons/addons.h"
-#include "addons/game.h"
+#include "svc/game.h"
+#include "svc/packets.h"
 #include "build.h"
 #include "frametrace.h"
 #include "gfx.h"
@@ -1331,7 +1332,7 @@ static void sim_setup(void)
 	}
 	frame_sim.fps = (unsigned int)fps;
 #if HAVE_FRAME
-	addons_packet_tap(sim_zone);
+	xi_packet_tap(sim_zone);
 #endif
 	rt_log("[recomp] simulation: %g x, %ld frames per game second\n", rate,
 	       fps);
