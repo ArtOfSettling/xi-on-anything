@@ -138,12 +138,14 @@ static int g_injecting; /* parse_input's line is one the host runs (queued) */
 static int g_raw; /* ... and has passed the host and addons: to the game */
 
 #if defined(FFXI_WRAP_PARSE_INPUT)
+static void wrap_parse_input(struct Guest *g);
+
 static void game_parse_input(Guest *g, uint32_t text, const char *line)
 {
 	size_t n = xi_game_line_len(line);
 	if (line[n])
 		wr8(text + (uint32_t)n, 0);
-	rt_orig_parse_input(g);
+	RT_NEXT(parse_input, wrap_parse_input, g);
 }
 
 static void wrap_parse_input(Guest *g)
@@ -400,7 +402,7 @@ static void wrap_write_line(Guest *g)
 		rt_return(g, 0, 0);
 		return;
 	case LINE_AS_IS:
-		rt_orig_write_line(g);
+		RT_NEXT(write_line, wrap_write_line, g);
 		return;
 	}
 	wr32(g->esp + 4, (uint32_t)mode_mod);
@@ -422,7 +424,7 @@ static void wrap_chat_add(Guest *g)
 {
 	uint32_t text = rt_arg(g, 0), block = rt_arg(g, 1);
 	if (!chat_add_hooked() || !block || !xi_mapped(block, 1)) {
-		rt_orig_chat_add(g);
+		RT_NEXT(chat_add, wrap_chat_add, g);
 		return;
 	}
 	int mode = rd8(block), mode_mod = mode;
@@ -434,7 +436,7 @@ static void wrap_chat_add(Guest *g)
 			0x14); /* as the method's own exits for a line it drops */
 		return;
 	case LINE_AS_IS:
-		rt_orig_chat_add(g);
+		RT_NEXT(chat_add, wrap_chat_add, g);
 		return;
 	}
 	/*
@@ -443,7 +445,8 @@ static void wrap_chat_add(Guest *g)
 	 */
 	wr32(g->esp + 4, buf);
 	wr8(block, (uint8_t)mode_mod);
-	rt_orig_chat_add(g); /* thiscall: it pops its arguments */
+	RT_NEXT(chat_add, wrap_chat_add,
+		g); /* thiscall: it pops its arguments */
 	wr8(block, (uint8_t)mode);
 	gheap_free(buf);
 }
@@ -793,7 +796,8 @@ static void wrap_packet_decrypt(Guest *g)
 		       (unsigned long long)thread);
 	}
 	uint32_t out = rt_arg(g, 0), capacity = rt_arg(g, 1);
-	rt_orig_packet_decrypt(g);
+
+	RT_NEXT(packet_decrypt, wrap_packet_decrypt, g);
 	int32_t n = (int32_t)g->eax;
 	if (n <= 0x1C || (uint32_t)n > capacity || !xi_mapped(out, (uint32_t)n))
 		return;
@@ -819,7 +823,7 @@ static void wrap_packet_encrypt(Guest *g)
 		if (size >= 0x1C && size <= sizeof g_pbuf[1] &&
 		    xi_mapped(in, size))
 			record_last(1, GUEST_PTR(in), size);
-		rt_orig_packet_encrypt(g);
+		RT_NEXT(packet_encrypt, wrap_packet_encrypt, g);
 		return;
 	}
 	/*
@@ -828,14 +832,14 @@ static void wrap_packet_encrypt(Guest *g)
 	 */
 	uint32_t buf = guest_scratch(1, 0x2000);
 	if (!buf) {
-		rt_orig_packet_encrypt(g);
+		RT_NEXT(packet_encrypt, wrap_packet_encrypt, g);
 		return;
 	}
 	size_t w = process(1, GUEST_PTR(in), size, g_pbuf[1], 0x2000);
 	memcpy(GUEST_PTR(buf), g_pbuf[1], w);
 	wr32(g->esp + 4 + 12, buf);
 	wr32(g->esp + 4 + 16, (uint32_t)w);
-	rt_orig_packet_encrypt(g);
+	RT_NEXT(packet_encrypt, wrap_packet_encrypt, g);
 	wr32(g->esp + 12, in);
 	wr32(g->esp + 16, size);
 }
@@ -846,8 +850,8 @@ void addons_packet_tap(void (*fn)(const uint8_t *p, size_t n))
 	if (g_ntaps < sizeof g_taps / sizeof g_taps[0])
 		g_taps[g_ntaps++] = fn;
 #if defined(FFXI_WRAP_PACKET_DECRYPT) && defined(FFXI_WRAP_PACKET_ENCRYPT)
-	rt_wrap_packet_decrypt = wrap_packet_decrypt;
-	rt_wrap_packet_encrypt = wrap_packet_encrypt;
+	RT_WRAP(packet_decrypt, RT_ORDER_NORMAL, wrap_packet_decrypt);
+	RT_WRAP(packet_encrypt, RT_ORDER_NORMAL, wrap_packet_encrypt);
 #endif
 }
 
@@ -861,19 +865,19 @@ void addons_packet_send(const uint8_t *p, size_t n)
 void xi_hooks_init(void)
 {
 #if defined(FFXI_WRAP_PARSE_INPUT)
-	rt_wrap_parse_input = wrap_parse_input;
+	RT_WRAP(parse_input, RT_ORDER_NORMAL, wrap_parse_input);
 #endif
 #if defined(FFXI_WRAP_WRITE_LINE)
-	rt_wrap_write_line = wrap_write_line;
+	RT_WRAP(write_line, RT_ORDER_NORMAL, wrap_write_line);
 #endif
 #if defined(FFXI_WRAP_CHAT_ADD)
-	rt_wrap_chat_add = wrap_chat_add;
+	RT_WRAP(chat_add, RT_ORDER_NORMAL, wrap_chat_add);
 #endif
 #if defined(FFXI_WRAP_PACKET_DECRYPT)
-	rt_wrap_packet_decrypt = wrap_packet_decrypt;
+	RT_WRAP(packet_decrypt, RT_ORDER_NORMAL, wrap_packet_decrypt);
 #endif
 #if defined(FFXI_WRAP_PACKET_ENCRYPT)
-	rt_wrap_packet_encrypt = wrap_packet_encrypt;
+	RT_WRAP(packet_encrypt, RT_ORDER_NORMAL, wrap_packet_encrypt);
 #endif
 #if !defined(FFXI_WRAP_PARSE_INPUT) || !defined(FFXI_WRAP_WRITE_LINE) ||      \
 	!defined(FFXI_WRAP_CHAT_ADD) || !defined(FFXI_WRAP_PACKET_DECRYPT) || \

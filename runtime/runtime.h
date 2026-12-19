@@ -113,3 +113,41 @@ static inline void rt_return(Guest *g, uint32_t value, unsigned argbytes)
 	g->eax = value;
 	g->esp += 4 + argbytes;
 }
+
+/*
+ * Hook registry: many handlers on one wrap or hook slot (recomp.py --wraps
+ * and --hooks). The registry owns the slots, so set them only through these
+ * calls. Lower order runs first. Equal orders run in the order they were
+ * added. Adding a handler that is already there does nothing.
+ *
+ * A wrap handler runs the rest of its chain, and then the game's function,
+ * with RT_NEXT. It skips them by returning for the function (rt_return).
+ * rt_orig_<name> runs only the game's function.
+ *
+ * Every handler on a hook site runs, in order.
+ *
+ * Change handlers on the guest thread, or before the game starts.
+ */
+enum {
+	RT_ORDER_FIRST = -100,
+	RT_ORDER_EARLY = -10,
+	RT_ORDER_NORMAL = 0,
+	RT_ORDER_LATE = 10,
+};
+
+int rt_wrap_add(GuestFn *slot, int order, GuestFn fn);
+void rt_wrap_remove(GuestFn *slot, GuestFn fn);
+void rt_wrap_next(GuestFn *slot, GuestFn orig, GuestFn self, Guest *g);
+int rt_hook_add(GuestFn *slot, int order, GuestFn fn);
+void rt_hook_remove(GuestFn *slot, GuestFn fn);
+
+#define RT_WRAP(name, order, fn) rt_wrap_add(&rt_wrap_##name, order, fn)
+#define RT_UNWRAP(name, fn) rt_wrap_remove(&rt_wrap_##name, fn)
+#define RT_WRAP_IF(name, on, order, fn) \
+	((on) ? RT_WRAP(name, order, fn) : (RT_UNWRAP(name, fn), 0))
+#define RT_NEXT(name, self, g) \
+	rt_wrap_next(&rt_wrap_##name, rt_orig_##name, self, g)
+#define RT_HOOK(name, order, fn) rt_hook_add(&rt_hook_##name, order, fn)
+#define RT_UNHOOK(name, fn) rt_hook_remove(&rt_hook_##name, fn)
+#define RT_HOOK_IF(name, on, order, fn) \
+	((on) ? RT_HOOK(name, order, fn) : (RT_UNHOOK(name, fn), 0))

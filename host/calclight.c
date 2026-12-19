@@ -763,7 +763,7 @@ static void wrap(Guest *g)
 		g_bad = !check();
 	}
 	if (g_bad) {
-		rt_orig_calc_light(g);
+		RT_NEXT(calc_light, wrap, g);
 		return;
 	}
 	g_st.calls++;
@@ -775,7 +775,7 @@ static void wrap(Guest *g)
 
 static void install(void)
 {
-	rt_wrap_calc_light = g_on || g_dry ? wrap : NULL;
+	RT_WRAP_IF(calc_light, g_on || g_dry, RT_ORDER_NORMAL, wrap);
 }
 
 void calclight_setup(void)

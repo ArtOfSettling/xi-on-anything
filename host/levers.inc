@@ -354,11 +354,14 @@ static int lv_near_set(const struct Lever *l, double v, char *why, size_t nwhy)
 	g_lv_near = v != 0;
 	extern GuestFn rt_hook_chars_cap;
 #if defined(HAVE_CHARS_CAP)
-	rt_hook_chars_cap = g_lv_near  ? lv_sysdraw :
-			    g_cap_mode ? chars_cap :
-					 NULL;
+	RT_UNHOOK(chars_cap, lv_sysdraw);
+	RT_UNHOOK(chars_cap, chars_cap);
+	if (g_lv_near)
+		RT_HOOK(chars_cap, RT_ORDER_NORMAL, lv_sysdraw);
+	else if (g_cap_mode)
+		RT_HOOK(chars_cap, RT_ORDER_NORMAL, chars_cap);
 #else
-	rt_hook_chars_cap = g_lv_near ? lv_sysdraw : NULL;
+	RT_HOOK_IF(chars_cap, g_lv_near, RT_ORDER_NORMAL, lv_sysdraw);
 #endif
 	return LV_OK;
 #else
@@ -1381,14 +1384,15 @@ static int lv_gxcharsb_get(const struct Lever *l, double *v)
 #if defined(HAVE_PS2ENG_FRAME)
 static void lv_pe_frame(void)
 {
-	g_pe_any = 1, rt_hook_ps2_frame = ps2_frame;
+	g_pe_any = 1, RT_HOOK(ps2_frame, RT_ORDER_NORMAL, ps2_frame);
 }
 #endif
 #if defined(HAVE_PS2ENG_POSE)
 static int lv_pose_set(const struct Lever *l, double v, char *why, size_t nwhy)
 {
 	(void)l, (void)why, (void)nwhy;
-	g_pose_on = v != 0, rt_wrap_pose = g_pose_on ? pe_pose : NULL;
+	g_pose_on = v != 0,
+	RT_WRAP_IF(pose, g_pose_on, RT_ORDER_NORMAL, pe_pose);
 	lv_pe_frame();
 	return LV_OK;
 }
@@ -1403,8 +1407,10 @@ static int lv_fxbudget_set(const struct Lever *l, double v, char *why,
 {
 	(void)l, (void)why, (void)nwhy;
 	g_budget_on = v != 0;
-	rt_wrap_fx_elem_alloc = g_budget_on ? pe_fx_elem_alloc : NULL,
-	rt_wrap_fx_generate = g_budget_on ? pe_fx_generate : NULL;
+	RT_WRAP_IF(fx_elem_alloc, g_budget_on, RT_ORDER_NORMAL,
+		   pe_fx_elem_alloc),
+		RT_WRAP_IF(fx_generate, g_budget_on, RT_ORDER_NORMAL,
+			   pe_fx_generate);
 	lv_pe_frame();
 	return LV_OK;
 }
@@ -1421,7 +1427,7 @@ static int lv_magicskip_set(const struct Lever *l, double v, char *why,
 	g_magic_on = v != 0;
 	if (g_magic_on)
 		pe_pressure_setup();
-	rt_hook_magic_skip = g_magic_on ? pe_magic : NULL;
+	RT_HOOK_IF(magic_skip, g_magic_on, RT_ORDER_NORMAL, pe_magic);
 	lv_pe_frame();
 	return LV_OK;
 }
@@ -1440,7 +1446,7 @@ static int lv_fxdensity_set(const struct Lever *l, double v, char *why,
 		pe_pressure_setup();
 	else
 		g_fx_factor = 1.0f;
-	rt_wrap_fx_density = g_fx_on ? pe_fx_density : NULL;
+	RT_WRAP_IF(fx_density, g_fx_on, RT_ORDER_NORMAL, pe_fx_density);
 	lv_pe_frame();
 	return LV_OK;
 }
@@ -1455,7 +1461,8 @@ static int lv_opens_set(const struct Lever *l, double v, char *why, size_t nwhy)
 	int n;
 	(void)l;
 	LV_RANGE(0, 1000);
-	g_opens.budget = n, rt_hook_opens_gate = n ? pe_opens_gate : NULL;
+	g_opens.budget = n,
+	RT_HOOK_IF(opens_gate, n, RT_ORDER_NORMAL, pe_opens_gate);
 	lv_pe_frame();
 	return LV_OK;
 }

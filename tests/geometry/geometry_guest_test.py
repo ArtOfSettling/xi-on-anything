@@ -54,7 +54,10 @@ def main():
                 ROOT / 'runtime/portable/geometry/geometry_simd.c',
             ]
             if name == 'geometry_hooks_test':
-                sources += [ROOT / 'runtime/portable/geometry/geometry_hooks.c']
+                sources += [
+                    ROOT / 'runtime/portable/geometry/geometry_hooks.c',
+                    ROOT / 'runtime/hookreg.c'
+                ]
             exe = tmp / (name + str(schema) + ('.exe' if os.name == 'nt' else ''))
             command = cc + flags + extra + list(map(str, sources))
             command += ['/Fe:' + str(exe)] if msvc else ['-o', str(exe)]

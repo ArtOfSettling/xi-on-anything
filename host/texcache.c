@@ -682,7 +682,8 @@ static void d3dx_load_surface(Guest *g)
 		g_burst.hits++;
 	} else {
 		uint32_t before = rd32(FFXI_D3DX_FPU_CW + RD);
-		rt_orig_d3dx_load_surface(g);
+
+		RT_NEXT(d3dx_load_surface, d3dx_load_surface, g);
 		uint32_t after = rd32(FFXI_D3DX_FPU_CW + RD);
 		if (!kept || g->eax)
 			g_burst.passed++;
@@ -724,7 +725,7 @@ void texcache_setup(const char *data_dir)
 	pack_open();
 	if (!g_mode)
 		return;
-	rt_wrap_d3dx_load_surface = d3dx_load_surface;
+	RT_WRAP(d3dx_load_surface, RT_ORDER_NORMAL, d3dx_load_surface);
 	atexit(texcache_end);
 	if (g_mode == 2)
 		rt_log("[texcache] check: D3DX runs on every hit and is compared with the pack\n");

@@ -5425,7 +5425,7 @@ static void volume_wrap(Guest *g)
 	uint32_t id = rt_arg(g, 0);
 	int k = (int)id - VOLUME_IDS;
 
-	rt_orig_config_set(g);
+	RT_NEXT(config_set, volume_wrap, g);
 	if (g_volume_setting || k < 0 || k > 1)
 		return;
 
@@ -5977,7 +5977,7 @@ void modern_init(const ModernSetup *setup)
 #ifdef FFXI_WRAP_CONFIG_SET
 	g_volume_mtime = volume_file_time(path);
 	if (FFXI_MODERN)
-		rt_wrap_config_set = volume_wrap;
+		RT_WRAP(config_set, RT_ORDER_NORMAL, volume_wrap);
 #endif
 }
 
