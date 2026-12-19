@@ -2,12 +2,23 @@
 #ifndef MOD_UI_H
 #define MOD_UI_H
 
+#include <stdint.h>
+
 #include "imgui.h"
 
 /* Inter, bold or regular, sized per call. Falls back to ImGui's font. */
 ImFont *mod_font(int bold);
 /* The addons' pixels per point of the window, for an overlay w wide. */
 float mod_points(float w);
+
+/*
+ * Buffs and debuffs: yours (self) or a party member's 1-5 (by server id),
+ * up to 32 ids into out, with the seconds left in secs (-1 unknown; only
+ * yours have timers). Returns the count. Game thread.
+ */
+int mod_buffs(int self, uint32_t server_id, int16_t out[32], int secs[32]);
+/* A status icon's texture, loaded on first use; 0 if it has none. */
+ImTextureID mod_status_icon(int id);
 
 /* The tablet key style: dark keys, thin light edges, square corners. */
 enum : ImU32 {

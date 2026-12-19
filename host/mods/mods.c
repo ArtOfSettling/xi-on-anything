@@ -7,7 +7,8 @@
 
 #include "mods.h"
 
-static const struct mod *const MODS[] = { &MOD_ACTIONS, &MOD_CHAT };
+static const struct mod *const MODS[] = { &MOD_ACTIONS, &MOD_CHAT, &MOD_PARTY,
+					  &MOD_TARGET, &MOD_TRUSTS };
 enum { NMODS = SDL_arraysize(MODS), MAX_HITS = 64, QUEUE = 64, HELD = 10 };
 
 struct queued {
@@ -158,6 +159,21 @@ void mods_chat_line(int mode, const char *text)
 	for (int i = 0; i < NMODS; ++i)
 		if (g_on[i] && MODS[i]->chat)
 			MODS[i]->chat(mode, text);
+}
+
+static unsigned int g_open; /* bits of enum ModBlock asked for */
+
+void mods_request_open(int block)
+{
+	g_open |= 1u << block;
+}
+
+int mods_take_open(int block)
+{
+	int r = g_open >> block & 1;
+
+	g_open &= ~(1u << block);
+	return r;
 }
 
 void mods_press_key(int scancode)

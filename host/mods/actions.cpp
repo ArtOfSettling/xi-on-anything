@@ -50,7 +50,6 @@ enum : uint32_t {
 	ENT_NAME = 0x7C,
 	ENT_STATUS = 0x170,
 	ENT_SPAWN_FLAGS = 0x1D0,
-	ENT_TRUST_OWNER = 0x2A4,
 	TARGET_INDEX = 0x0,
 	TARGET_ENTITY = 0x8,
 };
@@ -239,7 +238,7 @@ Ctx read_ctx(void)
 		return CTX_MONSTER;
 	if (flags & SPAWN_PC)
 		return CTX_PLAYER;
-	if (me >= 0 && xi_game_rd16(ent + ENT_TRUST_OWNER) == (uint16_t)me)
+	if (xi_game_own_trust(ent))
 		return CTX_TRUST;
 	const char *n = S.target_name;
 	if (name_has(n, "Door") || name_has(n, "Gate"))

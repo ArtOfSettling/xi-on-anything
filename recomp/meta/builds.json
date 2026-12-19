@@ -103,7 +103,12 @@
         "mods_macro_close_pad": "0x101a3350",
         "mods_menu_mgr": "0x10621838",
         "mods_macro_ctl": "0x1066279c",
-        "mods_win_tick": "0x10117520"
+        "mods_win_tick": "0x10117520",
+        "mods_party_list": "0x106643a8",
+        "mods_party_pick": "0x106643e0",
+        "mods_game_clock": "0x101039e0",
+        "mods_tgt_confirm": "0x10158db0",
+        "mods_tgt_pick_color": "0x101505a0"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -230,7 +235,9 @@
         "mesh_draw": "0x1002a000",
         "menu_open": "0x1015e350",
         "macro_update": "0x101a2e80",
-        "win_draw": "0x101177d0"
+        "win_draw": "0x101177d0",
+        "magic_open": "0x1022b220",
+        "tgt_icons_draw": "0x10228440"
       },
       "patches": {
         "XIUI": {
@@ -608,7 +615,12 @@
         "mods_macro_close_pad": "0x101a1ab0",
         "mods_menu_mgr": "0x105ecb98",
         "mods_macro_ctl": "0x1062dafc",
-        "mods_win_tick": "0x10117120"
+        "mods_win_tick": "0x10117120",
+        "mods_party_list": "0x1062f708",
+        "mods_party_pick": "0x1062f740",
+        "mods_game_clock": "0x101035e0",
+        "mods_tgt_confirm": "0x10157b00",
+        "mods_tgt_pick_color": "0x1014f2f0"
       },
       "hooks": {
         "nameplate_scale": "0x100861e6",
@@ -722,7 +734,9 @@
         "cexi_cmd_fill": "0x100e5c90",
         "menu_open": "0x1015d080",
         "macro_update": "0x101a15e0",
-        "win_draw": "0x101173d0"
+        "win_draw": "0x101173d0",
+        "magic_open": "0x102298e0",
+        "tgt_icons_draw": "0x10226b00"
       },
       "frame_look_once": [
         "0x1001f3b7",
@@ -1041,7 +1055,12 @@
         "mods_macro_close_pad": "0x101a1710",
         "mods_menu_mgr": "0x105eca90",
         "mods_macro_ctl": "0x1062d9f4",
-        "mods_win_tick": "0x10117110"
+        "mods_win_tick": "0x10117110",
+        "mods_party_list": "0x1062f600",
+        "mods_party_pick": "0x1062f638",
+        "mods_game_clock": "0x101035d0",
+        "mods_tgt_confirm": "0x101577b0",
+        "mods_tgt_pick_color": "0x1014efa0"
       },
       "offsets": {
         "km_table": "0x9860",
@@ -1169,7 +1188,9 @@
         "tex_normal_map": "0x1001deb0",
         "menu_open": "0x1015cd30",
         "macro_update": "0x101a1240",
-        "win_draw": "0x101173c0"
+        "win_draw": "0x101173c0",
+        "magic_open": "0x10229150",
+        "tgt_icons_draw": "0x10226370"
       },
       "geometry": {
         "layout": 1,
@@ -1486,7 +1507,12 @@
         "mods_macro_close_pad": "0x101a3350",
         "mods_menu_mgr": "0x10621838",
         "mods_macro_ctl": "0x1066279c",
-        "mods_win_tick": "0x10117520"
+        "mods_win_tick": "0x10117520",
+        "mods_party_list": "0x106643a8",
+        "mods_party_pick": "0x106643e0",
+        "mods_game_clock": "0x101039e0",
+        "mods_tgt_confirm": "0x10158db0",
+        "mods_tgt_pick_color": "0x101505a0"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -1543,7 +1569,9 @@
         "mesh_draw": "0x1002a000",
         "menu_open": "0x1015e350",
         "macro_update": "0x101a2e80",
-        "win_draw": "0x101177d0"
+        "win_draw": "0x101177d0",
+        "magic_open": "0x1022b220",
+        "tgt_icons_draw": "0x10228440"
       },
       "modern": {
         "mgr": "0x10621838",
@@ -2084,7 +2112,12 @@
         "mods_macro_close_pad": "0x101a4920",
         "mods_menu_mgr": "0x106229f0",
         "mods_macro_ctl": "0x10663954",
-        "mods_win_tick": "0x101189b0"
+        "mods_win_tick": "0x101189b0",
+        "mods_party_list": "0x10665560",
+        "mods_party_pick": "0x10665598",
+        "mods_game_clock": "0x10103b30",
+        "mods_tgt_confirm": "0x1015a380",
+        "mods_tgt_pick_color": "0x10151b70"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -2191,7 +2224,9 @@
         "d3dx_load_surface": "0x102d3e98",
         "menu_open": "0x1015f920",
         "macro_update": "0x101a4450",
-        "win_draw": "0x10118c60"
+        "win_draw": "0x10118c60",
+        "magic_open": "0x1022c830",
+        "tgt_icons_draw": "0x10229a50"
       },
       "modern": {
         "mgr": "0x106229f0",
@@ -2747,7 +2782,12 @@
         "mods_macro_close_pad": "0x101a4a10",
         "mods_menu_mgr": "0x106229f0",
         "mods_macro_ctl": "0x10663954",
-        "mods_win_tick": "0x10118aa0"
+        "mods_win_tick": "0x10118aa0",
+        "mods_party_list": "0x10665560",
+        "mods_party_pick": "0x10665598",
+        "mods_game_clock": "0x10103c20",
+        "mods_tgt_confirm": "0x1015a470",
+        "mods_tgt_pick_color": "0x10151c60"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
@@ -2854,7 +2894,9 @@
         "d3dx_load_surface": "0x102d3f98",
         "menu_open": "0x1015fa10",
         "macro_update": "0x101a4540",
-        "win_draw": "0x10118d50"
+        "win_draw": "0x10118d50",
+        "magic_open": "0x1022c930",
+        "tgt_icons_draw": "0x10229b50"
       },
       "modern": {
         "mgr": "0x106229f0",

@@ -24,6 +24,9 @@ enum ModBlock {
 	MOD_BLOCK_MACROS, /* the macro palettes, by key, pad or touch */
 	MOD_BLOCK_FACE_BUTTONS, /* the on-screen pad's face buttons, Target */
 	MOD_BLOCK_CHAT_LOG, /* the game's chat log windows */
+	MOD_BLOCK_PARTY_LIST, /* the game's party and alliance lists */
+	MOD_BLOCK_TARGET, /* the game's target window */
+	MOD_BLOCK_TRUST_LIST, /* the game's Trust list */
 	MOD_BLOCK_COUNT,
 };
 
@@ -58,8 +61,12 @@ int mods_on(int i);
 void mods_set_on(int i, int on);
 int mods_blocks(int block);
 
-/* The mods, one file each: actions.cpp, chat.cpp. */
-extern const struct mod MOD_ACTIONS, MOD_CHAT;
+/*
+ * The mods, one file each: actions.cpp, chat.cpp, party.cpp,
+ * target.cpp, trusts.cpp.
+ */
+extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
+	MOD_TRUSTS;
 
 /* Host side: modern.c, gui.cpp, touch.c, keys.c. */
 void mods_init(const char *data_dir);
@@ -82,6 +89,20 @@ void mods_hooks_init(void);
 int mods_game_hooks(void);
 int mods_cmd_action(int id);
 int mods_macro_now(int *book, int *set);
+/*
+ * The game's party pick (<stpt>, <stal>, the party menus): 1 while one is
+ * open, with the cursor row and the rows [lo, hi) it allows. Rows 0-5 are
+ * party 1, 6-17 the alliance, -1 the fellow.
+ */
+int mods_party_pick(int *row, int *lo, int *hi);
+int mods_party_pick_row(int row); /* picks it, as a tap on the list */
+void mods_party_pick_cancel(void);
+/*
+ * Targets party row `row` (entity `index`) as F1-F6 do, and finishes a
+ * <st> pick that allows it. Returns 1 if targeted.
+ */
+int mods_target_member(uint32_t index, int row);
+double mods_game_seconds(void); /* the game clock, -1 if unknown */
 
 /* Game thread: a chat log line (host/addons/hooks.c), for every mod on. */
 void mods_chat_line(int mode, const char *text);
@@ -91,6 +112,13 @@ void mods_chat_line(int mode, const char *text);
  * reads the keyboard once a frame. One key at a time.
  */
 void mods_press_key(int scancode);
+
+/*
+ * The game tried to open a part a mod blocks (enum ModBlock): the mod opens
+ * its own instead. mods_take_open returns 1 once per request. Game thread.
+ */
+void mods_request_open(int block);
+int mods_take_open(int block);
 
 /* A mod's own: where it has something to press, in the addons' pixels. */
 void mods_set_hits(const struct mod *m, const struct mod_rect *r, int n);
