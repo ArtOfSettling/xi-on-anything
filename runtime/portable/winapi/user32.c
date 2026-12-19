@@ -13,6 +13,7 @@
  * code. Messages posted from other guest threads go through a per-thread queue.
  */
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -199,6 +200,126 @@ static void view_unmap(const Wnd *w, float *x, float *y)
 {
 	*x = g_view_x + (*x + 0.5f) * g_view_w / (float)w->w;
 	*y = g_view_y + (*y + 0.5f) * g_view_h / (float)w->h;
+}
+
+/*
+ * A panel's box (host/svc/panel.h). It counts while the panel was drawn in it
+ * lately: a closed panel stops drawing, and the box goes with it.
+ */
+#define BOX_SHOWN_MS 250
+
+static struct {
+	float box[4];
+	uint64_t until;
+	struct user32_box_input in;
+	int press; /* 1 drags the content, 2 the box (Shift) */
+	float px, py; /* the press's last point, 0..1 */
+} g_box = { .in = { .zoom = 1.0f, .grow = 1.0f } };
+
+void user32_set_mouse_box(float x0, float y0, float x1, float y1)
+{
+	g_box.box[0] = x0;
+	g_box.box[1] = y0;
+	g_box.box[2] = x1;
+	g_box.box[3] = y1;
+	g_box.until = SDL_GetTicks() + BOX_SHOWN_MS;
+}
+
+void user32_box_input(struct user32_box_input *in)
+{
+	*in = g_box.in;
+	memset(&g_box.in, 0, sizeof(g_box.in));
+	g_box.in.zoom = 1.0f;
+	g_box.in.grow = 1.0f;
+}
+
+int (*user32_box_closer)(int scancode, int mods);
+
+/* A key that closes the panel: the game gets Escape instead. */
+static int box_close_key(const SDL_Event *e)
+{
+	SDL_Event k;
+
+	if (e->type != SDL_EVENT_KEY_DOWN || !user32_box_closer ||
+	    SDL_GetTicks() >= g_box.until)
+		return 0;
+	if (e->key.repeat ||
+	    !user32_box_closer((int)e->key.scancode, (int)e->key.mod))
+		return 0;
+	k = *e;
+	k.key.scancode = SDL_SCANCODE_ESCAPE;
+	k.key.key = SDLK_ESCAPE;
+	k.key.mod = 0;
+	SDL_PushEvent(&k);
+	k.type = SDL_EVENT_KEY_UP;
+	k.key.down = false;
+	SDL_PushEvent(&k);
+	return 1;
+}
+
+static Wnd *wnd_of_sdl(SDL_WindowID id);
+
+/* The window point (x, y) as 0..1 of the client. 1 when it is in the box. */
+static int box_over(SDL_WindowID id, float x, float y, float *fx, float *fy)
+{
+	Wnd *w = wnd_of_sdl(id);
+
+	if (!w || w->w <= 0 || w->h <= 0)
+		return 0;
+	view_map(w, &x, &y);
+	*fx = (x + 0.5f) / (float)w->w;
+	*fy = (y + 0.5f) / (float)w->h;
+	return SDL_GetTicks() < g_box.until && *fx >= g_box.box[0] &&
+	       *fx < g_box.box[2] && *fy >= g_box.box[1] && *fy < g_box.box[3];
+}
+
+/* 1 for an SDL event the panel's box takes from the game. */
+static int box_event(const SDL_Event *e)
+{
+	float fx, fy;
+
+	switch (e->type) {
+	case SDL_EVENT_MOUSE_WHEEL:
+		if (!box_over(e->wheel.windowID, e->wheel.mouse_x,
+			      e->wheel.mouse_y, &fx, &fy))
+			return 0;
+		if (SDL_GetModState() & SDL_KMOD_SHIFT)
+			g_box.in.grow *= powf(1.05f, e->wheel.y);
+		else
+			g_box.in.zoom *= powf(1.15f, e->wheel.y);
+		return 1;
+	case SDL_EVENT_MOUSE_BUTTON_DOWN:
+		if (e->button.button != SDL_BUTTON_LEFT ||
+		    !box_over(e->button.windowID, e->button.x, e->button.y, &fx,
+			      &fy))
+			return 0;
+		g_box.press = SDL_GetModState() & SDL_KMOD_SHIFT ? 2 : 1;
+		g_box.px = fx;
+		g_box.py = fy;
+		return 1;
+	case SDL_EVENT_MOUSE_MOTION:
+		if (!g_box.press)
+			return 0;
+		box_over(e->motion.windowID, e->motion.x, e->motion.y, &fx,
+			 &fy);
+		if (g_box.press == 2) {
+			g_box.in.mx += fx - g_box.px;
+			g_box.in.my += fy - g_box.py;
+		} else {
+			g_box.in.dx += fx - g_box.px;
+			g_box.in.dy += fy - g_box.py;
+		}
+		g_box.px = fx;
+		g_box.py = fy;
+		return 0;
+	case SDL_EVENT_MOUSE_BUTTON_UP:
+		if (e->button.button != SDL_BUTTON_LEFT || !g_box.press)
+			return 0;
+		g_box.in.placed |= g_box.press == 2;
+		g_box.press = 0;
+		return 1;
+	}
+	return 0;
 }
 
 /* The client point (*x, *y) made the one to give the game: unsqueezed across in a wider window, down
@@ -995,6 +1116,8 @@ static void pump(int force)
 		    user32_key_filter((int)e.key.scancode,
 				      e.type == SDL_EVENT_KEY_DOWN))
 			continue;
+		if (box_close_key(&e))
+			continue;
 		if (user32_event_hook && e.type != SDL_EVENT_MOUSE_BUTTON_UP &&
 		    e.type != SDL_EVENT_MOUSE_MOTION) {
 			int ww = 0, wh = 0;
@@ -1033,6 +1156,8 @@ static void pump(int force)
 			g_mouse_held = SDL_GetMouseState(NULL, NULL) != 0;
 			continue;
 		}
+		if (box_event(&e))
+			continue;
 		cmd_as_ctrl(&e);
 		if (!user32_event_hook && user32_game_event_hook &&
 		    user32_game_event_hook(&e))
@@ -1718,13 +1843,14 @@ static void sh_LoadCursorFromFileA(Guest *g)
  * addons' overlay, which covers the game's cursor, the system pointer
  * shows anyway (user32_overlay_pointer).
  */
-static int g_cursor_overlay;
+static int g_cursor_overlay, g_cursor_claimed;
 
 static void cursor_apply(void)
 {
 	if (!g_sdl_up)
 		return;
-	if (g_cursor_overlay || (g_cursor_count >= 0 && g_cursor))
+	if (g_cursor_overlay || (g_cursor_count >= 0 && g_cursor &&
+				 !(g_cursor_claimed && g_app_focused)))
 		SDL_ShowCursor();
 	else
 		SDL_HideCursor();
@@ -1736,6 +1862,12 @@ static void cursor_overlay(int on)
 	if (on == g_cursor_overlay)
 		return;
 	g_cursor_overlay = on;
+	cursor_apply();
+}
+
+void user32_hide_cursor(int on)
+{
+	g_cursor_claimed = on != 0;
 	cursor_apply();
 }
 

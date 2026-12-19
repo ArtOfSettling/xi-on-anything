@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "addons/game.h"
+#include "svc/game.h"
 
 enum login_step {
 	LOGIN_OFF,

@@ -13,9 +13,9 @@
  * (the game's) pixels.
  *
  * Each frame, addons_frame (the Present hook) runs xi_gui_begin, the addons'
- * drawing events, then xi_gui_end. Then d3d8's overlay hook, just before the
- * frame goes out, draws text objects and primitives in creation order, then
- * ImGui's draw data.
+ * drawing events, then xi_gui_end. Then the overlay's "addons" layer
+ * (svc/overlay.h), just before the frame goes out, draws text objects and
+ * primitives in creation order, then ImGui's draw data.
  *
  * Texture ids, both ImTextureID and the ids Lua sees, are small 32-bit numbers.
  * Ashita addons pass a texture as `tonumber(ffi.cast('uint32_t', tex))`, so an
@@ -42,6 +42,7 @@ extern "C" {
 #include "d3d_ffi.h"
 #include "../modern.h"
 #include "../mods/mods.h"
+#include "../svc/overlay.h"
 #include "plat.h"
 }
 
@@ -1264,7 +1265,8 @@ static int g_imgui_dirty =
 	1; /* last ImGui frame had geometry or held capture */
 static int g_imgui_active; /* ImGui is live and draining input events */
 static int g_has_objects, g_has_d3d, g_has_imgui;
-static int g_d3d_reset;
+/* Per draw layer (xi_gui_d3d_layer): set up for this frame yet. */
+static int g_d3d_reset[3];
 static uint32_t g_frame_w, g_frame_h;
 static float g_last_mouse_x, g_last_mouse_y;
 static int g_have_mouse;
@@ -1296,10 +1298,13 @@ static int has_visible_objects(void)
 }
 
 /*
- * The addons' Direct3D draws this frame (sprites, DrawPrimitiveUP, ID3DXFont).
- * Drawn at the end.
+ * The addons' Direct3D draws this frame (sprites, DrawPrimitiveUP, ID3DXFont)
+ * and the mods' (host/svc/draw.h), by layer: under everything the addons
+ * draw, among the addons' Direct3D draws, and over the addons' windows.
+ * g_d3d is the layer being drawn to.
  */
-static ImDrawList *g_d3d;
+static ImDrawList *g_layer[3], *g_d3d;
+static int g_cur;
 static uint32_t g_d3d_frame;
 
 /* One draw list on its own, framed as ImDrawData frames it. */
@@ -1335,25 +1340,37 @@ static void overlay(GfxTex *bb, uint32_t w, uint32_t h)
 	if (!g_up)
 		return;
 	int has_obj = g_has_objects && g_objects && g_objects->CmdBuffer.Size;
-	int has_d3d = g_has_d3d && g_d3d && g_d3d->CmdBuffer.Size;
+	int has[3];
+
+	for (int i = 0; i < 3; ++i)
+		has[i] = g_has_d3d && g_layer[i] && g_d3d_reset[i] &&
+			 (g_layer[i]->CmdBuffer.Size > 1 ||
+			  g_layer[i]->CmdBuffer[0].ElemCount);
 	ImDrawData *dd = g_has_imgui ? ImGui::GetDrawData() : NULL;
 	int has_im = dd && dd->CmdListsCount > 0 && dd->TotalVtxCount > 0;
-	if (!has_obj && !has_d3d && !has_im)
+	if (!has_obj && !has[0] && !has[1] && !has[2] && !has_im)
 		return;
 	flush_atlas_textures();
 	gfx_set_targets(bb, 0, 0, NULL);
 	draw_setup(w, h);
-	/* Text objects and primitives, in creation order. */
+	/* The bottom layer, then text objects and primitives in order. */
+	if (has[0]) {
+		render_list(g_layer[0], w, h);
+		draw_setup(w, h); /* its blend states undone */
+	}
 	if (has_obj)
 		render_list(g_objects, w, h);
 	/* Then the addons' Direct3D draws (d3d_ffi.c), in call order. */
-	if (has_d3d) {
-		render_list(g_d3d, w, h);
-		if (has_im)
-			draw_setup(w, h); /* their blend states undone */
+	if (has[1]) {
+		render_list(g_layer[1], w, h);
+		draw_setup(w, h);
 	}
 	if (has_im)
 		render_draw_data(dd, w, h);
+	if (has[2]) {
+		draw_setup(w, h);
+		render_list(g_layer[2], w, h);
+	}
 }
 
 /*
@@ -1443,7 +1460,8 @@ extern "C" void xi_gui_init(void)
 	io.ConfigErrorRecoveryEnableTooltip = false;
 	ImGui::StyleColorsDark();
 	g_default_font = add_ashita_fonts(io.Fonts);
-	d3d8_set_overlay(overlay);
+	overlay_add(OVERLAY_ORDER_ADDONS, "addons", overlay);
+	xi_paths_font_map(xi_gui_windows_font);
 }
 
 static void ensure_up(void)
@@ -1457,7 +1475,9 @@ static void ensure_up(void)
 		gfx_tex_upload(g_white, 0, 0, &px, 4);
 	}
 	g_objects = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
-	g_d3d = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
+	for (ImDrawList *&l : g_layer)
+		l = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
+	g_d3d = g_layer[g_cur];
 	g_up = 1;
 }
 
@@ -1506,7 +1526,7 @@ extern "C" void xi_gui_begin(uint32_t w, uint32_t h)
 	g_frame_h = h;
 	g_in_present = 1;
 	++g_d3d_frame;
-	g_d3d_reset = 0;
+	memset(g_d3d_reset, 0, sizeof(g_d3d_reset));
 	g_has_d3d = 0;
 	if (!modern_pad_window() && !xi_any_imgui_listener() &&
 	    !has_visible_objects() && !g_imgui_dirty && !mods_wants_draw()) {
@@ -2026,7 +2046,7 @@ extern "C" void xi_gui_stop(void)
 	g_has_objects = 0;
 	g_has_d3d = 0;
 	g_has_imgui = 0;
-	g_d3d_reset = 0;
+	memset(g_d3d_reset, 0, sizeof(g_d3d_reset));
 }
 
 extern "C" void xi_gui_free_owned(Addon *a)
@@ -2120,7 +2140,7 @@ extern "C" uint32_t xi_gui_d3d_frame(void)
  * as D3DBLEND values.
  */
 #define D3D_BLEND_DEFAULT ((1u << 16) | (5u << 8) | 6u)
-static uintptr_t g_d3d_blend = D3D_BLEND_DEFAULT;
+static uintptr_t g_d3d_blend = D3D_BLEND_DEFAULT, g_layer_blend[3];
 
 static void set_blend(const ImDrawList *, const ImDrawCmd *cmd)
 {
@@ -2138,7 +2158,7 @@ static int d3d_ready(void)
 	ensure_up();
 	if (!g_d3d)
 		return 0;
-	if (!g_d3d_reset) {
+	if (!g_d3d_reset[g_cur]) {
 		ImGuiIO &io = ImGui::GetIO();
 		if (g_frame_w && g_frame_h) {
 			float s = xi_ui_scale();
@@ -2150,7 +2170,7 @@ static int d3d_ready(void)
 		g_d3d->PushClipRect(ImVec2(0, 0), io.DisplaySize);
 		g_d3d->PushTexture(io.Fonts->TexRef);
 		g_d3d_blend = D3D_BLEND_DEFAULT;
-		g_d3d_reset = 1;
+		g_d3d_reset[g_cur] = 1;
 	}
 	g_has_d3d = 1;
 	return 1;
@@ -2168,6 +2188,16 @@ static void d3d_blend(uintptr_t b)
 		g_d3d->AddCallback(set_blend, (void *)b);
 		g_d3d_blend = b;
 	}
+}
+
+extern "C" void xi_gui_d3d_layer(int layer)
+{
+	if (layer < 0 || layer > 2 || layer == g_cur)
+		return;
+	g_layer_blend[g_cur] = g_d3d_blend;
+	g_cur = layer;
+	g_d3d = g_layer[layer];
+	g_d3d_blend = g_layer_blend[layer];
 }
 
 extern "C" void xi_gui_d3d_triangles(uint32_t tex, const XiD3DVert *v,
@@ -2247,8 +2277,12 @@ extern "C" void xi_gui_d3d_prim_object(uint32_t id)
 /* This frame's draw list, for tests: the number of commands and vertices. */
 extern "C" void xi_gui_d3d_stats(uint32_t *cmds, uint32_t *verts)
 {
-	*cmds = (g_d3d && g_d3d_reset) ? (uint32_t)g_d3d->CmdBuffer.Size : 0;
-	*verts = (g_d3d && g_d3d_reset) ? (uint32_t)g_d3d->VtxBuffer.Size : 0;
+	*cmds = (g_layer[1] && g_d3d_reset[1]) ?
+			(uint32_t)g_layer[1]->CmdBuffer.Size :
+			0;
+	*verts = (g_layer[1] && g_d3d_reset[1]) ?
+			 (uint32_t)g_layer[1]->VtxBuffer.Size :
+			 0;
 }
 
 /*

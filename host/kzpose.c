@@ -767,7 +767,7 @@ static void kzp_wrap(Guest *g)
 
 	if (!fast && !kzpose_fcw_ok(g->fcw)) {
 		g_fcw_game++;
-		rt_orig_kz_pose(g);
+		RT_NEXT(kz_pose, kzp_wrap, g);
 		return;
 	}
 	if (g_dry) {
@@ -797,7 +797,7 @@ static int kzp_native(void)
 
 static void kzp_apply(void)
 {
-	rt_wrap_kz_pose = (kzp_native() || g_dry) ? kzp_wrap : NULL;
+	RT_WRAP_IF(kz_pose, (kzp_native() || g_dry), RT_ORDER_NORMAL, kzp_wrap);
 }
 
 void kzpose_setup(void)

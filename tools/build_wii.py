@@ -2022,6 +2022,7 @@ def kzpose_test(a, fast=False):
         objs[0] = count_fused(p, objs[0], gcc, what)
     objs += compile_many([
         f'{TESTS}/kzpose_test.c', 'host/kzpose_core.c', 'host/kzpose.c',
+        'runtime/hookreg.c',
         'host/kzpose_trace.c'
     ],
                          f'kzpose-test-{p.name}',
@@ -2097,7 +2098,7 @@ def mathfast_test(a):
     # exact in a double, so fused or not the result is the translation's.
     wrap_flags = [f for f in base if f != '-ffp-contract=off'
                  ] + ['-ffp-contract=fast'] + ([] if p.be else x86_fma())
-    objs += compile_many(['host/mathfast.c'],
+    objs += compile_many(['host/mathfast.c', 'runtime/hookreg.c'],
                          f'mathfast-test-{p.name}-wraps',
                          jobs=jobs_of(a),
                          cc=(p.cc, wrap_flags + WARN),
@@ -2168,7 +2169,8 @@ def kzdraw_test(a):
                         jobs=jobs_of(a),
                         cc=(p.cc, base + ['-w']),
                         quiet=True)
-    objs += compile_many([f'{TESTS}/kzdraw_test.c', 'host/kzdraw.c'],
+    objs += compile_many([f'{TESTS}/kzdraw_test.c', 'host/kzdraw.c',
+                          'runtime/hookreg.c'],
                          f'kzdraw-test-{p.name}',
                          jobs=jobs_of(a),
                          cc=(p.cc, base + WARN),
@@ -2208,7 +2210,8 @@ def smalls_test(a):
                         cc=(p.cc, base + ['-w']),
                         quiet=True)
     objs += compile_many(
-        [f'{TESTS}/wii_smalls_test.c', 'host/uifast.c', 'host/envfast.c'],
+        [f'{TESTS}/wii_smalls_test.c', 'host/uifast.c', 'host/envfast.c',
+         'runtime/hookreg.c'],
         f'smalls-test-{p.name}',
         cc=(p.cc, base + WARN),
         quiet=True)
@@ -2240,7 +2243,8 @@ def calclight_test(a):
                         f'calclight-test-{p.name}-guest',
                         cc=(p.cc, base + ['-w']),
                         quiet=True)
-    objs += compile_many([f'{TESTS}/calclight_test.c', 'host/calclight.c'],
+    objs += compile_many([f'{TESTS}/calclight_test.c', 'host/calclight.c',
+                          'runtime/hookreg.c'],
                          f'calclight-test-{p.name}',
                          cc=(p.cc, base + WARN),
                          quiet=True)
@@ -2271,7 +2275,8 @@ def ftol_test(a):
     out = OUT / f'ftol-test-{p.name}'
     out.mkdir(parents=True, exist_ok=True)
     base = guest_flags(p)
-    objs = compile_many([f'{TESTS}/wii_ftol_test.c', 'host/ftol.c'],
+    objs = compile_many([f'{TESTS}/wii_ftol_test.c', 'host/ftol.c',
+                         'runtime/hookreg.c'],
                         f'ftol-test-{p.name}',
                         cc=(p.cc, base + WARN),
                         quiet=True)
@@ -2304,7 +2309,8 @@ def gxshadow_test(a):
         native += ['-fsanitize=undefined', '-fno-sanitize-recover=undefined']
     tr = base + (['-ffp-contract=off'] if a.translation == 'exact' else [])
     objs = compile_many(
-        [f'{TESTS}/wii_gxshadow_test.c', f'{TESTS}/wii_gxshadow_glue.c'],
+        [f'{TESTS}/wii_gxshadow_test.c', f'{TESTS}/wii_gxshadow_glue.c',
+         'runtime/hookreg.c'],
         f'gxshadow-test-{p.name}',
         cc=(p.cc, native + WARN),
         quiet=True)
@@ -2367,7 +2373,8 @@ def uipkt_build(p, test, out):
     wraps = ','.join('--wrap=' + f for f in GFX_RECORD_WRAPS)
     exes = {}
     for tag, extra in (('', []), ('-mut', ['-DUIPKT_MUTATE'])):
-        o = compile_many([f'{TESTS}/wii_uipkt_test.c', 'host/uipkt.c'],
+        o = compile_many([f'{TESTS}/wii_uipkt_test.c', 'host/uipkt.c',
+                           'runtime/hookreg.c'],
                          f'{test}-{p.name}{tag}',
                          cc=(p.cc, base + extra + WARN),
                          quiet=True)
@@ -2497,7 +2504,8 @@ def nui_build(a, out):
     redone = NUI_GX[:2]
     exes = {}
     for tag, extra in (('', []), ('-mut', ['-DNUI_MUTATE'])):
-        o = compile_many([f'{TESTS}/wii_uipkt_test.c', 'host/uipkt.c'],
+        o = compile_many([f'{TESTS}/wii_uipkt_test.c', 'host/uipkt.c',
+                           'runtime/hookreg.c'],
                          f'nui-test-host{tag}',
                          cc=(p.cc,
                              base + wii + ['-DNUI_GX_TEST'] + WARN + extra),

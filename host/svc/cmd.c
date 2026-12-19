@@ -5,8 +5,6 @@
  * 1. Aliases expand (Ashita's /alias, Windower's alias), then the line
  *    routes again.
  * 2. The host's own commands:
- *    - "//addon" and "/addon": load, unload, reload, list, prof.
- *    - Windower's "//lua": load, unload, reload, list, command.
  *    - "//exec" and "/exec", "//bind" and "/bind", "//unbind" and
  *      "/unbind", "//alias" and "/alias".
  *    - "//input" sends a line to the game. "//echo" writes to the chat
@@ -16,8 +14,10 @@
  *      gfx_pass_report).
  *    - "/menu set" sets a Config row as the menu does; "/menu dump" logs
  *      every row (modern.h).
- * 3. The addons' command event. Every addon sees the line; one may block
- *    it.
+ *    - Then the words mods added with xi_cmd_add. The addon host adds
+ *      "/addon", Windower's "//lua", "/load" and "//config".
+ * 3. The command event (events.h). Every client sees the line; one may
+ *    block it.
  * 4. A line nobody handled that starts with "//" is an error. It never
  *    goes to the server as chat.
  * 5. Otherwise text_out, where addons may change the line, then the game.
@@ -40,8 +40,14 @@
 #include "../modern.h"
 /* gfx.h, through the render queue where the build has one (OpenGL). */
 #include "../../runtime/portable/gfx/gfx_queue.h"
-#include "host.h"
+#include "chat.h"
+#include "cmd.h"
+#include "events.h"
+#include "keys.h"
 #include "plat.h"
+#include "xi.h"
+
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
 #define CHAT_MODE 207
 
@@ -98,11 +104,7 @@ static void frametrace_cmd(const char *arg)
 
 /* --- words ---------------------------------------------------------------- */
 
-/*
- * Splits a line into words. Quotes group words, and "" is a literal
- * quote. Returns the count.
- */
-static int split(const char *s, char words[][256], int max)
+int xi_cmd_words(const char *s, char words[][256], int max)
 {
 	int n = 0;
 	while (*s && n < max) {
@@ -133,8 +135,7 @@ static int split(const char *s, char words[][256], int max)
 	return n;
 }
 
-/* The rest of the line after `skip` words. */
-static const char *rest(const char *s, int skip)
+const char *xi_cmd_rest(const char *s, int skip)
 {
 	for (int i = 0; i < skip; ++i) {
 		while (*s == ' ' || *s == '\t')
@@ -152,14 +153,6 @@ static const char *rest(const char *s, int skip)
 	while (*s == ' ' || *s == '\t')
 		++s;
 	return s;
-}
-
-static int kind_of(const char *s)
-{
-	for (int k = 0; k < XI_KINDS; ++k)
-		if (!strcasecmp(s, xi_kind_name[k]))
-			return k;
-	return -1;
 }
 
 /* --- aliases -------------------------------------------------------------- */
@@ -323,72 +316,6 @@ void xi_cmd_frame(void)
 
 /* --- the host's commands -------------------------------------------------- */
 
-static void addon_list(void)
-{
-	unsigned n = xi_addon_count();
-	chatf("addons loaded: %u", n);
-	for (unsigned i = 0; i < n; ++i) {
-		Addon *a = xi_addon_at(i);
-		chatf("  %s (%s)%s", a->name, xi_kind_name[a->kind],
-		      a->dead ? " - stopped (crashed)" : "");
-	}
-}
-
-/*
- * "//addon" and "/addon": load, unload, reload, list, prof (prof.c).
- * kind_hint lets Windower's "//lua" prefer its own folder.
- */
-static int addon_command(char w[][256], int n, int kind_hint)
-{
-	const char *op = n > 1 ? w[1] : "list";
-	int kind = n > 3 ? kind_of(w[3]) : kind_hint;
-	if (!strcasecmp(op, "load") || !strcasecmp(op, "l")) {
-		if (n < 3)
-			return chatf("usage: addon load <name> [xi|ashita|windower]"),
-			       1;
-		if (kind_hint >= 0 && n <= 3 && !xi_addon_load(w[2], kind_hint))
-			return 1;
-		if (kind_hint < 0 || n > 3)
-			xi_addon_load(w[2], kind);
-		return 1;
-	}
-	if (!strcasecmp(op, "unload") || !strcasecmp(op, "u")) {
-		if (n < 3)
-			return chatf("usage: addon unload <name>"), 1;
-		Addon *a = xi_addon_find(w[2]);
-		if (!a)
-			chatf("addon: %s is not loaded", w[2]);
-		else
-			xi_addon_unload(a);
-		return 1;
-	}
-	if (!strcasecmp(op, "reload") || !strcasecmp(op, "r")) {
-		if (n < 3)
-			return chatf("usage: addon reload <name>"), 1;
-		Addon *a = xi_addon_find(w[2]);
-		if (!a)
-			xi_addon_load(w[2], kind);
-		else
-			xi_addon_reload(a);
-		return 1;
-	}
-	if (!strcasecmp(op, "unloadall")) {
-		while (xi_addon_count())
-			xi_addon_unload(xi_addon_at(xi_addon_count() - 1));
-		return 1;
-	}
-	if (!strcasecmp(op, "list") || !strcasecmp(op, "l")) {
-		addon_list();
-		return 1;
-	}
-	if (!strcasecmp(op, "prof")) {
-		xi_prof_command(w, n);
-		return 1;
-	}
-	chatf("addon: load, unload, reload, list, prof");
-	return 1;
-}
-
 /*
  * /fx prof turns on timing of the GPU's effects passes. It stays on, and
  * each /fx prof shows the last two seconds' averages. /fx prof off turns
@@ -419,51 +346,35 @@ static void fx_prof(const char *op)
 			xi_log("fx prof: %s", lines[i]);
 }
 
+/* --- mods' commands ------------------------------------------------------- */
+
+struct cmd_word {
+	char word[32];
+	int (*fn)(const char *line, int console);
+};
+
+static struct cmd_word g_words[32];
+static int g_nwords;
+
+int xi_cmd_add(const char *word, int (*fn)(const char *line, int console))
+{
+	if (g_nwords == (int)ARRAY_SIZE(g_words))
+		return -1;
+	snprintf(g_words[g_nwords].word, sizeof(g_words[0].word), "%s",
+		 word);
+	g_words[g_nwords++].fn = fn;
+	return 0;
+}
+
 static int host_command(const char *line)
 {
 	int dbl = line[0] == '/' && line[1] == '/';
 	const char *body = line + (dbl ? 2 : line[0] == '/' ? 1 : 0);
 	char w[8][256];
-	int n = split(body, w, 8);
+	int n = xi_cmd_words(body, w, 8);
 	if (!n)
 		return 0;
 	const char *c = w[0];
-	if (!strcasecmp(c, "addon") || (!dbl && !strcasecmp(c, "addons")))
-		return addon_command(w, n, -1);
-	if (dbl && !strcasecmp(c, "lua")) {
-		/*
-		 * Windower: lua load|l, unload|u, reload|r, list,
-		 * command|c <name> <args>
-		 */
-		if (n > 1 &&
-		    (!strcasecmp(w[1], "command") || !strcasecmp(w[1], "c") ||
-		     !strcasecmp(w[1], "invoke") || !strcasecmp(w[1], "i"))) {
-			if (n < 3)
-				return chatf("usage: lua command <addon> <args>"),
-				       1;
-			char again[1100];
-			snprintf(again, sizeof again, "//%s %s", w[2],
-				 rest(body, 3));
-			return xi_command(again, 1, 1), 1;
-		}
-		return addon_command(w, n, XI_KIND_WINDOWER);
-	}
-	if (!strcasecmp(c, "load") && !dbl && n > 1)
-		return xi_addon_load(w[1], XI_KIND_ASHITA), 1;
-	if (!strcasecmp(c, "unload") && !dbl && n > 1) {
-		Addon *a = xi_addon_find(w[1]);
-		if (a)
-			xi_addon_unload(a);
-		return 1;
-	}
-	if (!strcasecmp(c, "reload") && !dbl && n > 1) {
-		Addon *a = xi_addon_find(w[1]);
-		if (a)
-			xi_addon_reload(a);
-		else
-			xi_addon_load(w[1], XI_KIND_ASHITA);
-		return 1;
-	}
 	if (!strcasecmp(c, "exec")) {
 		if (n < 2 || !xi_exec_script(w[1], dbl ? -1 : XI_KIND_ASHITA))
 			if (n < 2 || !xi_exec_script(w[1], -1))
@@ -488,7 +399,7 @@ static int host_command(const char *line)
 		int cmd_at = arg + 1;
 		if (cmd_at < n && !strcasecmp(w[cmd_at], "up"))
 			up = 1, ++cmd_at;
-		const char *command = rest(body, cmd_at);
+		const char *command = xi_cmd_rest(body, cmd_at);
 		if (!*command)
 			return chatf("usage: bind <key> <command>"), 1;
 		char cmdline[1100];
@@ -543,7 +454,7 @@ static int host_command(const char *line)
 		 */
 		if (dbl && name[0] != '/')
 			snprintf(name, sizeof name, "//%s", w[arg]);
-		const char *expansion = rest(body, arg + 1);
+		const char *expansion = xi_cmd_rest(body, arg + 1);
 		char exp[1100];
 		snprintf(exp, sizeof exp, "%s%s",
 			 dbl && expansion[0] != '/' ? "//" : "", expansion);
@@ -587,36 +498,19 @@ static int host_command(const char *line)
 	if (!strcasecmp(c, "menu") && n > 1 && !strcasecmp(w[1], "dump"))
 		return modern_menu_dump(), 1;
 	if (dbl && !strcasecmp(c, "input")) {
-		xi_chat_queue(1, rest(body, 1));
+		xi_chat_queue(1, xi_cmd_rest(body, 1));
 		return 1;
 	}
 	if (dbl && !strcasecmp(c, "echo")) {
-		chatf("%s", rest(body, 1));
+		chatf("%s", xi_cmd_rest(body, 1));
 		return 1;
 	}
 	if (dbl && !strcasecmp(c, "wait"))
 		return 1; /* only for scripts and send_command chains */
-	if (dbl && !strcasecmp(c, "config")) {
-		/*
-		 * Windower's Config plugin, FrameRateDivisor only. 0 uncaps
-		 * the frame rate (FastCS, through a cutscene). Any other value
-		 * hands it back to the player's own (Config > Display > Frame
-		 * Rate). Taking FastCS's default instead would hold it at 30
-		 * after every cutscene.
-		 */
-		if (n == 3 && !strcasecmp(w[1], "FrameRateDivisor")) {
-			char *end;
-			long d = strtol(w[2], &end, 10);
-			if (*end || d < 0)
-				return chatf("config: FrameRateDivisor takes 0 (uncapped) or 1 and up (your own frame rate)"),
-				       1;
-			xi_fps_request(d == 0 ? 0 : -1);
+	for (int i = 0; i < g_nwords; ++i)
+		if (!strcasecmp(c, g_words[i].word) &&
+		    g_words[i].fn(line, dbl))
 			return 1;
-		}
-		return chatf("config: %s is not supported here (FrameRateDivisor is)",
-			     n > 1 ? w[1] : "a setting"),
-		       1;
-	}
 	return 0;
 }
 
@@ -659,7 +553,7 @@ int xi_command(const char *in, int mode, int injected)
 	if ((line[0] == '/') && host_command(line))
 		return 1;
 
-	XiEvent e;
+	struct xi_event e;
 	memset(&e, 0, sizeof e);
 	e.name = "command";
 	e.mode = mode;
@@ -677,7 +571,7 @@ int xi_command(const char *in, int mode, int injected)
 	 * change or block it.
 	 */
 	static uint8_t mod[1024];
-	XiEvent t;
+	struct xi_event t;
 	memset(&t, 0, sizeof t);
 	t.name = "text_out";
 	t.mode = mode;

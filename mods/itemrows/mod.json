@@ -1,0 +1,17 @@
+{
+  "name": "itemrows",
+  "title": "Item list rows",
+  "version": "1.0",
+  "platforms": ["*"],
+  "needs": {
+    "sites": [
+      "wraps.list_init", "wraps.list_set_line", "wraps.list_reposition",
+      "wraps.list_jump", "addresses.list_clip", "addresses.list_resize",
+      "addresses.game_new", "addresses.button_ctor",
+      "addresses.button_resource", "addresses.button_locate",
+      "addresses.button_shape", "addresses.list_add_tail",
+      "addresses.item_ctrl_list", "addresses.item_ctrl_move",
+      "addresses.item_info", "addresses.ui_windows"
+    ]
+  }
+}

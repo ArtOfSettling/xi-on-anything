@@ -20,12 +20,12 @@
 
 #include "imgui.h"
 
-#include "game.h"
+#include "../svc/game.h"
 #include "host.h"
 #include "mods.h"
-#include "res.h"
+#include "../svc/res.h"
 #include "ui.hpp"
-#include "xi.h"
+#include "../svc/xi.h"
 
 namespace
 {

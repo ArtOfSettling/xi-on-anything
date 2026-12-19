@@ -65,8 +65,9 @@
 #include "lua.h"
 
 #include "../frame.h"
-#include "game.h"
-#include "xi.h"
+#include "../svc/game.h"
+#include "../svc/xi.h"
+#include "host.h"
 
 int xi_game_open(lua_State *L);
 

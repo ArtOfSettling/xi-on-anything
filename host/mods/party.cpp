@@ -22,7 +22,7 @@
 
 #include "imgui.h"
 
-#include "game.h"
+#include "../svc/game.h"
 #include "host.h"
 #include "mods.h"
 #include "ui.hpp"

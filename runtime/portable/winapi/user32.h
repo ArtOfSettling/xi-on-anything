@@ -19,6 +19,11 @@ void user32_set_view(float x, float y, float w, float h);
 int user32_view_point(float *x, float *y);
 /* 0 while another app has the keyboard focus */
 int user32_focused(void);
+/*
+ * For an interface that draws its own pointer (host/svc/claims.h): while on,
+ * the system pointer hides over the game while it has the focus.
+ */
+void user32_hide_cursor(int on);
 /* The SDL_Window behind a guest HWND (for the graphics layer), or NULL. */
 void *user32_sdl_window(uint32_t hwnd);
 /* A window's client size (unchanged if hwnd is not ours); the desktop's mode. */
@@ -90,3 +95,25 @@ extern void (*user32_resize_hook)(uint32_t hwnd, int width, int height);
  */
 #define USER32_MOUSE_GIVEN 8
 int user32_mouse_given(int i, float *fx, float *fy);
+/*
+ * Panels (host/svc/panel.h): a box, 0..1 of the window across and down, set
+ * at each of the panel's draws. Over it the mouse's wheel and left drags go
+ * to the panel, not the game.
+ */
+void user32_set_mouse_box(float x0, float y0, float x1, float y1);
+/*
+ * What the mouse did over the box since the last call, in fractions of the
+ * window: the wheel's zoom (1 for none) and a drag; with Shift held, the
+ * box's growth (1 for none) and a drag of the box, *placed once let go.
+ */
+struct user32_box_input {
+	float zoom, dx, dy;
+	float grow, mx, my;
+	int placed;
+};
+void user32_box_input(struct user32_box_input *in);
+/*
+ * 1 when a key (SDL scancode) pressed now closes the panel. The game gets
+ * Escape for it.
+ */
+extern int (*user32_box_closer)(int scancode, int mods);

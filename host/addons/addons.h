@@ -9,12 +9,6 @@ extern "C" {
 #endif
 
 typedef struct AddonsSetup {
-	const char *
-		data_dir; /* where ashita/, windower/ and xi/ live (created if missing) */
-	const char *game_dir; /* the game's install folder on the host */
-	const char *const *
-		dat_overlays; /* DAT overlay folders, first wins (resources read through them) */
-	unsigned ndat_overlays;
 	/*
 	 * host64's frame rate. fps_field returns where the game keeps its
 	 * divisor, 0 if not known. fps_request takes the divisor an addon
@@ -28,9 +22,9 @@ typedef struct AddonsSetup {
 } AddonsSetup;
 
 /*
- * Call before the game starts. Installs the wraps (command line, chat log,
- * packets) and the input and overlay hooks. Nothing runs until the first
- * frame.
+ * Call after svc_init (svc/svc.h), before the game starts. Joins the event
+ * bus and installs the input and overlay hooks. Nothing runs until the
+ * first frame.
  */
 void addons_init(const AddonsSetup *s);
 /* Every frame, from the D3D8 Present hook (game thread, guest lock held). */
@@ -64,8 +58,6 @@ int addons_harness(const char *script);
  *
  * send queues a packet for the server with the next buffer the game sends.
  */
-void addons_packet_tap(void (*tap)(const uint8_t *p, size_t n));
-void addons_packet_send(const uint8_t *p, size_t n);
 
 #ifdef __cplusplus
 }

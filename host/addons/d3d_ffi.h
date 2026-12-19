@@ -69,6 +69,11 @@ int xi_gui_d3d_texture_exists(uint32_t id);
 /* Counts the overlay's frames (a new one at each xi_gui_begin). */
 uint32_t xi_gui_d3d_frame(void);
 /*
+ * Where the draws after it go: 0 under everything the addons draw, 1 among
+ * the addons' Direct3D draws (the default), 2 over the addons' windows.
+ */
+void xi_gui_d3d_layer(int layer);
+/*
  * Draws a list of n triangle vertices. tex is a gui texture, or 0 for
  * none. When blend is set, src and dst are D3DBLEND factors.
  */

@@ -35,7 +35,7 @@
 #include "../../runtime/portable/winapi/d3d8.h"
 #include "d3d_ffi.h"
 #include "host.h"
-#include "res.h"
+#include "../svc/res.h"
 #include "../../runtime/portable/winapi/user32.h"
 
 typedef struct {

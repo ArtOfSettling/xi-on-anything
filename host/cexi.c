@@ -78,7 +78,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "addons/addons.h"
+#include "svc/packets.h"
 #include "build.h"
 #include "cexi.h"
 #include "gthread.h"
@@ -127,7 +127,7 @@ static void item_general(Guest *g)
 	if (h)
 		h(g); /* the same arguments and return: it pops what this would */
 	else
-		rt_orig_cexi_item_general(g);
+		RT_NEXT(cexi_item_general, item_general, g);
 }
 #endif
 
@@ -165,7 +165,7 @@ static int setup_item_ranges(void)
 	}
 	wr32(monstrosity + 8, CUSTOM_END);
 	wr32(monstrosity + 16, g_handler[KIND_GENERAL]);
-	rt_wrap_cexi_item_general = item_general;
+	RT_WRAP(cexi_item_general, RT_ORDER_NORMAL, item_general);
 	return 1;
 #else
 	rt_log("[recomp] cexi: build %s has no item range table or handler; custom items are off\n",
@@ -775,18 +775,18 @@ static int setup_slots(const char *game)
 	wr8(R_SPELL_BITS + BITS, 1), wr8(R_CMD_BITS + BITS, 1),
 		wr8(R_CMD_BITS + BITS + 1, 1); /* "data arrived" */
 	g_game = game;
-	rt_hook_cexi_spell_list = spell_list;
-	rt_hook_cexi_cmd_list = cmd_list;
-	rt_wrap_cexi_cmd_fill = cmd_fill;
-	rt_hook_cexi_ja_search = ja_search;
-	rt_hook_cexi_fx_spell_edi = fx_spell_edi;
-	rt_hook_cexi_fx_spell_eax = fx_spell_eax;
-	rt_hook_cexi_fx_ja_eax = fx_ja_eax;
-	rt_hook_cexi_fx_dispatch = fx_dispatch;
-	rt_hook_cexi_ws_bank = ws_bank;
-	rt_hook_cexi_ws_join = ws_join;
-	rt_hook_cexi_file_tables = file_tables;
-	addons_packet_tap(packet_in);
+	RT_HOOK(cexi_spell_list, RT_ORDER_NORMAL, spell_list);
+	RT_HOOK(cexi_cmd_list, RT_ORDER_NORMAL, cmd_list);
+	RT_WRAP(cexi_cmd_fill, RT_ORDER_NORMAL, cmd_fill);
+	RT_HOOK(cexi_ja_search, RT_ORDER_NORMAL, ja_search);
+	RT_HOOK(cexi_fx_spell_edi, RT_ORDER_NORMAL, fx_spell_edi);
+	RT_HOOK(cexi_fx_spell_eax, RT_ORDER_NORMAL, fx_spell_eax);
+	RT_HOOK(cexi_fx_ja_eax, RT_ORDER_NORMAL, fx_ja_eax);
+	RT_HOOK(cexi_fx_dispatch, RT_ORDER_NORMAL, fx_dispatch);
+	RT_HOOK(cexi_ws_bank, RT_ORDER_NORMAL, ws_bank);
+	RT_HOOK(cexi_ws_join, RT_ORDER_NORMAL, ws_join);
+	RT_HOOK(cexi_file_tables, RT_ORDER_NORMAL, file_tables);
+	xi_packet_tap(packet_in);
 	g_slots = 1;
 	return 1;
 }
@@ -809,7 +809,7 @@ void cexi_frame(void)
 				     1 /* version */,
 				     CEILING & 0xFF,
 				     CEILING >> 8 };
-		addons_packet_send(hello, sizeof hello);
+		xi_packet_send(hello, sizeof(hello));
 	}
 	/* the menu order; the hooks are on mov [global],eax */
 	sync_order(&g_spells, rd32(FFXI_HOOK_CEXI_SPELL_LIST + 1));

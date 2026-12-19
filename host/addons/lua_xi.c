@@ -34,7 +34,8 @@
 #include "host.h"
 #include "../frame.h"
 #include "../modern.h"
-#include "res.h"
+#include "../svc/res.h"
+#include "mods/mods.h" /* XI_MOD_<NAME>_OFF, for the mods' shims */
 #include "plat.h"
 
 #include "lauxlib.h"
@@ -109,7 +110,8 @@ static void push_addr(lua_State *L, uint32_t guest)
 static void code_write(lua_State *L, uint32_t a, const void *src, uint32_t n)
 {
 	Addon *ad = addon_of(L);
-	xi_code_patch(ad, a, (const uint8_t *)src, n);
+
+	xi_code_patch(ad ? ad->name : "?", a, (const uint8_t *)src, n);
 	xi_fps_write(a, (const uint8_t *)src, n);
 }
 
@@ -947,7 +949,7 @@ static int a_send(lua_State *L)
 	const char *to = luaL_optstring(L, 1, "");
 	size_t n;
 	const char *s = luaL_checklstring(L, 2, &n);
-	XiEvent e;
+	struct xi_event e;
 	memset(&e, 0, sizeof e);
 	e.name = "message";
 	e.data = (const uint8_t *)s, e.size = n;
@@ -1310,6 +1312,24 @@ static const luaL_Reg MISC[] = { { "log", x_log },
 				 { "utf8_to_sjis", x_utf8_to_sjis },
 				 { NULL, NULL } };
 
+/*
+ * The DLLs whose ffi.load is the host's own exports, as a set of names
+ * without ".dll" (shims.json and the built mods', by tools/mods.py).
+ */
+static void ffi_dlls(lua_State *L)
+{
+	static const char *const DLLS[] = {
+#include "xi_host_dlls.inc"
+		NULL,
+	};
+
+	lua_newtable(L);
+	for (int i = 0; DLLS[i]; ++i) {
+		lua_pushboolean(L, 1);
+		lua_setfield(L, -2, DLLS[i]);
+	}
+}
+
 static void sub(lua_State *L, const char *name, const luaL_Reg *fns)
 {
 	lua_newtable(L);
@@ -1334,6 +1354,8 @@ void xi_lua_open(lua_State *L, Addon *a)
 	sub(L, "input", INPUT_FNS);
 	sub(L, "addons", ADDONS);
 	sub(L, "fs", FS);
+	ffi_dlls(L);
+	lua_setfield(L, -2, "ffi_dlls");
 	xi_windower_open(L), lua_setfield(L, -2, "windower_native");
 	xi_game_open(L);
 	lua_setfield(L, -2, "game");

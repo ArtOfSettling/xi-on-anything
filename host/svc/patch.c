@@ -19,7 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "host.h"
+#include "events.h"
+#include "xi.h"
 
 static uint8_t *g_snap; /* the code as last seen */
 static uint32_t g_text, g_size;
@@ -106,7 +107,8 @@ static void report(const char *who, uint32_t a, const uint8_t *old,
 	       function_of(a), k ? oh : "", k ? nh : "");
 }
 
-void xi_code_patch(Addon *a, uint32_t addr, const uint8_t *bytes, uint32_t n)
+void xi_code_patch(const char *who, uint32_t addr, const uint8_t *bytes,
+		   uint32_t n)
 {
 	snapshot();
 	if (!g_snap || !n || addr + n <= g_text || addr >= g_text + g_size)
@@ -116,7 +118,7 @@ void xi_code_patch(Addon *a, uint32_t addr, const uint8_t *bytes, uint32_t n)
 	const uint8_t *old = GUEST_PTR(lo);
 	if (!memcmp(old, bytes + (lo - addr), hi - lo))
 		return; /* the same bytes again */
-	report(a ? a->name : "?", lo, old, bytes + (lo - addr), hi - lo);
+	report(who, lo, old, bytes + (lo - addr), hi - lo);
 	++g_changes;
 	/*
 	 * Update the snapshot so the watcher does not report this write again.
@@ -175,7 +177,7 @@ void xi_patch_watch(void)
 		g_pending_lo = 0xFFFFFFFFu;
 		g_pending_hi = 0;
 	}
-	int addons_on = xi_addon_count() != 0;
+	int addons_on = xi_events_active();
 
 	if (!addons_on && !any_patch_active())
 		return;

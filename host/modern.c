@@ -65,6 +65,7 @@
 #include "modern.h"
 #include "addons/host.h"
 #include "mods/mods.h"
+#include "svc/config.h"
 #ifdef FFXI_MOBILE
 #include "display_fit.h"
 #endif
@@ -222,8 +223,8 @@ typedef struct Row {
 	const char *key; /* a settings file key; "@..." is host64's */
 	int kind;
 	int nopt;
-	const char *opt[5];
-	float val[5];
+	const char *opt[7];
+	float val[7];
 	float lo, hi; /* a slider's range */
 	const char *help;
 } Row;
@@ -286,16 +287,11 @@ static int g_nfx_keys;
 enum {
 	ADDON_VIS = 10,
 };
-#define ADDON_ROW          \
-	{ "",              \
-	  "@addon",        \
-	  TOGGLE,          \
-	  2,               \
-	  { "ON", "OFF" }, \
-	  { 1, 0 },        \
-	  0,               \
-	  0,               \
-	  "ON loads it now and each time the game starts. OFF unloads it." }
+#define ADDON_HELP                                                    \
+	"ON loads it now and each time the game starts. OFF unloads " \
+	"it. Mods change at the next start."
+#define ADDON_ROW \
+	{ "", "@addon", TOGGLE, 2, { "ON", "OFF" }, { 1, 0 }, 0, 0, ADDON_HELP }
 static const Row ADDON_ROWS[ADDON_VIS] = { ADDON_ROW, ADDON_ROW, ADDON_ROW,
 					   ADDON_ROW, ADDON_ROW, ADDON_ROW,
 					   ADDON_ROW, ADDON_ROW, ADDON_ROW,
@@ -689,6 +685,11 @@ static void quality_fill(void)
 
 static float get(const Row *r)
 {
+	if (r->key[0] == '&') {
+		const struct config_row *c = config_row(atoi(r->key + 1));
+
+		return config_get_float(c->section, c->key, c->dflt);
+	}
 	if (pmap_ctl(r->key) >= 0)
 		return (float)padmap_get(pmap_ctl(r->key));
 	if (!strncmp(r->key, "@pad", 4))
@@ -752,6 +753,14 @@ static void fx_put(const char *key, float v)
 
 static void set(const Row *r, float v)
 {
+	if (r->key[0] == '&') {
+		const struct config_row *c = config_row(atoi(r->key + 1));
+
+		config_set_float(c->section, c->key, v);
+		if (c->changed)
+			c->changed(v);
+		return;
+	}
 	List *l = list_of(r->key);
 	if (pmap_ctl(r->key) >=
 	    0) /* the controller's mapping, applied and saved at once (padmap.c) */
@@ -1210,12 +1219,12 @@ static const Row SHADOWS_ROWS[] = {
 	{ "Lamp Shadows",
 	  "scene_lamp_shadows",
 	  CHOICE,
-	  4,
-	  { "Off", "1", "2", "4" },
-	  { 0, 1, 2, 4 },
+	  7,
+	  { "Off", "1", "2", "4", "8", "16", "24" },
+	  { 0, 1, 2, 4, 8, 16, 24 },
 	  0,
 	  0,
-	  "How many of the nearest lamps cast shadows of characters." },
+	  "How many of the nearest lamps cast shadows. A lamp without one lights through walls." },
 	{ "Walls Cast",
 	  "scene_lamp_zone",
 	  TOGGLE,
@@ -2617,9 +2626,9 @@ static Page PAGES[] = {
 	{ "menu    gamepadw", "Gamepad",
 	  "Which button does what: the game's gamepad settings.", 0x1c0209u,
 	  GAMEPAD_ROWS, sizeof GAMEPAD_ROWS / sizeof GAMEPAD_ROWS[0] },
-	/* last: there only with the addon host (g_npages) */
+	/* last: there only with mods or the addon host (g_npages) */
 	{ "menu    addonw10", "Addons",
-	  "Turn the installed addons (Ashita, Windower and xi) on and off.",
+	  "Turn mods and the installed addons (Ashita, Windower and xi) on and off.",
 	  0x1c0201u, ADDON_ROWS, ADDON_VIS },
 };
 enum {
@@ -2652,8 +2661,7 @@ static const Spare SPARES[] = {
 	{ ADVANCED_ENTRY, "menu    conf1win", 1 },
 };
 
-static int
-	g_npages; /* the pages there are: all but Addons without the addon host */
+static int g_npages; /* all but Addons without mods or the addon host */
 static int g_spr_track,
 	g_spr_fill; /* a slider's hit area (nothing to see) and its fill */
 /*
@@ -2661,8 +2669,8 @@ static int g_spr_track,
  * scroll bar's track and thumb (a 4-tall piece each, repeated down its length),
  * and the panel for each row count.
  */
-static int g_spr_glyph[95], g_spr_kind[3], g_spr_new, g_spr_bar_track,
-	g_spr_bar_thumb, g_addon_panel[ADDON_VIS + 1];
+static int g_spr_glyph[95], g_spr_kind[4], g_spr_new, g_spr_restart,
+	g_spr_bar_track, g_spr_bar_thumb, g_addon_panel[ADDON_VIS + 1];
 static uint32_t g_addon_layout[ADDON_VIS + 1], g_addon_size[ADDON_VIS + 1],
 	g_addon_str[ADDON_VIS + 1];
 
@@ -2939,13 +2947,16 @@ static int build_sheet(void)
 		g_spr_glyph[c] = sprite_begin();
 		words(0, 0, one, 0);
 	}
-	static const char *const KINDS[3] = { "xi", "Ashita", "Windower" };
-	for (int k = 0; k < 3; ++k) {
+	static const char *const KINDS[4] = { "xi", "Ashita", "Windower",
+					      "Mod" };
+	for (int k = 0; k < 4; ++k) {
 		g_spr_kind[k] = sprite_begin();
 		words_in(0, 0, KINDS[k], 0x5a5a5a7fu);
 	}
 	g_spr_new = sprite_begin();
 	words_in(0, 0, "New", 0x7f6c207fu);
+	g_spr_restart = sprite_begin();
+	words_in(0, 0, "Restart", 0x7f6c207fu);
 	g_spr_bar_track = sprite_begin();
 	part(0, 0, 6, 4, 64, 8, 0, 0, 0x7f7f7f20u, M_ITEM, GAUGE);
 	g_spr_bar_thumb = sprite_begin();
@@ -3397,11 +3408,15 @@ static void addons_draw(const Page *p, uint32_t window)
 		const char *kind = g_addons->kind(i);
 		int k = !strcmp(kind, "Ashita")	  ? 1 :
 			!strcmp(kind, "Windower") ? 2 :
+			!strcmp(kind, "Mod")	  ? 3 :
 						    0,
 		    kx = ox + last->x + last->w + 12;
 		draw_at(list, g_spr_kind[k], kx, y);
 		if (g_addons->is_new(i))
 			draw_at(list, g_spr_new,
+				kx + text_width("Windower") + 8, y);
+		else if (g_addons->restart && g_addons->restart(i))
+			draw_at(list, g_spr_restart,
 				kx + text_width("Windower") + 8, y);
 	}
 	if (g_addon_n > p->nrows) {
@@ -4984,6 +4999,72 @@ static int adv_setup(uint32_t page_vt)
 }
 
 /* Returns 0 when this is not the build the addresses are for. */
+/*
+ * The rows mods add (svc/config.h): each page they name gets a copy of its
+ * rows with theirs put in, at the end of the group of their header, or
+ * under a new header at the page's end. A row's key is "&" and its index.
+ * Not on Gamepad or Addons, whose rows are drawn their own way.
+ */
+static Row g_page_rows[NPAGES][MAX_ROWS];
+static char g_mod_keys[32][8];
+
+static void add_mod_rows(void)
+{
+	static int done;
+
+	if (done)
+		return;
+	done = 1;
+	for (int i = 0; i < config_rows() && i < 32; ++i) {
+		const struct config_row *c = config_row(i);
+		int k = 0, at, h;
+
+		while (k < PAGE_GAMEPAD && strcmp(PAGES[k].title, c->page))
+			++k;
+		if (k == PAGE_GAMEPAD || PAGES[k].nrows + 2 > MAX_ROWS) {
+			fprintf(stderr, "[modern] no room for %s on %s\n",
+				c->label, c->page);
+			continue;
+		}
+		Page *p = &PAGES[k];
+		Row *rows = g_page_rows[k];
+
+		if (p->rows != rows) {
+			memcpy(rows, p->rows, sizeof(Row) * (size_t)p->nrows);
+			p->rows = rows;
+		}
+		for (h = 0; h < p->nrows; ++h)
+			if (rows[h].kind == HEADER &&
+			    !strcmp(rows[h].label, c->group))
+				break;
+		if (h == p->nrows) {
+			rows[p->nrows++] = (Row){ .label = c->group,
+						  .key = "",
+						  .kind = HEADER,
+						  .help = "" };
+			at = p->nrows;
+		} else {
+			for (at = h + 1;
+			     at < p->nrows && rows[at].kind != HEADER; ++at)
+				;
+		}
+		memmove(&rows[at + 1], &rows[at],
+			sizeof(Row) * (size_t)(p->nrows - at));
+		p->nrows++;
+		snprintf(g_mod_keys[i], sizeof(g_mod_keys[i]), "&%d", i);
+		Row *r = &rows[at];
+		*r = (Row){ c->label, g_mod_keys[i], CHOICE, c->nopt };
+		if (c->nopt == 2 && !strcmp(c->opt[0], "ON") &&
+		    !strcmp(c->opt[1], "OFF"))
+			r->kind = TOGGLE;
+		for (int o = 0; o < c->nopt; ++o) {
+			r->opt[o] = c->opt[o];
+			r->val[o] = c->val[o];
+		}
+		r->help = c->help ? c->help : "";
+	}
+}
+
 static int setup(void)
 {
 	static const uint32_t CONFIG_KNOWN[7] = { FFXI_MODERN_CONFIG_SLOT0,
@@ -5002,6 +5083,7 @@ static int setup(void)
 		    rd32(CONFIG_VTBL + 4u * i) != CONFIG_KNOWN[i])
 			return 0;
 	g_npages = g_addons ? NPAGES : NPAGES - 1;
+	add_mod_rows();
 	for (size_t k = 0; k < sizeof SPARES / sizeof SPARES[0]; ++k)
 		if (!guest_is(SPARES[k].at, SPARES[k].was, 16) ||
 		    (SPARES[k].dup &&
@@ -5501,7 +5583,7 @@ static void volume_wrap(Guest *g)
 	uint32_t id = rt_arg(g, 0);
 	int k = (int)id - VOLUME_IDS;
 
-	rt_orig_config_set(g);
+	RT_NEXT(config_set, volume_wrap, g);
 	if (g_volume_setting || k < 0 || k > 1)
 		return;
 
@@ -6053,12 +6135,12 @@ void modern_init(const ModernSetup *setup)
 #ifdef FFXI_WRAP_CONFIG_SET
 	g_volume_mtime = volume_file_time(path);
 	if (FFXI_MODERN)
-		rt_wrap_config_set = volume_wrap;
+		RT_WRAP(config_set, RT_ORDER_NORMAL, volume_wrap);
 #endif
 }
 
 /*
- * /menu set and /menu dump (host/addons/cmd.c): the Config rows as a test
+ * /menu set and /menu dump (host/svc/cmd.c): the Config rows as a test
  * drives them, with no screen. A row's own rules run (Overall Quality,
  * Renderer), unlike /fx set.
  */

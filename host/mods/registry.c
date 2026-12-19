@@ -1,11 +1,12 @@
 /* The mods' list, their on/off state and their input. See mods.h. */
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
 
 #include "mods.h"
+#include "../svc/config.h"
+#include "../svc/life.h"
 
 /* The hub is last, so its sheet takes taps over every other mod's keys. */
 static const struct mod *const MODS[] = { &MOD_ACTIONS, &MOD_CHAT,   &MOD_PARTY,
@@ -24,8 +25,10 @@ struct queued {
 	float x, y;
 };
 
+/* Their section of mods.cfg, which the host's settings service keeps. */
+#define SECTION "touch"
+
 static int g_on[NMODS];
-static char g_path[1100];
 
 /* Under g_lock: the hit rects, the pointers held, and the queue. */
 static SDL_Mutex *g_lock;
@@ -52,17 +55,6 @@ int mods_on(int i)
 	return i >= 0 && i < NMODS && g_on[i];
 }
 
-static void save(void)
-{
-	FILE *f = g_path[0] ? fopen(g_path, "w") : NULL;
-
-	if (!f)
-		return;
-	for (int i = 0; i < NMODS; ++i)
-		fprintf(f, "%s=%d\n", MODS[i]->key, g_on[i]);
-	fclose(f);
-}
-
 void mods_set_on(int i, int on)
 {
 	if (i < 0 || i >= NMODS || g_on[i] == !!on)
@@ -81,7 +73,7 @@ void mods_set_on(int i, int on)
 		SDL_UnlockMutex(g_lock);
 	}
 	fprintf(stderr, "[mods] %s %s\n", MODS[i]->key, on ? "on" : "off");
-	save();
+	config_set_int(SECTION, MODS[i]->key, g_on[i]);
 }
 
 int mods_blocks(int block)
@@ -92,36 +84,24 @@ int mods_blocks(int block)
 	return 0;
 }
 
-void mods_init(const char *data_dir)
+/* mods.cfg is read after the addon host starts, so this waits for setup. */
+static void load(void)
 {
-	size_t n = strlen(data_dir);
-	char line[256];
-	FILE *f;
+	for (int i = 0; i < NMODS; ++i) {
+		g_on[i] = config_get_int(SECTION, MODS[i]->key, 0) != 0;
+		if (g_on[i] && MODS[i]->on)
+			MODS[i]->on(1);
+	}
+}
 
+void mods_init(void)
+{
 	if (!g_lock)
 		g_lock = SDL_CreateMutex();
 	mods_hooks_init();
 	for (int k = 0; k < HELD; ++k)
 		g_held[k].mod = -1;
-	snprintf(g_path, sizeof(g_path), "%s%smods.cfg", data_dir,
-		 n && data_dir[n - 1] != '/' ? "/" : "");
-	f = fopen(g_path, "r");
-	if (!f)
-		return;
-	while (fgets(line, sizeof(line), f)) {
-		char *eq = strchr(line, '=');
-
-		if (!eq)
-			continue;
-		*eq = 0;
-		for (int i = 0; i < NMODS; ++i)
-			if (!strcmp(line, MODS[i]->key))
-				g_on[i] = atoi(eq + 1) != 0;
-	}
-	fclose(f);
-	for (int i = 0; i < NMODS; ++i)
-		if (g_on[i] && MODS[i]->on)
-			MODS[i]->on(1);
+	life_add(LIFE_SETUP, LIFE_ORDER_NORMAL, "touch mods", load);
 }
 
 static int g_key, g_key_frames; /* the key mods_press_key holds */

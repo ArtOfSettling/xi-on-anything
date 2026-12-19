@@ -1,5 +1,5 @@
 /*
- * host/addons/game.c against the unpacked image, with no running game. Every
+ * host/svc/game.c against the unpacked image, with no running game. Every
  * pattern must resolve to the address documented in game.c, and the generic
  * field path must read and write planted data.
  *
@@ -10,7 +10,7 @@
  * entity, reached through the image's own globals.
  *
  *   clang -std=c11 -O1 -Wall -DRT_GUEST_WINDOW -DXI_GAME_NO_GUEST_CALL -Iruntime -Iruntime/portable \
- *       -Ihost/addons -o build/game_test tests/addons/game_test.c host/addons/game.c
+ *       -Ihost/svc -o build/game_test <this file> host/svc/game.c
  *   build/game_test [generated/FFXiMain.unpacked.dll]
  */
 #include <stdarg.h>

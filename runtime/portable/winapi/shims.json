@@ -1,0 +1,31 @@
+{
+  "_doc": "The Windows DLLs this host stands in for. guest: the game and translated code reach it through LoadLibrary and GetProcAddress (winapi/*.c's ShimDef tables). host: addons' ffi.load gets the host's own exports for it (host/addons/*_ffi.c). Guest order sets module handles: add at the end. A mod adds its own under \"shims\" in mod.json.",
+  "shims": [
+    {"dll": "kernel32.dll", "guest": true, "host": true},
+    {"dll": "user32.dll", "guest": true, "host": true},
+    {"dll": "gdi32.dll", "guest": true, "host": true},
+    {"dll": "advapi32.dll", "guest": true, "host": true},
+    {"dll": "ws2_32.dll", "guest": true},
+    {"dll": "winmm.dll", "guest": true, "host": true},
+    {"dll": "ole32.dll", "guest": true, "host": true},
+    {"dll": "oleaut32.dll", "guest": true},
+    {"dll": "imm32.dll", "guest": true},
+    {"dll": "dsound.dll", "guest": true},
+    {"dll": "dinput8.dll", "guest": true},
+    {"dll": "d3d8.dll", "guest": true, "host": true},
+    {"dll": "version.dll", "guest": true},
+    {"dll": "shell32.dll", "guest": true, "host": true},
+    {"dll": "ntdll.dll", "guest": true, "host": true},
+    {"dll": "wsock32.dll", "guest": true},
+    {"dll": "dpnhpast.dll", "guest": true,
+     "note": "DirectX 8.1's NAT helper. FFXiMain only checks that it loads (0x100160b0), as its DirectX 8.1 test, and quits without it."},
+    {"dll": "xinputdll.dll", "guest": true,
+     "note": "The game folder's XInput wrapper. Its exports are dinput.c's XInput shims."},
+    {"dll": "d3dx8.dll", "host": true},
+    {"dll": "d3dx9.dll", "host": true},
+    {"dll": "msvcrt.dll", "host": true},
+    {"dll": "psapi.dll", "host": true},
+    {"dll": "gdifonttexture.dll", "host": true,
+     "note": "ThornyFFXI's gdifonts renderer (tHotBar, tCrossBar), gdifont_ffi.c."}
+  ]
+}

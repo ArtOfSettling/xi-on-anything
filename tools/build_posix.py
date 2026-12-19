@@ -13,9 +13,13 @@
         offscreen, without the game (tests/gfx/gfx_test.c, tests/gfx/d3d8_test.c)
   python3 tools/build_posix.py vfstest                   the game's paths to host paths (runtime/portable/vfs.c),
         without the game (tests/runtime/vfs_test.c)
+  python3 tools/build_posix.py hookstest                 the hook registry
+        (runtime/hookreg.c), without the game (tests/runtime/hooks_test.c)
   python3 tools/build_posix.py keytest                   the graphics back ends' map hash and compare
   python3 tools/build_posix.py grasstest                 grass tufts
         (runtime/portable/gfx/gfx_key.h), without a GPU (tests/gfx/gfx_key_test.c)
+  python3 tools/build_posix.py svctest                   the host services
+        (host/svc), without the game (tests/svc/svc_test.c)
   python3 tools/build_posix.py pacetest                  frame pacing
         (host/pace.c) against a made-up display, without the game
         (tests/host/pace_test.c), plus the group clock on Linux
@@ -233,7 +237,16 @@ HOST_SOURCES = ['runtime/portable/winapi/user32.c', 'runtime/portable/winapi/d3d
                 'host/kzpose.c', 'host/kzpose_core.c', 'host/kzpose_fast.c',
                 'host/kzpose_trace.c', 'host/calclight.c', 'host/envfast.c',
                 'host/mathfast.c', 'host/ftol.c', 'host/uifast.c',
-                'host/uipkt.c', 'host/kzdraw.c'] + GFX_SOURCES
+                'host/uipkt.c', 'host/kzdraw.c', 'host/svc/life.c',
+                'host/svc/config.c', 'host/svc/svc.c', 'host/svc/guest.c',
+                'host/svc/events.c', 'host/svc/chat.c', 'host/svc/packets.c',
+                'host/svc/patch.c', 'host/svc/game.c',
+                'host/svc/res.c', 'host/svc/keys.c',
+                'host/svc/overlay.c', 'host/svc/cmd.c', 'host/svc/mods.c',
+                'host/svc/panel.c', 'host/svc/clock.c', 'host/svc/draw.c',
+                'host/svc/gameui.c', 'host/svc/claims.c',
+                'host/mod_list.c', 'generated/mods/mods_table.c'
+                ] + build.mods.sources() + GFX_SOURCES
 # the addon host (host/addons/, docs/addons.md): C, C++ (ImGui) and its embedded Lua
 # with the mods (host/mods/), which draw and take input through it
 _HOST = os.path.join(
@@ -677,6 +690,14 @@ def vfstest():
     run(['build/vfs_test'])
 
 
+def hookstest():
+    """The hook registry (runtime/hookreg.c): tests/runtime/hooks_test.c."""
+    os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
+    run(CC + CFLAGS + ['-o', 'build/hooks_test',
+                       'tests/runtime/hooks_test.c', 'runtime/hookreg.c'])
+    run(['build/hooks_test'])
+
+
 def grasstest():
     """runtime/portable/gfx/gfx_grass.h on this host: tests/gfx/grass_test.c."""
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
@@ -690,6 +711,16 @@ def keytest():
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
     run(CC + CFLAGS + ['-o', 'build/gfx_key_test', 'tests/gfx/gfx_key_test.c'])
     run(['build/gfx_key_test'])
+
+
+def svctest():
+    """Test the host services (host/svc) without the game."""
+    os.makedirs(os.path.join(ROOT, 'build', 'svc_test'), exist_ok=True)
+    run(CC + CFLAGS + ['-o', 'build/svc_test/svc_test',
+                       'tests/svc/svc_test.c', 'host/svc/life.c',
+                       'host/svc/config.c', 'host/svc/overlay.c',
+                       'host/svc/mods.c'])
+    run(['build/svc_test/svc_test', 'build/svc_test'])
 
 
 def pacetest():
@@ -912,7 +943,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('target', choices=[
         'prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest',
-        'grasstest', 'pacetest', 'giltest', 'datuitest', 'app', 'kit',
+        'hookstest',
+        'grasstest', 'pacetest', 'svctest', 'giltest', 'datuitest', 'app',
+        'kit',
         'desktop', 'host64-headless', 'host64-headless-vk'])
     ap.add_argument('--out', default='build/kit')  # kit: where it goes
     ap.add_argument('--kit')  # host64: build from this kit
@@ -939,12 +972,16 @@ def main():
         return gfxtest()
     if args.target == 'vfstest':
         return vfstest()
+    if args.target == 'hookstest':
+        return hookstest()
     if args.target == 'keytest':
         return keytest()
     if args.target == 'grasstest':
         return grasstest()
     if args.target == 'pacetest':
         return pacetest()
+    if args.target == 'svctest':
+        return svctest()
     if args.target == 'giltest':
         return giltest()
     if args.target == 'kit':

@@ -196,7 +196,7 @@ static uint32_t g_pose_hidden, g_pose_by[PS2_POSE_REASONS]; /* per line */
 static void pe_pose(Guest *g)
 {
 	if (rd32(g->esp) - RD != FFXI_POSE_HIDDEN_RET) {
-		rt_orig_pose(g);
+		RT_NEXT(pose, pe_pose, g);
 		return;
 	}
 	uint32_t obj = g->ecx, actor = rt_arg(g, 0), world = rt_arg(g, 1);
@@ -227,7 +227,7 @@ static void pe_pose(Guest *g)
 	g_pose_hidden++;
 	g_pose_by[r]++;
 	if (r != PS2_POSE_SKIP) {
-		rt_orig_pose(g);
+		RT_NEXT(pose, pe_pose, g);
 		return;
 	}
 	rt_return(g, (g->eax & ~0xffu) | 1u, 16);
@@ -271,7 +271,7 @@ static void pe_pose_setup(void)
 #endif
 	g_pose_near2 = (float)(near_ * near_);
 	if (g_pose_on) {
-		rt_wrap_pose = pe_pose;
+		RT_WRAP(pose, RT_ORDER_NORMAL, pe_pose);
 		g_pe_any = 1;
 	}
 	if (g_pose_on || pe_loud("FFXI_PS2_POSE"))
@@ -323,7 +323,7 @@ static uint32_t g_fx_calls, g_fx_scaled; /* since the last line */
 
 static void pe_fx_density(Guest *g)
 {
-	rt_orig_fx_density(g);
+	RT_NEXT(fx_density, pe_fx_density, g);
 	g_fx_calls++;
 	if (g_fx_factor >= 1.0f || rd8(FFXI_FX_FULL + RD))
 		return;
@@ -358,7 +358,7 @@ static void pe_fx_setup(void)
 	g_fx_min = (float)pe_envf("FFXI_PS2_FXMIN", PS2_FX_MIN_FLOOR, 1.0, 0.3);
 	if (g_fx_on) {
 		pe_pressure_setup();
-		rt_wrap_fx_density = pe_fx_density;
+		RT_WRAP(fx_density, RT_ORDER_NORMAL, pe_fx_density);
 		g_pe_any = 1;
 	}
 	if (g_fx_on)
@@ -459,7 +459,7 @@ static void pe_magic_setup(void)
 	g_magic_on = pe_env("FFXI_PS2_MAGICSKIP", 0, 1, PE_DEFAULT_ON);
 	if (g_magic_on) {
 		pe_pressure_setup();
-		rt_hook_magic_skip = pe_magic;
+		RT_HOOK(magic_skip, RT_ORDER_NORMAL, pe_magic);
 		g_pe_any = 1;
 	}
 	if (g_magic_on || pe_loud("FFXI_PS2_MAGICSKIP"))
@@ -512,7 +512,7 @@ static uint32_t g_budget_refused, g_budget_fell_all;
 
 static void pe_fx_elem_alloc(Guest *g)
 {
-	rt_orig_fx_elem_alloc(g);
+	RT_NEXT(fx_elem_alloc, pe_fx_elem_alloc, g);
 	uint32_t p = g->eax;
 	if (!p)
 		return;
@@ -539,7 +539,7 @@ static void pe_fx_generate(Guest *g)
 			return;
 		}
 	}
-	rt_orig_fx_generate(g);
+	RT_NEXT(fx_generate, pe_fx_generate, g);
 }
 
 static int pe_budget_log(char *out, size_t n)
@@ -561,8 +561,8 @@ static void pe_budget_setup(void)
 	g_budget_on = pe_env("FFXI_PS2_FXBUDGET", 0, 1, PE_DEFAULT_ON);
 	g_budget.probe_ms = (uint32_t)pe_env("FFXI_PS2_FXPROBE", 1, 60000, 500);
 	if (g_budget_on) {
-		rt_wrap_fx_elem_alloc = pe_fx_elem_alloc;
-		rt_wrap_fx_generate = pe_fx_generate;
+		RT_WRAP(fx_elem_alloc, RT_ORDER_NORMAL, pe_fx_elem_alloc);
+		RT_WRAP(fx_generate, RT_ORDER_NORMAL, pe_fx_generate);
 		g_pe_any = 1;
 	}
 	if (g_budget_on)
@@ -701,7 +701,7 @@ static void pe_opens_setup(void)
 		pe_env("FFXI_PS2_OPENS_BACKLOG", 0, PS2_OPENS_WAITING, 8);
 	g_opens.busy = pe_env("FFXI_PS2_OPENS_BUSY", 0, 1000, 16);
 	if (g_opens.budget) {
-		rt_hook_opens_gate = pe_opens_gate;
+		RT_HOOK(opens_gate, RT_ORDER_NORMAL, pe_opens_gate);
 		g_pe_any = 1;
 	}
 	if (g_opens.budget)
@@ -785,6 +785,6 @@ static void setup_ps2_engine(void)
 	resfree_setup();
 #if defined(HAVE_PS2ENG_FRAME)
 	if (g_pe_any || resfree_wanted())
-		rt_hook_ps2_frame = ps2_frame;
+		RT_HOOK(ps2_frame, RT_ORDER_NORMAL, ps2_frame);
 #endif
 }

@@ -19,7 +19,7 @@
 
 #include "macros.h"
 #include "plat.h"
-#include "xi.h"
+#include "../svc/xi.h"
 
 enum {
 	HEADER = 24,

@@ -55,7 +55,8 @@
 #include <string.h>
 
 #include "addons/addons.h"
-#include "addons/game.h"
+#include "svc/game.h"
+#include "svc/packets.h"
 #include "build.h"
 #include "frametrace.h"
 #include "gfx.h"
@@ -459,7 +460,7 @@ static void frame_dt2(Guest *g)
 static void frame_count(Guest *g)
 {
 	if (!g_on || g_mode == MODE_ORIG) {
-		rt_orig_frame_count(g);
+		RT_NEXT(frame_count, frame_count, g);
 		return;
 	}
 	rt_return(g, g_ticks, 0);
@@ -512,7 +513,7 @@ static void frame_yield(Guest *g)
 	/* a wait on a flag (nonzero argument) ends when the flag is set */
 	if (!g_menus30 || g_mode == MODE_ORIG || rt_arg(g, 0) || !counted ||
 	    thirtieths()) {
-		rt_orig_frame_yield(g);
+		RT_NEXT(frame_yield, frame_yield, g);
 		return;
 	}
 	const uint64_t tick = 1000000000ull / 30;
@@ -586,7 +587,7 @@ static int sim_net_tick(uint32_t clock)
 static void frame_net(Guest *g)
 {
 	if (!g_on || g_mode == MODE_ORIG) {
-		rt_orig_frame_net(g);
+		RT_NEXT(frame_net, frame_net, g);
 		return;
 	}
 	/*
@@ -616,7 +617,7 @@ static void frame_net(Guest *g)
 	if (clock)
 		wr32(clock + 8, rd32(clock + 8) + g_net_ms);
 	g_net_ms = 0;
-	rt_orig_frame_net(g);
+	RT_NEXT(frame_net, frame_net, g);
 }
 #endif
 
@@ -641,7 +642,7 @@ static void frame_net_wait(Guest *g)
 {
 	if (!g_unpaced || g_mode == MODE_ORIG) {
 		g_wait_last = 0, g_wait_carry = 0;
-		rt_orig_frame_net_wait(g);
+		RT_NEXT(frame_net_wait, frame_net_wait, g);
 		return;
 	}
 	uint64_t now = rt_monotonic_ns();
@@ -656,7 +657,7 @@ static void frame_net_wait(Guest *g)
 		return;
 	}
 	g_wait_carry -= 1.0;
-	rt_orig_frame_net_wait(g);
+	RT_NEXT(frame_net_wait, frame_net_wait, g);
 }
 #endif
 
@@ -1331,7 +1332,7 @@ static void sim_setup(void)
 	}
 	frame_sim.fps = (unsigned int)fps;
 #if HAVE_FRAME
-	addons_packet_tap(sim_zone);
+	xi_packet_tap(sim_zone);
 #endif
 	rt_log("[recomp] simulation: %g x, %ld frames per game second\n", rate,
 	       fps);
@@ -1383,7 +1384,7 @@ void frame_setup(void)
 		s = *end ? end + 1 : end;
 	}
 #if defined(FFXI_WRAP_FRAME_NET_WAIT)
-	rt_wrap_frame_net_wait = frame_net_wait;
+	RT_WRAP(frame_net_wait, RT_ORDER_NORMAL, frame_net_wait);
 #elif HAVE_FRAME
 	rt_log("[recomp] frame: build %s has no wait-for-the-server site (tools/version/frame_sites.py); an uncapped zone change "
 	       "can time out (FFXI-3001)\n",
@@ -1391,78 +1392,93 @@ void frame_setup(void)
 #endif
 #if HAVE_FRAME
 	memset(g_dt_cache, 0, sizeof(g_dt_cache));
-	rt_hook_frame_pace = frame_pace;
-	rt_hook_frame_ease = frame_ease;
-	rt_hook_frame_cam1 = frame_cam1, rt_hook_frame_cam2 = frame_cam2;
-	rt_hook_frame_cam3 = frame_cam3, rt_hook_frame_cam4 = frame_cam4;
-	rt_hook_frame_cam_tick = frame_cam_tick,
-	rt_hook_frame_cam_swing = frame_cam_swing;
-	rt_hook_frame_cam_wait = frame_cam_wait;
-	rt_hook_frame_look1 = frame_look1, rt_hook_frame_look2 = frame_look2;
-	rt_wrap_frame_dt = frame_dt;
-	rt_wrap_frame_dt2 = frame_dt2;
-	rt_wrap_frame_count = frame_count;
-	rt_wrap_frame_yield = frame_yield;
-	rt_wrap_frame_net = frame_net;
+	RT_HOOK(frame_pace, RT_ORDER_NORMAL, frame_pace);
+	RT_HOOK(frame_ease, RT_ORDER_NORMAL, frame_ease);
+	RT_HOOK(frame_cam1, RT_ORDER_NORMAL, frame_cam1);
+	RT_HOOK(frame_cam2, RT_ORDER_NORMAL, frame_cam2);
+	RT_HOOK(frame_cam3, RT_ORDER_NORMAL, frame_cam3);
+	RT_HOOK(frame_cam4, RT_ORDER_NORMAL, frame_cam4);
+	RT_HOOK(frame_cam_tick, RT_ORDER_NORMAL, frame_cam_tick);
+	RT_HOOK(frame_cam_swing, RT_ORDER_NORMAL, frame_cam_swing);
+	RT_HOOK(frame_cam_wait, RT_ORDER_NORMAL, frame_cam_wait);
+	RT_HOOK(frame_look1, RT_ORDER_NORMAL, frame_look1);
+	RT_HOOK(frame_look2, RT_ORDER_NORMAL, frame_look2);
+	RT_WRAP(frame_dt, RT_ORDER_NORMAL, frame_dt);
+	RT_WRAP(frame_dt2, RT_ORDER_NORMAL, frame_dt2);
+	RT_WRAP(frame_count, RT_ORDER_NORMAL, frame_count);
+	RT_WRAP(frame_yield, RT_ORDER_NORMAL, frame_yield);
+	RT_WRAP(frame_net, RT_ORDER_NORMAL, frame_net);
 #if HAVE_GATES
-	rt_hook_frame_gate1 = rt_hook_frame_gate2 = rt_hook_frame_gate3 =
-		frame_gate;
-	rt_hook_frame_gate4 = rt_hook_frame_gate5 = rt_hook_frame_gate6 =
-		frame_gate;
-	rt_hook_frame_gate7 = frame_gate;
-	rt_hook_frame_gate_back = frame_gate_back;
+	RT_HOOK(frame_gate1, RT_ORDER_NORMAL, frame_gate);
+	RT_HOOK(frame_gate2, RT_ORDER_NORMAL, frame_gate);
+	RT_HOOK(frame_gate3, RT_ORDER_NORMAL, frame_gate);
+	RT_HOOK(frame_gate4, RT_ORDER_NORMAL, frame_gate);
+	RT_HOOK(frame_gate5, RT_ORDER_NORMAL, frame_gate);
+	RT_HOOK(frame_gate6, RT_ORDER_NORMAL, frame_gate);
+	RT_HOOK(frame_gate7, RT_ORDER_NORMAL, frame_gate);
+	RT_HOOK(frame_gate_back, RT_ORDER_NORMAL, frame_gate_back);
 #endif
 #ifdef FFXI_HOOK_FRAME_FALL
 	rt_hook_frame_fall = frame_fall;
 #endif
 #if HAVE_REMOTE
-	rt_hook_frame_remote1 = rt_hook_frame_remote2 = frame_remote;
+	RT_HOOK(frame_remote1, RT_ORDER_NORMAL, frame_remote);
+	RT_HOOK(frame_remote2, RT_ORDER_NORMAL, frame_remote);
 #endif
 #if HAVE_BLENDS
-	rt_hook_frame_blend1 = frame_blend1,
-	rt_hook_frame_blend2 = frame_blend2;
-	rt_hook_frame_blend3 = frame_blend3;
-	rt_hook_frame_ema_keep = frame_ema_keep;
-	rt_hook_frame_ema_take = frame_ema_take;
+	RT_HOOK(frame_blend1, RT_ORDER_NORMAL, frame_blend1);
+	RT_HOOK(frame_blend2, RT_ORDER_NORMAL, frame_blend2);
+	RT_HOOK(frame_blend3, RT_ORDER_NORMAL, frame_blend3);
+	RT_HOOK(frame_ema_keep, RT_ORDER_NORMAL, frame_ema_keep);
+	RT_HOOK(frame_ema_take, RT_ORDER_NORMAL, frame_ema_take);
 #endif
 #if HAVE_TICKS
-	rt_hook_frame_tick_mount = frame_tick_mount;
-	rt_hook_frame_tick_caret = frame_tick_eax;
-	rt_hook_frame_tick_menu1 = rt_hook_frame_tick_menu2 = frame_tick_eax;
-	rt_hook_frame_tick_menu4 = frame_tick_eax;
-	rt_hook_frame_tick_emote = frame_tick_ecx;
-	rt_hook_frame_tick_net = frame_tick_esi;
-	rt_hook_frame_tick_menu3 = frame_tick_mem;
+	RT_HOOK(frame_tick_mount, RT_ORDER_NORMAL, frame_tick_mount);
+	RT_HOOK(frame_tick_caret, RT_ORDER_NORMAL, frame_tick_eax);
+	RT_HOOK(frame_tick_menu1, RT_ORDER_NORMAL, frame_tick_eax);
+	RT_HOOK(frame_tick_menu2, RT_ORDER_NORMAL, frame_tick_eax);
+	RT_HOOK(frame_tick_menu4, RT_ORDER_NORMAL, frame_tick_eax);
+	RT_HOOK(frame_tick_emote, RT_ORDER_NORMAL, frame_tick_ecx);
+	RT_HOOK(frame_tick_net, RT_ORDER_NORMAL, frame_tick_esi);
+	RT_HOOK(frame_tick_menu3, RT_ORDER_NORMAL, frame_tick_mem);
 #endif
 #if HAVE_QUIT
-	rt_hook_frame_quit1 = frame_quit1, rt_hook_frame_quit2 = frame_quit2;
+	RT_HOOK(frame_quit1, RT_ORDER_NORMAL, frame_quit1);
+	RT_HOOK(frame_quit2, RT_ORDER_NORMAL, frame_quit2);
 #endif
 #if HAVE_POLLS
-	rt_hook_frame_poll1 = rt_hook_frame_poll2 = frame_poll;
+	RT_HOOK(frame_poll1, RT_ORDER_NORMAL, frame_poll);
+	RT_HOOK(frame_poll2, RT_ORDER_NORMAL, frame_poll);
 #endif
 #if HAVE_STEPS
-	rt_hook_frame_turn_sub1 = frame_turn_sub1;
-	rt_hook_frame_turn_add1 = frame_turn_add1;
-	rt_hook_frame_turn_sub2 = frame_turn_sub2;
-	rt_hook_frame_turn_add2 = frame_turn_add2;
-	rt_hook_frame_wind = frame_wind;
+	RT_HOOK(frame_turn_sub1, RT_ORDER_NORMAL, frame_turn_sub1);
+	RT_HOOK(frame_turn_add1, RT_ORDER_NORMAL, frame_turn_add1);
+	RT_HOOK(frame_turn_sub2, RT_ORDER_NORMAL, frame_turn_sub2);
+	RT_HOOK(frame_turn_add2, RT_ORDER_NORMAL, frame_turn_add2);
+	RT_HOOK(frame_wind, RT_ORDER_NORMAL, frame_wind);
 #endif
 #if HAVE_LOOPS
-	rt_hook_frame_kmul1 = frame_kmul1, rt_hook_frame_kmul2 = frame_kmul2;
-	rt_hook_frame_kmul3 = frame_kmul3;
-	rt_hook_frame_karg1 = rt_hook_frame_karg2 = rt_hook_frame_karg3 =
-		frame_karg;
-	rt_hook_frame_karg4 = rt_hook_frame_karg5 = frame_karg;
-	rt_hook_frame_kst = frame_kst;
-	rt_hook_frame_klerp = frame_klerp;
-	rt_hook_frame_vcount1 = rt_hook_frame_vcount2 = frame_vcount;
-	rt_hook_frame_vstep1 = rt_hook_frame_vstep2 = frame_vstep;
+	RT_HOOK(frame_kmul1, RT_ORDER_NORMAL, frame_kmul1);
+	RT_HOOK(frame_kmul2, RT_ORDER_NORMAL, frame_kmul2);
+	RT_HOOK(frame_kmul3, RT_ORDER_NORMAL, frame_kmul3);
+	RT_HOOK(frame_karg1, RT_ORDER_NORMAL, frame_karg);
+	RT_HOOK(frame_karg2, RT_ORDER_NORMAL, frame_karg);
+	RT_HOOK(frame_karg3, RT_ORDER_NORMAL, frame_karg);
+	RT_HOOK(frame_karg4, RT_ORDER_NORMAL, frame_karg);
+	RT_HOOK(frame_karg5, RT_ORDER_NORMAL, frame_karg);
+	RT_HOOK(frame_kst, RT_ORDER_NORMAL, frame_kst);
+	RT_HOOK(frame_klerp, RT_ORDER_NORMAL, frame_klerp);
+	RT_HOOK(frame_vcount1, RT_ORDER_NORMAL, frame_vcount);
+	RT_HOOK(frame_vcount2, RT_ORDER_NORMAL, frame_vcount);
+	RT_HOOK(frame_vstep1, RT_ORDER_NORMAL, frame_vstep);
+	RT_HOOK(frame_vstep2, RT_ORDER_NORMAL, frame_vstep);
 #endif
 #if HAVE_VIEW
 	s = getenv("FFXI_FRAME_VIEW");
 	g_view_on = !(s && *s == '0');
-	rt_hook_frame_view1 = rt_hook_frame_view2 = rt_hook_frame_view3 =
-		frame_view;
+	RT_HOOK(frame_view1, RT_ORDER_NORMAL, frame_view);
+	RT_HOOK(frame_view2, RT_ORDER_NORMAL, frame_view);
+	RT_HOOK(frame_view3, RT_ORDER_NORMAL, frame_view);
 #endif
 #else
 	rt_log("[recomp] frame: build %s has no frame delta sites (tools/version/frame_sites.py); uncapped runs as the game does\n",

@@ -1,4 +1,4 @@
-"""Generates host/addons/game_fields.inc from Ashita's SDK.
+"""Generates host/svc/game_fields.inc from Ashita's SDK.
 
 The file holds field descriptors for the game structures.
 
@@ -9,7 +9,7 @@ inventory.h, autofollow.h, castbar.h; enums.h for the array bounds). Lays
 out each struct as MSVC does for 32-bit x86 (natural alignment, uintptr_t =
 4 bytes, bitfields packed into units of their declared type). Checks every
 size against the header's own static_assert. Writes one descriptor table
-(name -> offset, type, count, stride, nested struct) that host/addons/game.c
+(name -> offset, type, count, stride, nested struct) that host/svc/game.c
 walks: one generic getter/setter path instead of a thousand hand-written
 ones.
 
@@ -22,7 +22,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 DEFAULT_SDK = os.path.join(os.path.dirname(ROOT), 'addon-deps', 'Ashita-v4beta', 'plugins', 'sdk', 'ffxi')
-OUT = os.path.join(ROOT, 'host', 'addons', 'game_fields.inc')
+OUT = os.path.join(ROOT, 'host', 'svc', 'game_fields.inc')
 
 HEADERS = ('entity.h', 'autofollow.h', 'castbar.h', 'party.h', 'player.h', 'target.h', 'inventory.h')
 

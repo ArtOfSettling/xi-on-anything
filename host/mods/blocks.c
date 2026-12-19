@@ -17,16 +17,20 @@
  * blocked, after closing a palette left open and stopping a macro left
  * running.
  *
- *   win_draw      void __thiscall (window), once a frame per window shown
+ *   The game's windows (svc/gameui.h)
  * The chat log windows stay open, so the input line, the event window and
  * the party list keep their places, and the event window keeps the "more"
- * arrow it borrows from the log. Only their drawing is skipped, the way
+ * arrow it borrows from the log. gameui only skips their drawing, the way
  * the game skips windows under an expanded event window.
  * The party lists stay open the same way, so F1-F6, the party picks of
  * <stpt> and <stal>, and the party menus still work.
  * The target window stays open too: it keeps the target's arrows and the
- * sub-target pick. Its draw also draws those arrows, so they are drawn
- * here in its place.
+ * sub-target pick. Its draw also draws those arrows, so a wrap on
+ * menu_window_draw draws them in its place.
+ *
+ *   chat_add      the chat log's add-line method (svc/chat.c)
+ * Runs after the chat service's wrap, so the mods see each line as the log
+ * gets it, after the addons changed it, and never one they blocked.
  *
  *   magic_open    void __cdecl (int type, int arrange, int skip)
  * Opens a magic list: from the command menu and from the main menu's
@@ -57,13 +61,20 @@
 
 #include "blocks.h"
 #include "build.h"
-#include "game.h"
+#include "../svc/game.h"
+#include "../svc/gameui.h"
+#include "../svc/sites.h"
 #include "gthread.h"
 #include "gwin.h"
 #include "host.h"
 #include "mods.h"
 
-#if defined(FFXI_WRAP_MENU_OPEN) || defined(FFXI_WRAP_WIN_DRAW)
+#if FFXI_MODERN && defined(FFXI_MODS_TGT_PICK_COLOR) && \
+	defined(FFXI_WRAP_MENU_WINDOW_DRAW) && defined(FFXI_MENU_WINDOW_TICK)
+#define TARGET_ARROWS 1
+#endif
+
+#if defined(FFXI_WRAP_MENU_OPEN) || defined(TARGET_ARROWS)
 static int name_is(uint32_t p, const char *name)
 {
 	for (int i = 0; i < 16; ++i)
@@ -92,11 +103,11 @@ static void wrap_main_menu_open(Guest *g)
 {
 	if (!mods_blocks(MOD_BLOCK_MAIN_MENU) || g_main_pass || monstrosity()) {
 		g_main_pass = 0;
-		rt_orig_main_menu_open(g);
+		RT_NEXT(main_menu_open, wrap_main_menu_open, g);
 		return;
 	}
 	g_main_key = 1;
-	rt_orig_main_menu_open(g);
+	RT_NEXT(main_menu_open, wrap_main_menu_open, g);
 	g_main_key = 0;
 }
 #endif
@@ -125,7 +136,7 @@ static void wrap_menu_open(Guest *g)
 		rt_return(g, 0, 0xc);
 		return;
 	}
-	rt_orig_menu_open(g);
+	RT_NEXT(menu_open, wrap_menu_open, g);
 }
 #endif
 
@@ -155,7 +166,7 @@ static void wrap_macro_update(Guest *g)
 	uint32_t ctl = g->ecx, c;
 
 	if (!mods_blocks(MOD_BLOCK_MACROS)) {
-		rt_orig_macro_update(g);
+		RT_NEXT(macro_update, wrap_macro_update, g);
 		return;
 	}
 	if (rd8(ctl + CTL_PAD))
@@ -172,39 +183,54 @@ static void wrap_macro_update(Guest *g)
 }
 #endif
 
-#if defined(FFXI_WRAP_WIN_DRAW) && defined(FFXI_MODS_WIN_TICK)
-#define WIN_BLOCK 1
-#define WIN_TARGET 7 /* hidden_window()'s target window entry */
+enum { WIN_PARTY = 4, WIN_TARGET = 7 }; /* entries of hide_test()'s list */
+
 /* The windows a block hides, by name; -1 when none. */
-static int hidden_window(uint32_t win)
+static int hidden_window(const char *name)
 {
 	static const struct {
 		int block;
-		char name[17];
+		char name[9];
 	} wins[8] = {
-		{ MOD_BLOCK_CHAT_LOG, "menu    logwindo" },
-		{ MOD_BLOCK_CHAT_LOG, "menu    logwin2 " },
-		{ MOD_BLOCK_CHAT_LOG, "menu    spoolmsg" },
-		{ MOD_BLOCK_CHAT_LOG, "menu    splmsg2 " },
-		{ MOD_BLOCK_PARTY_LIST, "menu    partywin" },
-		{ MOD_BLOCK_PARTY_LIST, "menu    raid1   " },
-		{ MOD_BLOCK_PARTY_LIST, "menu    raid2   " },
-		{ MOD_BLOCK_TARGET, "menu    targetwi" },
+		{ MOD_BLOCK_CHAT_LOG, "logwindo" },
+		{ MOD_BLOCK_CHAT_LOG, "logwin2" },
+		{ MOD_BLOCK_CHAT_LOG, "spoolmsg" },
+		{ MOD_BLOCK_CHAT_LOG, "splmsg2" },
+		{ MOD_BLOCK_PARTY_LIST, "partywin" },
+		{ MOD_BLOCK_PARTY_LIST, "raid1" },
+		{ MOD_BLOCK_PARTY_LIST, "raid2" },
+		{ MOD_BLOCK_TARGET, "targetwi" },
 	};
-	/* the window's layout; its name is at +0x46 */
-	uint32_t layout = xi_mapped(win + 4, 4) ? rd32(win + 4) : 0;
 
-	if (!layout)
-		return -1;
 	for (unsigned int i = 0; i < 8; ++i)
-		if (mods_blocks(wins[i].block) &&
-		    name_is(layout + 0x46, wins[i].name))
+		if (mods_blocks(wins[i].block) && !strcmp(name, wins[i].name))
 			return (int)i;
 	return -1;
 }
 
-#if FFXI_MODERN && defined(FFXI_MODS_TGT_PICK_COLOR)
-#define TARGET_ARROWS 1
+/* gameui asks this for each window as it draws. */
+static int hide_test(const char *name, uint32_t win)
+{
+	int which = hidden_window(name);
+	uint32_t h;
+
+	if (which < 0)
+		return GAMEUI_PASS;
+	h = rd32(win + 0xc);
+	/* The fishing and event gauges stay the game's. */
+	if (which == WIN_TARGET && h && rd8(h + 0x65))
+		return GAMEUI_PASS;
+	/*
+	 * The target's status icons step above the party list by its left
+	 * edge, which only its drawing writes: put that edge off screen.
+	 * Only partywin's handler has the field.
+	 */
+	if (which == WIN_PARTY && h && xi_mapped(h + 0x5c, 2))
+		wr16(h + 0x5c, 0x7fff);
+	return GAMEUI_HIDE;
+}
+
+#if defined(TARGET_ARROWS)
 enum {
 	PICK_FOE = 0xe0d04040u, /* the pick colour on a foe */
 	ARROW_SUB = 0xe04040d0u,
@@ -259,46 +285,20 @@ static void target_arrows(uint32_t win)
 	if (rd8(h + 0xb8))
 		sprite(shape, rd16(h + 0xc0), rd16(h + 0xc2), colour);
 }
-#endif
 
-static void wrap_win_draw(Guest *g)
+/* Before gameui's, so the arrows go on after the hidden window's timers. */
+static void wrap_window_draw(Guest *g)
 {
-	uint32_t win = g->ecx, h;
-	int16_t lock;
-	int which;
+	uint32_t win = g->ecx, layout = rd32(win + 4), h;
+	int ours = layout && name_is(layout + 0x46, "menu    targetwi") &&
+		   hidden_window("targetwi") == WIN_TARGET;
 
-	which = mods_blocks(MOD_BLOCK_CHAT_LOG) ||
-				mods_blocks(MOD_BLOCK_PARTY_LIST) ||
-				mods_blocks(MOD_BLOCK_TARGET) ?
-			hidden_window(win) :
-			-1;
-	if (which < 0) {
-		rt_orig_win_draw(g);
-		return;
-	}
-	h = rd32(win + 0xc);
-	/* The fishing and event gauges stay the game's. */
-	if (which == WIN_TARGET && h && rd8(h + 0x65)) {
-		rt_orig_win_draw(g);
-		return;
-	}
-	/*
-	 * The target's status icons step above the party list by its left
-	 * edge, which only its drawing writes: put that edge off screen.
-	 * Only partywin's handler has the field.
-	 */
-	if (which == 4 && h && xi_mapped(h + 0x5c, 2))
-		wr16(h + 0x5c, 0x7fff);
-	/* the timers first, so opening and closing still finish */
-	guest_thiscall(FFXI_MODS_WIN_TICK, win, 0, NULL);
-	lock = (int16_t)rd16(win + 0x56);
-	if (lock > 0)
-		wr16(win + 0x56, (uint16_t)(lock - 1));
-#if defined(TARGET_ARROWS)
-	if (which == WIN_TARGET)
+	h = ours ? rd32(win + 0xc) : 0;
+	if (h && rd8(h + 0x65))
+		ours = 0;
+	RT_NEXT(menu_window_draw, wrap_window_draw, g);
+	if (ours)
 		target_arrows(win);
-#endif
-	rt_return(g, 0, 0);
 }
 #endif
 
@@ -307,7 +307,7 @@ static void wrap_win_draw(Guest *g)
 static void wrap_tgt_icons_draw(Guest *g)
 {
 	if (!mods_blocks(MOD_BLOCK_TARGET)) {
-		rt_orig_tgt_icons_draw(g);
+		RT_NEXT(tgt_icons_draw, wrap_tgt_icons_draw, g);
 		return;
 	}
 	rt_return(g, 0, 0);
@@ -331,7 +331,7 @@ static void wrap_magic_open(Guest *g)
 		return;
 	}
 	g_trust_pass = 0;
-	rt_orig_magic_open(g);
+	RT_NEXT(magic_open, wrap_magic_open, g);
 }
 #endif
 
@@ -365,7 +365,7 @@ static void wrap_equip_open(Guest *g)
 		rt_return(g, 0, 0);
 		return;
 	}
-	rt_orig_equip_open(g);
+	RT_NEXT(equip_open, wrap_equip_open, g);
 }
 #endif
 
@@ -509,28 +509,56 @@ int mods_emote_list(void)
 #endif
 }
 
+#if defined(FFXI_WRAP_CHAT_ADD)
+/* thiscall (text, mode_block, ...): the mode is mode_block's first byte */
+static void wrap_chat_add(Guest *g)
+{
+	static char line[1024];
+	uint32_t text = rt_arg(g, 0), block = rt_arg(g, 1);
+	unsigned int i = 0;
+
+	if (text && block && xi_mapped(block, 1)) {
+		while (i + 1 < sizeof(line) && xi_mapped(text + i, 1) &&
+		       rd8(text + i))
+			line[i] = (char)rd8(text + i), ++i;
+		line[i] = 0;
+		mods_chat_line(rd8(block), line);
+	}
+	RT_NEXT(chat_add, wrap_chat_add, g);
+}
+#endif
+
+/*
+ * Every handler passes on when its mod is off, so the order only matters
+ * where another handler shares the site: gameui's window draw (early) and
+ * the chat service's chat_add (normal).
+ */
 void mods_hooks_init(void)
 {
 #if defined(FFXI_WRAP_MAIN_MENU_OPEN)
-	rt_wrap_main_menu_open = wrap_main_menu_open;
+	RT_WRAP(main_menu_open, RT_ORDER_NORMAL, wrap_main_menu_open);
 #endif
 #if defined(FFXI_WRAP_EQUIP_OPEN) && defined(FFXI_MODS_EQUIP_HOLDER)
-	rt_wrap_equip_open = wrap_equip_open;
+	RT_WRAP(equip_open, RT_ORDER_NORMAL, wrap_equip_open);
 #endif
 #if defined(FFXI_WRAP_MAGIC_OPEN)
-	rt_wrap_magic_open = wrap_magic_open;
+	RT_WRAP(magic_open, RT_ORDER_NORMAL, wrap_magic_open);
 #endif
 #if defined(FFXI_WRAP_MENU_OPEN)
-	rt_wrap_menu_open = wrap_menu_open;
+	RT_WRAP(menu_open, RT_ORDER_NORMAL, wrap_menu_open);
 #endif
 #if defined(MACRO_BLOCK)
-	rt_wrap_macro_update = wrap_macro_update;
+	RT_WRAP(macro_update, RT_ORDER_NORMAL, wrap_macro_update);
 #endif
-#if defined(WIN_BLOCK)
-	rt_wrap_win_draw = wrap_win_draw;
+	gameui_add_test(hide_test);
+#if defined(TARGET_ARROWS)
+	RT_WRAP(menu_window_draw, RT_ORDER_FIRST, wrap_window_draw);
 #endif
 #if defined(FFXI_WRAP_TGT_ICONS_DRAW)
-	rt_wrap_tgt_icons_draw = wrap_tgt_icons_draw;
+	RT_WRAP(tgt_icons_draw, RT_ORDER_NORMAL, wrap_tgt_icons_draw);
+#endif
+#if defined(FFXI_WRAP_CHAT_ADD)
+	RT_WRAP(chat_add, RT_ORDER_LATE, wrap_chat_add);
 #endif
 }
 

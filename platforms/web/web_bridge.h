@@ -41,6 +41,11 @@ void web_gamepad(int connected, uint32_t buttons, int16_t lx, int16_t ly,
 typedef void (*WebAudioSink)(const float *frames, int nframes);
 void web_set_audio_sink(WebAudioSink sink);
 
+/* --- the game's frame (host64.c) --- */
+void web_frame(void);
+/* 1 and the new sizes if the page was resized since the last call */
+int web_take_resize(int *w, int *h, int *menu_w, int *menu_h);
+
 #ifdef __cplusplus
 }
 #endif

@@ -358,6 +358,15 @@ static void texcache_id_print(const char *args)
 }
 #endif
 
+/* A frame of the services the addon host needs (svc_init's frame steps). */
+static void harness_frame(void)
+{
+	xi_patch_watch();
+	xi_chat_frame();
+	xi_cmd_frame();
+	addons_frame();
+}
+
 int addons_harness(const char *script)
 {
 	FILE *f = fopen(script, "r");
@@ -407,7 +416,7 @@ int addons_harness(const char *script)
 			int n = !strcmp(cmd, "run") ? (int)(atof(p) * 60) :
 						      atoi(p);
 			for (int i = 0; i < n; ++i) {
-				addons_frame();
+				harness_frame();
 				if (!strcmp(cmd, "run"))
 					plat_sleep_ms(16);
 			}
@@ -421,9 +430,9 @@ int addons_harness(const char *script)
 			while (*p == ' ')
 				++p;
 			xi_chat_write(mode, p);
-			addons_frame();
+			harness_frame();
 		} else if (!strcmp(cmd, "key")) {
-			XiEvent e;
+			struct xi_event e;
 			memset(&e, 0, sizeof e);
 			unsigned dik = 0;
 			int down = 0;
@@ -434,7 +443,7 @@ int addons_harness(const char *script)
 			       down ? "down" : "up",
 			       e.blocked || e.handled ? " (blocked)" : "");
 		} else if (!strcmp(cmd, "mouse")) {
-			XiEvent e;
+			struct xi_event e;
 			memset(&e, 0, sizeof e);
 			unsigned msg = 0;
 			sscanf(p, "%x %d %d %d", &msg, &e.x, &e.y, &e.delta);
@@ -469,7 +478,7 @@ int addons_harness(const char *script)
 	fclose(f);
 	addons_shutdown();
 	/* Print the chat lines that unload queued. */
-	xi_hooks_frame();
+	xi_chat_frame();
 	gt_unlock();
 	fflush(stdout);
 	return errors ? 1 : 0;

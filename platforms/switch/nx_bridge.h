@@ -22,3 +22,6 @@ void nx_present_rect(int x, int y, int w, int h);
 
 /* Whether the system has asked the game to close (the player closed it from the HOME menu). */
 int nx_exit_requested(void);
+
+/* The loading boost and the CPU's clock: each frame, on the game's thread. */
+void switch_clock_frame(void);

@@ -197,6 +197,12 @@ fn cexi_manifest(agent: &ureq::Agent, build: &CexiBuild) -> Result<Vec<(String, 
         .collect())
 }
 
+/// A file's URL, keyed by its hash. CatsEyeXI's files sit behind a cache that can serve the old
+/// copy for hours after a new build; a new hash is a new URL, so the cache cannot.
+fn cexi_url(folder: &str, path: &str, hash: &str) -> String {
+    format!("{CEXI}/{}/{}?{}", url_path(folder), url_path(path), url_path(hash))
+}
+
 fn cexi_entries(build: &CexiBuild, files: &[(String, String)], take: &str) -> Vec<Entry> {
     let folder = build.folder.replace('\\', "/");
     files
@@ -204,7 +210,7 @@ fn cexi_entries(build: &CexiBuild, files: &[(String, String)], take: &str) -> Ve
         .filter_map(|(p, h)| {
             let rel = p.strip_prefix(take)?;
             (!rel.is_empty() && dat_file(rel)).then(|| Entry {
-                url: format!("{CEXI}/{}/{}", url_path(&folder), url_path(p)),
+                url: cexi_url(&folder, p, h),
                 rel: rel.to_string(),
                 size: None,
                 check: Check::Sha1Prefix(h.clone()),
@@ -248,7 +254,7 @@ fn cexi_game_plan(agent: &ureq::Agent) -> Result<Plan, String> {
     let folder = b.folder.replace('\\', "/");
     let files = cexi_manifest(agent, b)?
         .into_iter()
-        .map(|(p, h)| Entry { url: format!("{CEXI}/{}/{}", url_path(&folder), url_path(&p)), rel: p, size: None, check: Check::Sha1Prefix(h) })
+        .map(|(p, h)| Entry { url: cexi_url(&folder, &p, &h), rel: p, size: None, check: Check::Sha1Prefix(h) })
         .collect();
     Ok(Plan { folder: String::new(), files, header: None })
 }
@@ -532,7 +538,7 @@ mod tests {
         let e = cexi_entries(&b, &files, "polplugins/DATs/catseyexi/");
         let rels: Vec<&str> = e.iter().map(|e| e.rel.as_str()).collect();
         assert_eq!(rels, ["ROM/1/2.DAT", "FTABLE.DAT"]);
-        assert_eq!(e[0].url, "https://launcher.catseyexi.com/builds/main/Ashita/polplugins/DATs/catseyexi/ROM/1/2.DAT");
+        assert_eq!(e[0].url, "https://launcher.catseyexi.com/builds/main/Ashita/polplugins/DATs/catseyexi/ROM/1/2.DAT?abc123");
     }
 
     #[test]

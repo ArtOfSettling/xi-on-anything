@@ -1,12 +1,12 @@
 /*
  * Mods: our own replacements for parts of the game's interface, one file
  * each, built for touch first. Each can be turned on and off in
- * Config > Advanced > Mods, and the choice is kept in <data>/mods.cfg.
+ * Config > Mods, and the choice is kept in [touch] of <data>/mods.cfg.
  *
  * A mod draws inside the overlay's ImGui frame (host/addons/gui.cpp), in the
  * addons' pixels (xi_ui_size). Pointers (fingers on a phone, the mouse on a
  * desktop) reach mods before the game. They arrive on the platform's event
- * thread, so mods.c queues them and hands them over on the game's thread.
+ * thread, so registry.c queues them and hands them over on the game's thread.
  *
  * A mod may also turn off a part of the game it replaces (mods_blocks). The
  * game hooks check it (blocks.c).
@@ -64,14 +64,14 @@ void mods_set_on(int i, int on);
 int mods_blocks(int block);
 
 /*
- * The mods, one file each: actions.cpp, chat.cpp, party.cpp,
+ * The mods, one file each: actions.cpp, chatlog.cpp, party.cpp,
  * target.cpp, trusts.cpp, equipment.cpp, hub.cpp.
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
 	MOD_TRUSTS, MOD_EQUIP, MOD_HUB;
 
-/* Host side: modern.c, gui.cpp, touch.c, keys.c. */
-void mods_init(const char *data_dir);
+/* Host side: modern.c, gui.cpp, touch.c, svc/keys.c. */
+void mods_init(void);
 void mods_frame(void);
 int mods_wants_draw(void);
 void mods_draw(float w, float h);
@@ -147,7 +147,7 @@ int mods_eqset_apply(int set);
 int mods_eqset_save(int set);
 int mods_eqset_list_open(void);
 
-/* Game thread: a chat log line (host/addons/hooks.c), for every mod on. */
+/* Game thread: a chat log line (blocks.c), for every mod on. */
 void mods_chat_line(int mode, const char *text);
 
 /*

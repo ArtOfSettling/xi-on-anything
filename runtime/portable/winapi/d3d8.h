@@ -50,9 +50,11 @@ int d3d8_get_render_state(uint32_t rs, uint32_t *v);
 void d3d8_grass_focus(const float *pos, uint32_t zone);
 /* Draws whose state is logged next (counted down; only the draws on the game's thread: FFXI_D3D_WORKER=0). */
 extern int d3d8_probe_draws;
-/* Called at every Present after the present hook, with the back buffer the frame is in: where the
- * addon host draws its overlay (gfx_draw into it; d3d8 binds its own targets again at its next
- * draw). */
+/*
+ * Called at every Present after the present hook, with the back buffer the
+ * frame is in. The overlay service (host/svc/overlay.c) draws its layers
+ * there with gfx_draw. d3d8 binds its own targets again at its next draw.
+ */
 typedef struct GfxTex GfxTex;
 void d3d8_set_overlay(void (*fn)(GfxTex *backbuffer, uint32_t w, uint32_t h));
 /* The next frame as shown (overlay included), written to path at its Present: "XIF1", then the
@@ -328,6 +330,29 @@ struct D3d8UiSnap {
 	uint32_t vs, ps;
 };
 void d3d8_ui_snap(struct D3d8UiSnap *out);
+/*
+ * Panels (host/svc/panel.h): while on, the interface's draws are clipped to
+ * x0, y0 .. x1, y1, in the game's pixels of the target they go to. It is on
+ * around the game's draw of a panel. d3d8_ui_target: that target's size.
+ */
+void d3d8_ui_clip(int on, float x0, float y0, float x1, float y1);
+void d3d8_ui_target(float *w, float *h);
+/*
+ * Claims (host/svc/claims.h). d3d8_hide_cursor skips the game's cursor, for
+ * an interface that draws its own. d3d8_cursor_shown says whether the game
+ * drew one this frame or the last, so the other can show only when the
+ * game's would. d3d8_hide_target_arrow skips the target arrow.
+ */
+extern int d3d8_hide_cursor;
+extern int d3d8_hide_target_arrow;
+int d3d8_cursor_shown(void);
+/*
+ * Drops the interface's draws from now until it is called with 0, in order
+ * with the draws. For a window whose drawing does more than draw
+ * (host/svc/gameui.c). Game thread only.
+ */
+void d3d8_mute_ui(int on);
+
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The character shadow's render target: the one the game makes from the

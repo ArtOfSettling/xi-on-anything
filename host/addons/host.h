@@ -7,23 +7,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "xi.h"
+#include "../svc/chat.h"
+#include "../svc/cmd.h"
+#include "../svc/events.h"
+#include "../svc/keys.h"
+#include "../svc/packets.h"
+#include "../svc/xi.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct lua_State lua_State;
-
-/* Which API an addon is written for. */
-enum {
-	XI_KIND_XI, /* ours: xi.* */
-	XI_KIND_ASHITA, /* Ashita v4 */
-	XI_KIND_WINDOWER, /* Windower 4 */
-	XI_KINDS,
-};
-/* "xi", "ashita", "windower" */
-extern const char *const xi_kind_name[XI_KINDS];
 
 /*
  * An addon's time in one kind of call (prof.c). Self time only, without
@@ -69,9 +64,19 @@ typedef struct Addon {
  * --addon-harness: no game is running. Chat lines go to stdout, commands
  * are routed directly, and there is no GPU.
  */
-extern int xi_headless;
 /* Opens a web page in the player's browser. Never from the harness. */
 int xi_open_url(const char *url);
+
+/* --- addresses Lua sees (core.c) ----------------------------------------- */
+
+/*
+ * A number Lua passed as an address. Below 2^32 it is a guest address.
+ * Inside the guest window it is a host address. Returns 0 and sets *ok to
+ * 0 for anything else.
+ */
+uint32_t xi_guest_addr(double v, int *ok);
+/* The host address Lua sees for a guest address (0 stays 0). */
+double xi_host_addr(uint32_t guest);
 
 /* --- registry (core.c) ---------------------------------------------------- */
 
@@ -104,111 +109,13 @@ void xi_listen(Addon *a, const char *name, int on);
  */
 void xi_addon_error(Addon *a, const char *where, const char *msg);
 
-/*
- * <data dir>/<kind>/ (ashita/, windower/, xi/), with a trailing '/'. Each
- * follows that ecosystem's install layout.
- */
-const char *xi_kind_root(int kind);
-
 /* --- events (core.c) ------------------------------------------------------ */
 
-/*
- * One event raised to every addon, in load order. The C side fills what
- * the event has. Each addon's Lua sees it as a table (xi.lua) and may set
- * blocked, a modified buffer or mode. The compat layers (ashita.lua,
- * windower.lua) turn it into their own events.
- */
-typedef struct XiEvent {
-	const char *
-		name; /* command, text_in, text_out, packet_in, packet_out, key, mouse, frame, ... */
-	int mode, injected, blocked;
-	uint32_t id;
-	const uint8_t *data;
-	size_t size; /* the original: command line, chat text, packet */
-	uint8_t *mod;
-	size_t mod_size,
-		mod_cap; /* the modified copy, updated from Lua (mod_cap 0: none) */
-	int mode_mod;
-	const uint8_t *chunk;
-	size_t chunk_size; /* packets: the whole buffer's packets */
-	uint32_t sequence;
-	int x, y, delta, msg; /* mouse: window message, game pixels, wheel */
-	uint32_t key, flags, vk;
-	int down; /* keys: DIK code, flags, virtual key */
-	int handled; /* any addon returned true */
-} XiEvent;
-
-void xi_raise(XiEvent *e);
 /* Raises a drawing event with no data (present, postrender). */
 void xi_frame_draw(const char *name);
-/*
- * xi_ui_scale is the size of the addons' pixel in back buffer pixels
- * (Config > Interface > Addons, modern_addon_scale). xi_ui_size is the
- * screen in addon pixels: the back buffer's size over the scale. Addons
- * draw, place and get the mouse in these units. The overlay scales them
- * up as it draws (gui.cpp).
- */
-float xi_ui_scale(void);
-void xi_ui_size(uint32_t *w, uint32_t *h);
-/* Raises to addons of one kind only (-1: all). */
-void xi_raise_kind(XiEvent *e, int kind);
-
-/* --- hooks and chat (hooks.c) --------------------------------------------- */
-
-/*
- * Queues a line for the game alone, next frame. It has already been
- * through the host's commands and the addons: a line text_out changed,
- * or an alias nobody handled.
- */
-void xi_chat_queue_game(int mode, const char *line);
-/* How much of a line the game's command parser gets (hooks.c has why). */
-size_t xi_game_line_len(const char *line);
-/*
- * Whether text_in sees the game's own lines (chat, battle and system
- * messages), not only the host's.
- */
-int xi_chat_game_lines(void);
-
-void xi_hooks_init(void);
-void xi_hooks_frame(void); /* chat lines and commands queued for the game */
-/* The chat input line's text and whether it is open. */
-int xi_chat_input(char *out, size_t n);
-int xi_chat_input_open(void);
-/*
- * Whether the player is typing in the chat line (state 4 or 5; 3 is
- * idle). iOS shows its keyboard then.
- */
-int xi_chat_typing(void);
-void xi_chat_set_input(const char *text);
-/*
- * Queues a whole packet, header included, for the next buffer. The addons
- * handle it there.
- */
-void xi_packet_inject(int outgoing, const uint8_t *p, size_t n);
-/*
- * An addon's packet (Ashita's AddOutgoingPacket and AddIncomingPacket,
- * Windower's packets.inject). It goes through the addons' handlers now,
- * with injected set, then is queued as they left it. Ashita does the same,
- * and LuAshitacast relies on it: it re-injects under a flag it clears
- * straight after.
- *
- * Injected from a handler of an injected or queued packet, it is still
- * handled at once, one level deep (hooks.c, INJECT_DEPTH). Deeper than
- * that, it waits for the next buffer and is handled there.
- */
-void xi_packet_inject_handled(int outgoing, const uint8_t *p, size_t n);
-/*
- * The last packet of an id seen in a direction, up to 0x200 bytes.
- * Returns its size, or 0.
- */
-size_t xi_packet_last(int outgoing, uint16_t id, uint8_t *out, size_t cap,
-		      uint64_t *when_ms);
-/*
- * Runs a plain buffer (0x1C header, then packets) through the pipeline as
- * the packet hooks do. For the harness.
- */
-size_t xi_packets_process(int outgoing, const uint8_t *buf, size_t size,
-			  uint8_t *out, size_t cap);
+/* The Lua host's side of the event bus (svc/events.h): one kind, or -1. */
+void xi_lua_raise(struct xi_event *e, int kind);
+int xi_lua_listens(const char *name);
 
 /* --- profile (prof.c) ----------------------------------------------------- */
 
@@ -229,7 +136,7 @@ void xi_prof_end(const XiProfMark *m, Addon *a, const char *where);
  * Sets the event being raised, for the slow-call log. Returns the one
  * before, for a raise inside a raise.
  */
-const XiEvent *xi_prof_event(const XiEvent *e);
+const struct xi_event *xi_prof_event(const struct xi_event *e);
 /*
  * Call at the start of every frame. Logs a frame that came late and the
  * addons' share of the wait.
@@ -239,28 +146,10 @@ void xi_prof_frame(void);
 void xi_prof_frame_end(void);
 /* /addon prof [on | off | reset | slow <ms> | <name>] */
 void xi_prof_command(char w[][256], int n);
-int xi_any_listens(const char *name);
 int xi_any_imgui_listener(void);
 
-/* --- code patches (patch.c) ----------------------------------------------- */
+/* --- frame rate (core.c) ------------------------------------------------- */
 
-/*
- * An addon is about to write n bytes at addr through xi.memory. Reported
- * if it is in the game's code.
- */
-void xi_code_patch(Addon *a, uint32_t addr, const uint8_t *bytes, uint32_t n);
-/* Call every frame. Finds code changed by other means (ffi stores). */
-void xi_patch_watch(void);
-/*
- * How many code changes were seen so far: writes through xi.memory and
- * the watcher's finds. Cached pattern scans depend on it.
- */
-uint32_t xi_code_changes(void);
-/*
- * Whether code changes are seen at all, that is, the watcher has its
- * snapshot of the code.
- */
-int xi_code_watched(void);
 /*
  * An addon is about to write n bytes at addr through xi.memory. If they
  * cover the game's frame-rate divisor, host64 takes the new value as the
@@ -274,57 +163,13 @@ void xi_fps_write(uint32_t addr, const uint8_t *bytes, uint32_t n);
  */
 void xi_fps_request(int divisor);
 
-/* --- commands (cmd.c) ----------------------------------------------------- */
-
-/*
- * Routes a line from the command line, or an injected one. Returns 1 if
- * the host or an addon handled it, so the game doesn't see it.
- */
-int xi_command(const char *line, int mode, int injected);
-/*
- * Runs a script file (a kind's scripts/<name>.txt, or a path). Each line
- * runs as if typed.
- */
-int xi_exec_script(const char *name, int kind);
-/* Scripts' waits, and the boot script on the first frame. */
-void xi_cmd_frame(void);
 /*
  * Config > Addons' list (manage.c). Loads the switched-on addons on the
  * first frame, then follows the page's switches.
  */
 void xi_manage_frame(void);
-/* Aliases: /alias add /foo /bar. */
-void xi_alias_set(const char *name, const char *expansion);
-
-/* --- input (input.c) ------------------------------------------------------ */
-
-void xi_input_init(void);
-/*
- * Binds in Ashita's /bind or Windower's bind syntax, with key text like
- * "^!f1". Returns 1 if parsed.
- */
-int xi_bind(const char *key, const char *command, int down_too);
-int xi_unbind(const char *key);
-void xi_bind_list(void);
-/* DIK key state as the game last read it. */
-int xi_key_down(uint32_t dik);
-/*
- * The DIK code of a key name as binds take it ("enter", "numpad5", "f1",
- * or "0x1C" for a DIK code). -1 if unknown.
- */
-int xi_key_code(const char *name);
-/*
- * Presses (down 1) or releases a key for the game, as the keyboard would,
- * whether or not the window has focus.
- */
-void xi_key_inject(uint32_t dik, int down);
-/*
- * Presses or releases a test gamepad button: a b x y lb rb lt rt back
- * start guide ls rs up down left right. The pad is an SDL virtual Xbox
- * pad, attached on first use, or at start with FFXI_TEST_PAD set. Returns
- * 0 for no such button.
- */
-int xi_pad_inject(const char *name, int down);
+/* The addon host's own commands (addon_cmd.c), added to svc/cmd.h. */
+void xi_addon_commands_init(void);
 
 /* --- the overlay (gui.cpp) ------------------------------------------------ */
 
@@ -354,8 +199,6 @@ void xi_gui_focus(int on);
 void xi_gui_mouse_leave(void);
 int xi_gui_wants_keyboard(void);
 int xi_gui_wants_mouse(void);
-/* A point in window coordinates (window ww x wh), in the addons' pixels. */
-void xi_window_to_ui(float px, float py, int ww, int wh, float *x, float *y);
 /*
  * Frees the objects an addon owns (text objects, primitives, textures)
  * when it unloads.

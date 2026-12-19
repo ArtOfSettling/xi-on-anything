@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regression test for the overlay's input capture (host/addons/keys.c, gui.cpp): runs
+# Regression test for the overlay's input capture (host/svc/keys.c, gui.cpp): runs
 # tests/addons/overlay_input_test.txt in the addon harness with the test addon tests/addons/inputtest and
 # compares the output with tests/addons/overlay_input_test.expected.
 #
