@@ -18,6 +18,8 @@ struct macro_set {
 	struct macro m[20];
 };
 
+/* The character's USER/<id>/ folder, with its slash; "" if not found. */
+const char *macros_user_dir(void);
 /* Set (0-9) of book (0-39). 0 if the file is missing. */
 int macros_load(int book, int set, struct macro_set *out);
 void macros_run(const struct macro *m);

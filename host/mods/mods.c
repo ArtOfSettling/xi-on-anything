@@ -7,8 +7,10 @@
 
 #include "mods.h"
 
-static const struct mod *const MODS[] = { &MOD_ACTIONS, &MOD_CHAT, &MOD_PARTY,
-					  &MOD_TARGET, &MOD_TRUSTS };
+static const struct mod *const MODS[] = {
+	&MOD_ACTIONS, &MOD_CHAT,   &MOD_PARTY,
+	&MOD_TARGET,  &MOD_TRUSTS, &MOD_EQUIP
+};
 enum { NMODS = SDL_arraysize(MODS), MAX_HITS = 64, QUEUE = 64, HELD = 10 };
 
 struct queued {
@@ -176,6 +178,18 @@ int mods_take_open(int block)
 	return r;
 }
 
+static const struct mod *g_sheet;
+
+void mods_sheet_claim(const struct mod *m)
+{
+	g_sheet = m;
+}
+
+int mods_sheet_held(const struct mod *m)
+{
+	return g_sheet == m;
+}
+
 void mods_press_key(int scancode)
 {
 	if (g_key)
@@ -227,9 +241,10 @@ static int inside(const struct mod_rect *r, float x, float y)
 	return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
 }
 
+/* Later mods draw on top, so they take the tap first. */
 static int hit(float x, float y)
 {
-	for (int i = 0; i < NMODS; ++i) {
+	for (int i = NMODS - 1; i >= 0; --i) {
 		if (!g_on[i])
 			continue;
 		for (int k = 0; k < g_nhits[i]; ++k)

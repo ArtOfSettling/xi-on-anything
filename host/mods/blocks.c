@@ -28,13 +28,21 @@
  * sub-target pick. Its draw also draws those arrows, so they are drawn
  * here in its place.
  *
- *   magic_open    void __cdecl (int type, int arrange, int zero)
- * Opens a magic list: from the command menu and from Magic's type list.
- * Type 8 is Trust. The Trusts mod opens its sheet in its place. Arrange
- * stays the game's.
+ *   magic_open    void __cdecl (int type, int arrange, int skip)
+ * Opens a magic list: from the command menu and from the main menu's
+ * Magic. Type 8 is Trust, and skip is a mask of types to leave out. The
+ * Trusts mod opens its sheet in place of every Trust list. Its Arrange
+ * key opens the game's own list in arrange mode, the only place to order
+ * trusts.
  *
  *   tgt_icons_draw void __thiscall (icons), from the buff window's draw
  * The target's status icons. They have no window of their own.
+ *
+ *   equip_open    void (void), plain ret; callers pass ecx, unused
+ * Opens the equipment window: from the main menu, the puppetmaster's
+ * Equipment menu and the Equipment key. The Equipment mod opens in its
+ * place once the game's own checks pass. When they fail, the game's call
+ * shows its message.
  */
 #include <stdint.h>
 #include <string.h>
@@ -265,24 +273,80 @@ static void wrap_tgt_icons_draw(Guest *g)
 #endif
 
 #if defined(FFXI_WRAP_MAGIC_OPEN)
+static int g_trust_pass; /* the next Trust list is the game's own */
+
 static void wrap_magic_open(Guest *g)
 {
 	/*
-	 * The type list closes its own window right after this call, so not
-	 * opening the list is safe (2026-12-03 0x10140bd6).
+	 * No caller reads anything back, and the game itself returns without
+	 * opening a list at times, so every caller copes (2026-12-03
+	 * 0x10140bd6, 0x10140ca5).
 	 */
 	if (mods_blocks(MOD_BLOCK_TRUST_LIST) && rt_arg(g, 0) == 8 &&
-	    rt_arg(g, 1) == 0) {
+	    !g_trust_pass) {
 		mods_request_open(MOD_BLOCK_TRUST_LIST);
 		rt_return(g, 0, 0);
 		return;
 	}
+	g_trust_pass = 0;
 	rt_orig_magic_open(g);
 }
 #endif
 
+#if defined(FFXI_WRAP_EQUIP_OPEN) && defined(FFXI_MODS_EQUIP_HOLDER)
+/* entity_t, inventory_t (host/addons/game_fields.inc) */
+enum {
+	ENT_STATUS_SERVER = 0x16c,
+	ENT_STATUS = 0x170,
+	INV_UPDATE_FLAGS = 0x10064,
+};
+
+/* The checks the game makes before its window (2026-12-03 0x10134620). */
+static int equip_open_ok(void)
+{
+	int32_t pi = xi_game_player_index();
+	uint32_t e = pi >= 0 ? xi_game_entity((uint32_t)pi) : 0;
+	uint32_t inv = xi_game_inventory();
+	uint32_t h = rd32(FFXI_MODS_EQUIP_HOLDER);
+
+	if (e && (xi_game_rd32(e + ENT_STATUS_SERVER) == 44 ||
+		  xi_game_rd32(e + ENT_STATUS) == 6))
+		return 0;
+	return inv && xi_game_rd32(inv + INV_UPDATE_FLAGS) & 1 && h &&
+	       xi_mapped(h + 0x1a, 2) && !rd16(h + 0x1a);
+}
+
+static void wrap_equip_open(Guest *g)
+{
+	if (mods_blocks(MOD_BLOCK_EQUIP_WINDOW) && equip_open_ok()) {
+		mods_request_open(MOD_BLOCK_EQUIP_WINDOW);
+		rt_return(g, 0, 0);
+		return;
+	}
+	rt_orig_equip_open(g);
+}
+#endif
+
+int mods_game_trust_list(void)
+{
+#if defined(FFXI_WRAP_MAGIC_OPEN)
+	/* the main menu's own call: the list with its arrange window */
+	const uint32_t args[3] = { 8, 1, 0 };
+
+	g_trust_pass = 1;
+	guest_call(FFXI_WRAP_MAGIC_OPEN, 3, args);
+	g_trust_pass = 0;
+	return 1;
+#else
+	return 0;
+#endif
+}
+
 void mods_hooks_init(void)
 {
+#if defined(FFXI_WRAP_EQUIP_OPEN) && defined(FFXI_MODS_EQUIP_HOLDER)
+	rt_wrap_equip_open = wrap_equip_open;
+#endif
 #if defined(FFXI_WRAP_MAGIC_OPEN)
 	rt_wrap_magic_open = wrap_magic_open;
 #endif
@@ -454,5 +518,152 @@ double mods_game_seconds(void)
 	return (double)guest_call(FFXI_MODS_GAME_CLOCK, 0, NULL);
 #else
 	return -1;
+#endif
+}
+
+/* --- equipment ----------------------------------------------------------- */
+
+int mods_equip(int slot, int bag, int index)
+{
+#if defined(FFXI_MODS_EQUIP_HOLDER) && defined(FFXI_MODS_EQUIP)
+	uint32_t h = rd32(FFXI_MODS_EQUIP_HOLDER), item = 0;
+	uint32_t args[4];
+
+	if (!h || slot < 0 || slot > 15 || bag < 0 || bag > 16 || index < 0 ||
+	    index > 80)
+		return 0;
+	if (index) {
+		item = xi_game_container_item((uint32_t)bag, (uint32_t)index);
+		if (!item)
+			return 0;
+	}
+	/*
+	 * refuse_same stays 0, as in the game's own window: 1 also refuses
+	 * another copy of the same item (2026-12-03 0x101340e7).
+	 */
+	args[0] = item;
+	args[1] = (uint32_t)slot;
+	args[2] = (uint32_t)bag;
+	args[3] = 0;
+	return guest_thiscall(FFXI_MODS_EQUIP, h, 4, args) & 0xff;
+#else
+	(void)slot;
+	(void)bag;
+	(void)index;
+	return 0;
+#endif
+}
+
+int mods_equip_open(void)
+{
+#if defined(FFXI_MODS_EQUIP_KEY) && defined(FFXI_WRAP_EQUIP_OPEN)
+	/* it skips Monstrosity, then runs the opener (2026-12-03 0x101afec0) */
+	guest_call(FFXI_MODS_EQUIP_KEY, 0, NULL);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+int mods_equip_level(void)
+{
+#if defined(FFXI_MODS_EQUIP_LEVEL)
+	return (int)(guest_call(FFXI_MODS_EQUIP_LEVEL, 0, NULL) & 0xff);
+#else
+	return 0;
+#endif
+}
+
+uint32_t mods_equip_block(void)
+{
+#if defined(FFXI_MODS_EQUIP_BLOCK)
+	return guest_call(FFXI_MODS_EQUIP_BLOCK, 0, NULL);
+#else
+	return 0;
+#endif
+}
+
+int mods_wardrobe_open(int bag)
+{
+	if (bag < 11 || bag > 16)
+		return 1;
+#if defined(FFXI_MODS_WARDROBE_ACCESS)
+	{
+		uint32_t a = rd32(FFXI_MODS_WARDROBE_ACCESS);
+
+		/*
+		 * Equip refuses these bags without a message (2026-12-03
+		 * 0x10133f7f).
+		 */
+		return a && xi_mapped(a + 0xb4, 4) &&
+		       rd32(a + 0xb4) >> (bag - 9) & 1;
+	}
+#else
+	return 0;
+#endif
+}
+
+int mods_eqset_list_open(void)
+{
+#if defined(FFXI_MODS_MENU_IS_OPEN)
+	static uint32_t name;
+
+	if (!name)
+		name = gheap_strdup("menu    mcres20 ");
+	return name &&
+	       guest_thiscall(FFXI_MODS_MENU_IS_OPEN, 0, 1, &name) & 0xff;
+#else
+	return 0;
+#endif
+}
+
+int mods_eqset_apply(int set)
+{
+#if defined(FFXI_MODS_EQSET_APPLY) && defined(FFXI_MODS_MENU_IS_OPEN)
+	uint32_t args[2] = { (uint32_t)set, 1 };
+
+	if (set < 0 || set >= 200 || mods_eqset_list_open())
+		return 0;
+	/* echo 1, as the game's set menu passes (2026-12-03 0x101a9850) */
+	return guest_call(FFXI_MODS_EQSET_APPLY, 2, args) & 0xff;
+#else
+	(void)set;
+	return 0;
+#endif
+}
+
+#if defined(FFXI_MODS_EQSET_OBJ) && defined(FFXI_MODS_EQSET_RECORD) && \
+	defined(FFXI_MODS_EQSET_SAVE_CURRENT) &&                       \
+	defined(FFXI_MODS_EQSET_PAGE_LOAD) &&                          \
+	defined(FFXI_MODS_EQSET_PAGE_DEFAULTS) &&                      \
+	defined(FFXI_MODS_EQSET_PAGE_SAVE) && defined(FFXI_MODS_MENU_IS_OPEN)
+#define EQSET_SAVE 1
+#endif
+
+int mods_eqset_save(int set)
+{
+#if defined(EQSET_SAVE)
+	uint32_t obj = rd32(FFXI_MODS_EQSET_OBJ), page, rec, idx;
+
+	if (!obj || set < 0 || set >= 200 || mods_eqset_list_open())
+		return 0;
+	/*
+	 * The game writes a set page from its cache, which holds 20 records
+	 * in no fixed order. Load the page first so the cache is that page,
+	 * and never while the game's set list is open: it keeps its own page
+	 * there and writes it back when it closes.
+	 */
+	page = (uint32_t)set / 20;
+	if (!(guest_thiscall(FFXI_MODS_EQSET_PAGE_LOAD, obj, 1, &page) & 0xff))
+		guest_thiscall(FFXI_MODS_EQSET_PAGE_DEFAULTS, obj, 1, &page);
+	idx = (uint32_t)set;
+	rec = guest_thiscall(FFXI_MODS_EQSET_RECORD, obj, 1, &idx);
+	if (!rec)
+		return 0;
+	guest_call(FFXI_MODS_EQSET_SAVE_CURRENT, 1, &rec);
+	return guest_thiscall(FFXI_MODS_EQSET_PAGE_SAVE, obj, 1, &page) & 0xff;
+#else
+	(void)set;
+	return 0;
 #endif
 }

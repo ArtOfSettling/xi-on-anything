@@ -66,7 +66,7 @@ struct Member {
 };
 
 /* in points */
-const float RAIL_W = 216, ROW_H = 46, ROW_H_PICK = 56, GAP = 3, ICON = 14,
+const float RAIL_W = 216, ROW_H = 49, ROW_H_PICK = 58, GAP = 3, ICON = 14,
 	    CELL_W = 42, CELL_H = 20, MARGIN = 12, ACTION_KEY = 64,
 	    ACTION_ROW = 44, KEY_GAP = 8;
 

@@ -2,6 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <unordered_map>
+
 #include <SDL3/SDL.h>
 
 #include "game.h"
@@ -106,6 +108,21 @@ int mod_buffs(int self, uint32_t server_id, int16_t out[32], int secs[32])
 	return 0;
 }
 
+/* An icon as a texture; 1 if it failed, so it is not tried again. */
+static uint32_t icon_texture(int ok, ResIcon *ic)
+{
+	uint8_t *rgba = ok ? res_icon_rgba(ic) : NULL;
+	int h = ic->height < 0 ? -ic->height : ic->height;
+	uint32_t t = rgba ? xi_gui_texture_memory(rgba,
+						  (size_t)ic->width * h * 4,
+						  ic->width, h, 0, NULL, NULL) :
+			    0;
+
+	free(rgba);
+	res_icon_free(ic);
+	return t ? t : 1;
+}
+
 ImTextureID mod_status_icon(int id)
 {
 	/* textures by id; 1 marks one that failed to load */
@@ -117,21 +134,26 @@ ImTextureID mod_status_icon(int id)
 	t = &tex[id];
 	if (!*t) {
 		ResIcon ic;
-		uint8_t *rgba;
-		int h;
 
 		memset(&ic, 0, sizeof(ic));
-		rgba = res_status_icon((uint32_t)id, &ic) ? res_icon_rgba(&ic) :
-							    NULL;
-		h = ic.height < 0 ? -ic.height : ic.height;
-		*t = rgba ? xi_gui_texture_memory(rgba,
-						  (size_t)ic.width * h * 4,
-						  ic.width, h, 0, NULL, NULL) :
-			    0;
-		if (!*t)
-			*t = 1;
-		free(rgba);
-		res_icon_free(&ic);
+		*t = icon_texture(res_status_icon((uint32_t)id, &ic), &ic);
 	}
 	return *t > 1 ? (ImTextureID)(uintptr_t)*t : 0;
+}
+
+ImTextureID mod_item_icon(uint32_t id)
+{
+	/* item ids go up to 0xffff */
+	static std::unordered_map<uint32_t, uint32_t> tex;
+
+	if (!id || id >= 0xffff)
+		return 0;
+	uint32_t &t = tex[id];
+	if (!t) {
+		ResIcon ic;
+
+		memset(&ic, 0, sizeof(ic));
+		t = icon_texture(res_item_icon(id, &ic), &ic);
+	}
+	return t > 1 ? (ImTextureID)(uintptr_t)t : 0;
 }

@@ -1653,6 +1653,15 @@ static const Row MODS_ROWS[] = {
 	  0,
 	  0,
 	  "Trust sets you call with one tap, in place of the game's Trust list." },
+	{ "Equipment",
+	  "@mods5",
+	  TOGGLE,
+	  2,
+	  { "Off", "On" },
+	  { 0, 1 },
+	  0,
+	  0,
+	  "Your gear and equip sets, for touch. Replaces the game's Equipment window." },
 };
 
 static const Row INTERFACE_ROWS[] = {

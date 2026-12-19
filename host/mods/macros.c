@@ -58,6 +58,13 @@ static int find_user(void)
 	return g_user[0] != 0;
 }
 
+const char *macros_user_dir(void)
+{
+	if (!g_user[0])
+		find_user();
+	return g_user;
+}
+
 static void copy_text(char *out, size_t n, const uint8_t *in, size_t max)
 {
 	size_t i;

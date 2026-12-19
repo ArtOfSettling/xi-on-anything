@@ -19,6 +19,8 @@ float mod_points(float w);
 int mod_buffs(int self, uint32_t server_id, int16_t out[32], int secs[32]);
 /* A status icon's texture, loaded on first use; 0 if it has none. */
 ImTextureID mod_status_icon(int id);
+/* The same for an item's icon. */
+ImTextureID mod_item_icon(uint32_t id);
 
 /* The tablet key style: dark keys, thin light edges, square corners. */
 enum : ImU32 {

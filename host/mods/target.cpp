@@ -272,6 +272,28 @@ void on(int on)
 		S.held = -1;
 }
 
+/*
+ * <stpt>, <stal> and the party menus pick from the party list, not the
+ * target manager: show the party list's cursor row as the pick.
+ */
+void party_pick(Seen *s)
+{
+	int row, lo, hi;
+	uint32_t p;
+
+	if (!mods_party_pick(&row, &lo, &hi) || row < 0 || row >= 18)
+		return;
+	p = xi_game_party_member((uint32_t)row);
+	if (!p)
+		return;
+	memset(s, 0, sizeof(*s));
+	s->on = true;
+	s->index = xi_game_rd32(p + 0x1c);
+	xi_game_rd(p + 0x06, s->name, 18);
+	s->name[18] = 0;
+	s->hpp = xi_game_rd8(p + 0x30);
+}
+
 void frame(void)
 {
 	uint32_t t = xi_game_char() ? xi_game_target() : 0;
@@ -290,6 +312,7 @@ void frame(void)
 		read_entry(&S.main, t, 0);
 		S.sub.on = false;
 	}
+	party_pick(&S.sub);
 	S.locked = (xi_game_rd32(t + TGT_LOCKED) & 3) != 0;
 }
 

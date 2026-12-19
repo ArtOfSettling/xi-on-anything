@@ -27,6 +27,7 @@ enum ModBlock {
 	MOD_BLOCK_PARTY_LIST, /* the game's party and alliance lists */
 	MOD_BLOCK_TARGET, /* the game's target window */
 	MOD_BLOCK_TRUST_LIST, /* the game's Trust list */
+	MOD_BLOCK_EQUIP_WINDOW, /* the game's equipment window */
 	MOD_BLOCK_COUNT,
 };
 
@@ -63,10 +64,10 @@ int mods_blocks(int block);
 
 /*
  * The mods, one file each: actions.cpp, chat.cpp, party.cpp,
- * target.cpp, trusts.cpp.
+ * target.cpp, trusts.cpp, equipment.cpp.
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
-	MOD_TRUSTS;
+	MOD_TRUSTS, MOD_EQUIP;
 
 /* Host side: modern.c, gui.cpp, touch.c, keys.c. */
 void mods_init(const char *data_dir);
@@ -103,6 +104,30 @@ void mods_party_pick_cancel(void);
  */
 int mods_target_member(uint32_t index, int row);
 double mods_game_seconds(void); /* the game clock, -1 if unknown */
+/* The game's own Trust list, in arrange mode. Returns 0 if not built in. */
+int mods_game_trust_list(void);
+
+/*
+ * Equipment, game thread. Each returns 0 when this build lacks the call.
+ * mods_equip: puts item `index` (1-80) of `bag` (0, 8, 10-16) in `slot`
+ * (0-15) through the game's own checks; index 0 empties the slot, with
+ * bag the worn item's. Returns 1 if the game sent it.
+ * mods_equip_open: runs the game's Equipment key, which opens the
+ * Equipment mod when the game allows it and shows its message if not.
+ */
+int mods_equip(int slot, int bag, int index);
+int mods_equip_open(void);
+int mods_equip_level(void); /* the level gear is checked against */
+uint32_t mods_equip_block(void); /* bits of the slots that cannot change */
+int mods_wardrobe_open(int bag); /* 0 for a wardrobe 3-8 not usable now */
+/*
+ * The game's equip sets (USER/<id>/es<page>.dat), 0-199. Both refuse
+ * while the game's set list is open (mods_eqset_list_open).
+ * mods_eqset_save puts the gear worn now into the set.
+ */
+int mods_eqset_apply(int set);
+int mods_eqset_save(int set);
+int mods_eqset_list_open(void);
 
 /* Game thread: a chat log line (host/addons/hooks.c), for every mod on. */
 void mods_chat_line(int mode, const char *text);
@@ -119,6 +144,13 @@ void mods_press_key(int scancode);
  */
 void mods_request_open(int block);
 int mods_take_open(int block);
+
+/*
+ * One full sheet at a time. A mod claims the sheet when it opens its own,
+ * and closes its own once another mod holds it. Game thread.
+ */
+void mods_sheet_claim(const struct mod *m);
+int mods_sheet_held(const struct mod *m);
 
 /* A mod's own: where it has something to press, in the addons' pixels. */
 void mods_set_hits(const struct mod *m, const struct mod_rect *r, int n);

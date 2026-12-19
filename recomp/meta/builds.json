@@ -108,7 +108,21 @@
         "mods_party_pick": "0x106643e0",
         "mods_game_clock": "0x101039e0",
         "mods_tgt_confirm": "0x10158db0",
-        "mods_tgt_pick_color": "0x101505a0"
+        "mods_tgt_pick_color": "0x101505a0",
+        "mods_equip_holder": "0x105781a8",
+        "mods_equip": "0x101327d0",
+        "mods_equip_level": "0x101cc5d0",
+        "mods_equip_block": "0x100fd350",
+        "mods_equip_key": "0x101ae800",
+        "mods_wardrobe_access": "0x103601bc",
+        "mods_eqset_obj": "0x106627d4",
+        "mods_eqset_apply": "0x101a7af0",
+        "mods_eqset_record": "0x101a8a40",
+        "mods_eqset_save_current": "0x101a75c0",
+        "mods_eqset_page_load": "0x101a8820",
+        "mods_eqset_page_defaults": "0x101a87a0",
+        "mods_eqset_page_save": "0x101a88d0",
+        "mods_menu_is_open": "0x1015ec50"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -237,7 +251,8 @@
         "macro_update": "0x101a2e80",
         "win_draw": "0x101177d0",
         "magic_open": "0x1022b220",
-        "tgt_icons_draw": "0x10228440"
+        "tgt_icons_draw": "0x10228440",
+        "equip_open": "0x10133130"
       },
       "patches": {
         "XIUI": {
@@ -620,7 +635,21 @@
         "mods_party_pick": "0x1062f740",
         "mods_game_clock": "0x101035e0",
         "mods_tgt_confirm": "0x10157b00",
-        "mods_tgt_pick_color": "0x1014f2f0"
+        "mods_tgt_pick_color": "0x1014f2f0",
+        "mods_equip_holder": "0x10576038",
+        "mods_equip": "0x10132310",
+        "mods_equip_level": "0x101cad30",
+        "mods_equip_block": "0x100fcf50",
+        "mods_equip_key": "0x101acf60",
+        "mods_wardrobe_access": "0x1035e1c4",
+        "mods_eqset_obj": "0x1062db34",
+        "mods_eqset_apply": "0x101a6250",
+        "mods_eqset_record": "0x101a71a0",
+        "mods_eqset_save_current": "0x101a5d20",
+        "mods_eqset_page_load": "0x101a6f80",
+        "mods_eqset_page_defaults": "0x101a6f00",
+        "mods_eqset_page_save": "0x101a7030",
+        "mods_menu_is_open": "0x1015d980"
       },
       "hooks": {
         "nameplate_scale": "0x100861e6",
@@ -736,7 +765,8 @@
         "macro_update": "0x101a15e0",
         "win_draw": "0x101173d0",
         "magic_open": "0x102298e0",
-        "tgt_icons_draw": "0x10226b00"
+        "tgt_icons_draw": "0x10226b00",
+        "equip_open": "0x10132c70"
       },
       "frame_look_once": [
         "0x1001f3b7",
@@ -1060,7 +1090,21 @@
         "mods_party_pick": "0x1062f638",
         "mods_game_clock": "0x101035d0",
         "mods_tgt_confirm": "0x101577b0",
-        "mods_tgt_pick_color": "0x1014efa0"
+        "mods_tgt_pick_color": "0x1014efa0",
+        "mods_equip_holder": "0x10575f34",
+        "mods_equip": "0x10131fe0",
+        "mods_equip_level": "0x101ca930",
+        "mods_equip_block": "0x100fcf40",
+        "mods_equip_key": "0x101acb60",
+        "mods_wardrobe_access": "0x1035e1c4",
+        "mods_eqset_obj": "0x1062da2c",
+        "mods_eqset_apply": "0x101a5ea0",
+        "mods_eqset_record": "0x101a6de0",
+        "mods_eqset_save_current": "0x101a5970",
+        "mods_eqset_page_load": "0x101a6bc0",
+        "mods_eqset_page_defaults": "0x101a6b40",
+        "mods_eqset_page_save": "0x101a6c70",
+        "mods_menu_is_open": "0x1015d630"
       },
       "offsets": {
         "km_table": "0x9860",
@@ -1190,7 +1234,8 @@
         "macro_update": "0x101a1240",
         "win_draw": "0x101173c0",
         "magic_open": "0x10229150",
-        "tgt_icons_draw": "0x10226370"
+        "tgt_icons_draw": "0x10226370",
+        "equip_open": "0x10132940"
       },
       "geometry": {
         "layout": 1,
@@ -1512,7 +1557,21 @@
         "mods_party_pick": "0x106643e0",
         "mods_game_clock": "0x101039e0",
         "mods_tgt_confirm": "0x10158db0",
-        "mods_tgt_pick_color": "0x101505a0"
+        "mods_tgt_pick_color": "0x101505a0",
+        "mods_equip_holder": "0x105781a8",
+        "mods_equip": "0x101327d0",
+        "mods_equip_level": "0x101cc5d0",
+        "mods_equip_block": "0x100fd350",
+        "mods_equip_key": "0x101ae800",
+        "mods_wardrobe_access": "0x103601bc",
+        "mods_eqset_obj": "0x106627d4",
+        "mods_eqset_apply": "0x101a7af0",
+        "mods_eqset_record": "0x101a8a40",
+        "mods_eqset_save_current": "0x101a75c0",
+        "mods_eqset_page_load": "0x101a8820",
+        "mods_eqset_page_defaults": "0x101a87a0",
+        "mods_eqset_page_save": "0x101a88d0",
+        "mods_menu_is_open": "0x1015ec50"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -1571,7 +1630,8 @@
         "macro_update": "0x101a2e80",
         "win_draw": "0x101177d0",
         "magic_open": "0x1022b220",
-        "tgt_icons_draw": "0x10228440"
+        "tgt_icons_draw": "0x10228440",
+        "equip_open": "0x10133130"
       },
       "modern": {
         "mgr": "0x10621838",
@@ -2117,7 +2177,21 @@
         "mods_party_pick": "0x10665598",
         "mods_game_clock": "0x10103b30",
         "mods_tgt_confirm": "0x1015a380",
-        "mods_tgt_pick_color": "0x10151b70"
+        "mods_tgt_pick_color": "0x10151b70",
+        "mods_equip_holder": "0x10579360",
+        "mods_equip": "0x10133bd0",
+        "mods_equip_level": "0x101cdba0",
+        "mods_equip_block": "0x100fd4a0",
+        "mods_equip_key": "0x101afdd0",
+        "mods_wardrobe_access": "0x103611bc",
+        "mods_eqset_obj": "0x1066398c",
+        "mods_eqset_apply": "0x101a90c0",
+        "mods_eqset_record": "0x101aa010",
+        "mods_eqset_save_current": "0x101a8b90",
+        "mods_eqset_page_load": "0x101a9df0",
+        "mods_eqset_page_defaults": "0x101a9d70",
+        "mods_eqset_page_save": "0x101a9ea0",
+        "mods_menu_is_open": "0x10160220"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -2226,7 +2300,8 @@
         "macro_update": "0x101a4450",
         "win_draw": "0x10118c60",
         "magic_open": "0x1022c830",
-        "tgt_icons_draw": "0x10229a50"
+        "tgt_icons_draw": "0x10229a50",
+        "equip_open": "0x10134530"
       },
       "modern": {
         "mgr": "0x106229f0",
@@ -2787,7 +2862,21 @@
         "mods_party_pick": "0x10665598",
         "mods_game_clock": "0x10103c20",
         "mods_tgt_confirm": "0x1015a470",
-        "mods_tgt_pick_color": "0x10151c60"
+        "mods_tgt_pick_color": "0x10151c60",
+        "mods_equip_holder": "0x10579360",
+        "mods_equip": "0x10133cc0",
+        "mods_equip_level": "0x101cdc90",
+        "mods_equip_block": "0x100fd590",
+        "mods_equip_key": "0x101afec0",
+        "mods_wardrobe_access": "0x103611bc",
+        "mods_eqset_obj": "0x1066398c",
+        "mods_eqset_apply": "0x101a91b0",
+        "mods_eqset_record": "0x101aa100",
+        "mods_eqset_save_current": "0x101a8c80",
+        "mods_eqset_page_load": "0x101a9ee0",
+        "mods_eqset_page_defaults": "0x101a9e60",
+        "mods_eqset_page_save": "0x101a9f90",
+        "mods_menu_is_open": "0x10160310"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
@@ -2896,7 +2985,8 @@
         "macro_update": "0x101a4540",
         "win_draw": "0x10118d50",
         "magic_open": "0x1022c930",
-        "tgt_icons_draw": "0x10229b50"
+        "tgt_icons_draw": "0x10229b50",
+        "equip_open": "0x10134620"
       },
       "modern": {
         "mgr": "0x106229f0",
