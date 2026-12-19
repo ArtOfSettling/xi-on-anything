@@ -221,8 +221,8 @@ typedef struct Row {
 	const char *key; /* a settings file key; "@..." is host64's */
 	int kind;
 	int nopt;
-	const char *opt[5];
-	float val[5];
+	const char *opt[7];
+	float val[7];
 	float lo, hi; /* a slider's range */
 	const char *help;
 } Row;
@@ -1205,12 +1205,12 @@ static const Row SHADOWS_ROWS[] = {
 	{ "Lamp Shadows",
 	  "scene_lamp_shadows",
 	  CHOICE,
-	  4,
-	  { "Off", "1", "2", "4" },
-	  { 0, 1, 2, 4 },
+	  7,
+	  { "Off", "1", "2", "4", "8", "16", "24" },
+	  { 0, 1, 2, 4, 8, 16, 24 },
 	  0,
 	  0,
-	  "How many of the nearest lamps cast shadows of characters." },
+	  "How many of the nearest lamps cast shadows. A lamp without one lights through walls." },
 	{ "Walls Cast",
 	  "scene_lamp_zone",
 	  TOGGLE,
