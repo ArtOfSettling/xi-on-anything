@@ -1,0 +1,260 @@
+/* The mods' list, their on/off state and their input. See mods.h. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <SDL3/SDL.h>
+
+#include "mods.h"
+
+static const struct mod *const MODS[] = { &MOD_ACTIONS, &MOD_CHAT };
+enum { NMODS = SDL_arraysize(MODS), MAX_HITS = 64, QUEUE = 64, HELD = 10 };
+
+struct queued {
+	int mod, id, phase;
+	float x, y;
+};
+
+static int g_on[NMODS];
+static char g_path[1100];
+
+/* Under g_lock: the hit rects, the pointers held, and the queue. */
+static SDL_Mutex *g_lock;
+static struct mod_rect g_hits[NMODS][MAX_HITS];
+static int g_nhits[NMODS];
+static struct {
+	int id, mod; /* mod is -1 when the slot is free */
+} g_held[HELD];
+static struct queued g_queue[QUEUE];
+static int g_nqueue;
+
+int mods_count(void)
+{
+	return NMODS;
+}
+
+const struct mod *mods_at(int i)
+{
+	return i >= 0 && i < NMODS ? MODS[i] : NULL;
+}
+
+int mods_on(int i)
+{
+	return i >= 0 && i < NMODS && g_on[i];
+}
+
+static void save(void)
+{
+	FILE *f = g_path[0] ? fopen(g_path, "w") : NULL;
+
+	if (!f)
+		return;
+	for (int i = 0; i < NMODS; ++i)
+		fprintf(f, "%s=%d\n", MODS[i]->key, g_on[i]);
+	fclose(f);
+}
+
+void mods_set_on(int i, int on)
+{
+	if (i < 0 || i >= NMODS || g_on[i] == !!on)
+		return;
+	g_on[i] = !!on;
+	if (MODS[i]->on)
+		MODS[i]->on(g_on[i]);
+	if (!on && g_lock) {
+		SDL_LockMutex(g_lock);
+		g_nhits[i] = 0;
+		for (int k = 0; k < HELD; ++k)
+			if (g_held[k].mod == i)
+				g_held[k].mod = -1;
+		SDL_UnlockMutex(g_lock);
+	}
+	fprintf(stderr, "[mods] %s %s\n", MODS[i]->key, on ? "on" : "off");
+	save();
+}
+
+int mods_blocks(int block)
+{
+	for (int i = 0; i < NMODS; ++i)
+		if (g_on[i] && MODS[i]->blocks >> block & 1)
+			return 1;
+	return 0;
+}
+
+void mods_init(const char *data_dir)
+{
+	size_t n = strlen(data_dir);
+	char line[256];
+	FILE *f;
+
+	if (!g_lock)
+		g_lock = SDL_CreateMutex();
+	mods_hooks_init();
+	for (int k = 0; k < HELD; ++k)
+		g_held[k].mod = -1;
+	snprintf(g_path, sizeof(g_path), "%s%smods.cfg", data_dir,
+		 n && data_dir[n - 1] != '/' ? "/" : "");
+	f = fopen(g_path, "r");
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		char *eq = strchr(line, '=');
+
+		if (!eq)
+			continue;
+		*eq = 0;
+		for (int i = 0; i < NMODS; ++i)
+			if (!strcmp(line, MODS[i]->key))
+				g_on[i] = atoi(eq + 1) != 0;
+	}
+	fclose(f);
+	for (int i = 0; i < NMODS; ++i)
+		if (g_on[i] && MODS[i]->on)
+			MODS[i]->on(1);
+}
+
+static int g_key, g_key_frames; /* the key mods_press_key holds */
+
+static void key_event(int scancode, int down)
+{
+	SDL_Window *w = SDL_GetKeyboardFocus();
+	SDL_Event k;
+
+	SDL_zero(k);
+	k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+	k.key.windowID = w ? SDL_GetWindowID(w) : 0;
+	k.key.scancode = (SDL_Scancode)scancode;
+	k.key.key = SDL_GetKeyFromScancode((SDL_Scancode)scancode,
+					   SDL_KMOD_NONE, false);
+	k.key.down = down != 0;
+	SDL_PushEvent(&k);
+}
+
+void mods_frame(void)
+{
+	struct queued q[QUEUE];
+	int n = 0;
+
+	if (g_lock) {
+		SDL_LockMutex(g_lock);
+		n = g_nqueue;
+		memcpy(q, g_queue, sizeof(q[0]) * (size_t)n);
+		g_nqueue = 0;
+		SDL_UnlockMutex(g_lock);
+	}
+	for (int k = 0; k < n; ++k)
+		if (g_on[q[k].mod] && MODS[q[k].mod]->pointer)
+			MODS[q[k].mod]->pointer(q[k].id, q[k].phase, q[k].x,
+						q[k].y);
+	for (int i = 0; i < NMODS; ++i)
+		if (g_on[i] && MODS[i]->frame)
+			MODS[i]->frame();
+	if (g_key && --g_key_frames <= 0)
+		key_event(g_key, 0), g_key = 0;
+}
+
+void mods_chat_line(int mode, const char *text)
+{
+	for (int i = 0; i < NMODS; ++i)
+		if (g_on[i] && MODS[i]->chat)
+			MODS[i]->chat(mode, text);
+}
+
+void mods_press_key(int scancode)
+{
+	if (g_key)
+		key_event(g_key, 0);
+	g_key = scancode;
+	g_key_frames = 4;
+	key_event(scancode, 1);
+}
+
+int mods_wants_draw(void)
+{
+	for (int i = 0; i < NMODS; ++i)
+		if (g_on[i] && MODS[i]->draw)
+			return 1;
+	return 0;
+}
+
+void mods_draw(float w, float h)
+{
+	for (int i = 0; i < NMODS; ++i)
+		if (g_on[i] && MODS[i]->draw)
+			MODS[i]->draw(w, h);
+}
+
+static int index_of(const struct mod *m)
+{
+	for (int i = 0; i < NMODS; ++i)
+		if (MODS[i] == m)
+			return i;
+	return -1;
+}
+
+void mods_set_hits(const struct mod *m, const struct mod_rect *r, int n)
+{
+	int i = index_of(m);
+
+	if (i < 0 || !g_lock)
+		return;
+	if (n > MAX_HITS)
+		n = MAX_HITS;
+	SDL_LockMutex(g_lock);
+	memcpy(g_hits[i], r, sizeof(*r) * (size_t)n);
+	g_nhits[i] = n;
+	SDL_UnlockMutex(g_lock);
+}
+
+static int inside(const struct mod_rect *r, float x, float y)
+{
+	return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
+}
+
+static int hit(float x, float y)
+{
+	for (int i = 0; i < NMODS; ++i) {
+		if (!g_on[i])
+			continue;
+		for (int k = 0; k < g_nhits[i]; ++k)
+			if (inside(&g_hits[i][k], x, y))
+				return i;
+	}
+	return -1;
+}
+
+/* g_lock held. The slot of pointer id, or of a new one for mod; -1 if full. */
+static int slot_of(int id, int mod)
+{
+	for (int k = 0; k < HELD; ++k)
+		if (g_held[k].mod >= 0 && g_held[k].id == id)
+			return k;
+	if (mod < 0)
+		return -1;
+	for (int k = 0; k < HELD; ++k)
+		if (g_held[k].mod < 0) {
+			g_held[k].mod = mod;
+			g_held[k].id = id;
+			return k;
+		}
+	return -1;
+}
+
+int mods_pointer(int id, int phase, float x, float y)
+{
+	int mod, slot;
+
+	if (!g_lock)
+		return 0;
+	SDL_LockMutex(g_lock);
+	slot = slot_of(id, -1);
+	if (slot < 0 && phase == MOD_DOWN)
+		slot = slot_of(id, hit(x, y));
+	mod = slot >= 0 ? g_held[slot].mod : -1;
+	if (mod >= 0 && g_nqueue < QUEUE)
+		g_queue[g_nqueue++] = (struct queued){ mod, id, phase, x, y };
+	if (slot >= 0 && (phase == MOD_UP || phase == MOD_CANCEL))
+		g_held[slot].mod = -1;
+	SDL_UnlockMutex(g_lock);
+	return mod >= 0;
+}

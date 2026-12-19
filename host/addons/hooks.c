@@ -39,6 +39,7 @@
 #include "gwin.h"
 #include "addons.h"
 #include "host.h"
+#include "../mods/mods.h"
 #include "plat.h"
 
 #if defined(FFXI_WRAP_PARSE_INPUT)
@@ -418,6 +419,15 @@ static void wrap_write_line(Guest *g)
 #endif
 
 #if defined(FFXI_WRAP_CHAT_ADD)
+/* The mods see each line as the log gets it (host/mods). */
+static void mods_line(int mode, uint32_t text)
+{
+	static char line[1024];
+
+	guest_str(text, line, sizeof(line));
+	mods_chat_line(mode, line);
+}
+
 static void wrap_chat_add(Guest *g)
 {
 	uint32_t text = rt_arg(g, 0), block = rt_arg(g, 1);
@@ -434,9 +444,11 @@ static void wrap_chat_add(Guest *g)
 			0x14); /* as the method's own exits for a line it drops */
 		return;
 	case LINE_AS_IS:
+		mods_line(mode, text);
 		rt_orig_chat_add(g);
 		return;
 	}
+	mods_line(mode_mod, buf);
 	/*
 	 * The mode block belongs to the caller, which often passes the same
 	 * local again, so put its mode back.

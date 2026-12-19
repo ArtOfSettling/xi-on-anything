@@ -1,0 +1,21 @@
+/* The game wraps blocks.c installs (recomp/meta/builds.json "wraps"). */
+#ifndef MOD_BLOCKS_H
+#define MOD_BLOCKS_H
+
+#include "build.h"
+#include "guest.h"
+
+#if defined(FFXI_WRAP_MENU_OPEN)
+extern GuestFn rt_wrap_menu_open;
+extern const GuestFn rt_orig_menu_open;
+#endif
+#if defined(FFXI_WRAP_MACRO_UPDATE)
+extern GuestFn rt_wrap_macro_update;
+extern const GuestFn rt_orig_macro_update;
+#endif
+#if defined(FFXI_WRAP_WIN_DRAW)
+extern GuestFn rt_wrap_win_draw;
+extern const GuestFn rt_orig_win_draw;
+#endif
+
+#endif

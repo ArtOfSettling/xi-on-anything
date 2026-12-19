@@ -97,7 +97,13 @@
         "frame_view_get": "0x10021b70",
         "frame_view_dev": "0x1045666c",
         "frame_view_set": "0x1000bd50",
-        "frame_view_keep": "0x100150d0"
+        "frame_view_keep": "0x100150d0",
+        "mods_menu_close": "0x1015e910",
+        "mods_cmd_action": "0x1012b880",
+        "mods_macro_close_pad": "0x101a3350",
+        "mods_menu_mgr": "0x10621838",
+        "mods_macro_ctl": "0x1066279c",
+        "mods_win_tick": "0x10117520"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -221,7 +227,10 @@
         "frame_yield": "0x1023e4b0",
         "frame_net": "0x100fa180",
         "frame_net_wait": "0x100edeb0",
-        "mesh_draw": "0x1002a000"
+        "mesh_draw": "0x1002a000",
+        "menu_open": "0x1015e350",
+        "macro_update": "0x101a2e80",
+        "win_draw": "0x101177d0"
       },
       "patches": {
         "XIUI": {
@@ -593,7 +602,13 @@
         "cexi_malloc": "0x1031017b",
         "cexi_spell_recast": "0x10632540",
         "cexi_region": "0xfe000000",
-        "cexi_free": "0x1018f290"
+        "cexi_free": "0x1018f290",
+        "mods_menu_close": "0x1015d640",
+        "mods_cmd_action": "0x1012b3c0",
+        "mods_macro_close_pad": "0x101a1ab0",
+        "mods_menu_mgr": "0x105ecb98",
+        "mods_macro_ctl": "0x1062dafc",
+        "mods_win_tick": "0x10117120"
       },
       "hooks": {
         "nameplate_scale": "0x100861e6",
@@ -704,7 +719,10 @@
         "frame_net_wait": "0x100edaa0",
         "mesh_draw": "0x10029e10",
         "cexi_item_general": "0x1015add0",
-        "cexi_cmd_fill": "0x100e5c90"
+        "cexi_cmd_fill": "0x100e5c90",
+        "menu_open": "0x1015d080",
+        "macro_update": "0x101a15e0",
+        "win_draw": "0x101173d0"
       },
       "frame_look_once": [
         "0x1001f3b7",
@@ -1017,7 +1035,13 @@
         "scene_env_cube": "0x10454f44",
         "scene_env_cube_xf": "0x10454fe8",
         "scene_env_normal": "0x104552ac",
-        "scene_env_normal_xf": "0x10454f58"
+        "scene_env_normal_xf": "0x10454f58",
+        "mods_menu_close": "0x1015d2f0",
+        "mods_cmd_action": "0x1012b3a0",
+        "mods_macro_close_pad": "0x101a1710",
+        "mods_menu_mgr": "0x105eca90",
+        "mods_macro_ctl": "0x1062d9f4",
+        "mods_win_tick": "0x10117110"
       },
       "offsets": {
         "km_table": "0x9860",
@@ -1142,7 +1166,10 @@
         "d3dx_load_surface": "0x102d06a8",
         "dxt_encode_bc2": "0x102f15d4",
         "dxt_encode_rgb": "0x102f0abb",
-        "tex_normal_map": "0x1001deb0"
+        "tex_normal_map": "0x1001deb0",
+        "menu_open": "0x1015cd30",
+        "macro_update": "0x101a1240",
+        "win_draw": "0x101173c0"
       },
       "geometry": {
         "layout": 1,
@@ -1453,7 +1480,13 @@
         "frame_view_get": "0x10021b70",
         "frame_view_dev": "0x1045666c",
         "frame_view_set": "0x1000bd50",
-        "frame_view_keep": "0x100150d0"
+        "frame_view_keep": "0x100150d0",
+        "mods_menu_close": "0x1015e910",
+        "mods_cmd_action": "0x1012b880",
+        "mods_macro_close_pad": "0x101a3350",
+        "mods_menu_mgr": "0x10621838",
+        "mods_macro_ctl": "0x1066279c",
+        "mods_win_tick": "0x10117520"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -1507,7 +1540,10 @@
         "frame_yield": "0x1023e4d0",
         "frame_net": "0x100fa180",
         "frame_net_wait": "0x100edeb0",
-        "mesh_draw": "0x1002a000"
+        "mesh_draw": "0x1002a000",
+        "menu_open": "0x1015e350",
+        "macro_update": "0x101a2e80",
+        "win_draw": "0x101177d0"
       },
       "modern": {
         "mgr": "0x10621838",
@@ -2042,7 +2078,13 @@
         "frame_view_get": "0x10021b70",
         "frame_view_dev": "0x1045781c",
         "frame_view_set": "0x1000bd50",
-        "frame_view_keep": "0x100150d0"
+        "frame_view_keep": "0x100150d0",
+        "mods_menu_close": "0x1015fee0",
+        "mods_cmd_action": "0x1012cc80",
+        "mods_macro_close_pad": "0x101a4920",
+        "mods_menu_mgr": "0x106229f0",
+        "mods_macro_ctl": "0x10663954",
+        "mods_win_tick": "0x101189b0"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -2146,7 +2188,10 @@
         "dxt_encode_rgb": "0x102f42ab",
         "dxt_encode_bc2": "0x102f4dc4",
         "tex_normal_map": "0x1001e0a0",
-        "d3dx_load_surface": "0x102d3e98"
+        "d3dx_load_surface": "0x102d3e98",
+        "menu_open": "0x1015f920",
+        "macro_update": "0x101a4450",
+        "win_draw": "0x10118c60"
       },
       "modern": {
         "mgr": "0x106229f0",
@@ -2696,7 +2741,13 @@
         "frame_view_get": "0x10021b70",
         "frame_view_dev": "0x1045781c",
         "frame_view_set": "0x1000bd50",
-        "frame_view_keep": "0x100150d0"
+        "frame_view_keep": "0x100150d0",
+        "mods_menu_close": "0x1015ffd0",
+        "mods_cmd_action": "0x1012cd70",
+        "mods_macro_close_pad": "0x101a4a10",
+        "mods_menu_mgr": "0x106229f0",
+        "mods_macro_ctl": "0x10663954",
+        "mods_win_tick": "0x10118aa0"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
@@ -2800,7 +2851,10 @@
         "dxt_encode_rgb": "0x102f43ab",
         "dxt_encode_bc2": "0x102f4ec4",
         "tex_normal_map": "0x1001e0a0",
-        "d3dx_load_surface": "0x102d3f98"
+        "d3dx_load_surface": "0x102d3f98",
+        "menu_open": "0x1015fa10",
+        "macro_update": "0x101a4540",
+        "win_draw": "0x10118d50"
       },
       "modern": {
         "mgr": "0x106229f0",

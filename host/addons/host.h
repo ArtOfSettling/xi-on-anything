@@ -334,6 +334,7 @@ void xi_gui_begin(uint32_t w, uint32_t h);
 void xi_gui_end(void);
 /* The Gamepad window (F12, host/modern.c), inside the overlay's frame. */
 void xi_gui_gamepad(void);
+void xi_gui_mods(void);
 int xi_gui_in_frame(void);
 /*
  * Call around one addon's drawing event. Whatever it leaves open in ImGui
@@ -350,6 +351,8 @@ void xi_gui_focus(int on);
 void xi_gui_mouse_leave(void);
 int xi_gui_wants_keyboard(void);
 int xi_gui_wants_mouse(void);
+/* A point in window coordinates (window ww x wh), in the addons' pixels. */
+void xi_window_to_ui(float px, float py, int ww, int wh, float *x, float *y);
 /*
  * Frees the objects an addon owns (text objects, primitives, textures)
  * when it unloads.

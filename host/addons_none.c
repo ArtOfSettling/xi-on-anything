@@ -340,3 +340,22 @@ int xi_chat_typing(void)
 	uint32_t state = m ? rd32(m + 0xF108) : 0;
 	return state == 4 || state == 5;
 }
+
+/* No mods without the addon host (host/mods). */
+int mods_on(int i)
+{
+	(void)i;
+	return 0;
+}
+
+void mods_set_on(int i, int on)
+{
+	(void)i;
+	(void)on;
+}
+
+int mods_blocks(int block)
+{
+	(void)block;
+	return 0;
+}
