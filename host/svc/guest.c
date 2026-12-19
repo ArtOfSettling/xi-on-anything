@@ -8,6 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
+#endif
+
 #include "gwin.h"
 #include "xi.h"
 
@@ -243,6 +251,21 @@ uint32_t xi_find_pattern(uint32_t start, uint32_t size, const char *pattern,
 
 static char g_data_dir[1024], g_game_dir[1024];
 
+const char *const xi_kind_name[XI_KINDS] = { "xi", "ashita", "windower" };
+static char g_kind_root[XI_KINDS][1100];
+
+const char *xi_kind_root(int kind)
+{
+	return kind >= 0 && kind < XI_KINDS ? g_kind_root[kind] : g_data_dir;
+}
+
+static int (*g_font_map)(const char *file, char *out, size_t n);
+
+void xi_paths_font_map(int (*fn)(const char *file, char *out, size_t n))
+{
+	g_font_map = fn;
+}
+
 static void with_slash(char *s, size_t n)
 {
 	size_t l = strlen(s);
@@ -259,6 +282,9 @@ void xi_paths_set(const char *data_dir, const char *game_dir)
 	snprintf(g_game_dir, sizeof(g_game_dir), "%s",
 		 game_dir ? game_dir : ".");
 	with_slash(g_game_dir, sizeof(g_game_dir));
+	for (int k = 0; k < XI_KINDS; ++k)
+		snprintf(g_kind_root[k], sizeof(g_kind_root[k]), "%s%s/",
+			 g_data_dir, xi_kind_name[k]);
 }
 
 const char *xi_data_dir(void)
@@ -269,4 +295,107 @@ const char *xi_data_dir(void)
 const char *xi_game_dir(void)
 {
 	return g_game_dir;
+}
+
+#if !defined(_WIN32)
+/*
+ * Looks up, without case, one path component that doesn't exist as
+ * written in its folder.
+ */
+static int fix_case(char *path, size_t start)
+{
+	struct stat st;
+
+	if (!stat(path, &st))
+		return 1;
+	char *slash = strrchr(path, '/');
+
+	if (!slash || (size_t)(slash - path) < start)
+		return 0;
+	*slash = 0;
+	int parent_ok = fix_case(path, start);
+	*slash = '/';
+	if (!parent_ok)
+		return 0;
+	*slash = 0;
+	DIR *d = opendir(path[0] ? path : "/");
+	*slash = '/';
+	if (!d)
+		return 0;
+	struct dirent *e;
+	int found = 0;
+
+	while ((e = readdir(d)))
+		if (!strcasecmp(e->d_name, slash + 1)) {
+			memcpy(slash + 1, e->d_name, strlen(e->d_name));
+			found = 1;
+			break;
+		}
+	closedir(d);
+	return found;
+}
+#endif
+
+char *xi_host_path(const char *in, char *out, size_t n)
+{
+	if (!n)
+		return out;
+	if (g_font_map) {
+		/*
+		 * C:\Windows\Fonts\<file> maps to a font of this system's
+		 * that stands in for it.
+		 */
+		const char *p = in;
+
+		for (; *p; ++p)
+			if (!strncasecmp(p, "windows\\fonts\\", 14) ||
+			    !strncasecmp(p, "windows/fonts/", 14))
+				break;
+		if (*p && g_font_map(p + 14, out, n))
+			return out;
+	}
+	size_t o = 0;
+	const char *p = in;
+#if defined(_WIN32)
+	/*
+	 * Our own paths are Windows paths here. Keep the drive letter and
+	 * make every separator a backslash.
+	 */
+	const char sep = '\\';
+#else
+	/*
+	 * Drop a drive letter an addon put in front of our own paths. They
+	 * are never Windows paths here.
+	 */
+	const char sep = '/';
+
+	if (isalpha((unsigned char)p[0]) && p[1] == ':' &&
+	    (p[2] == '\\' || p[2] == '/'))
+		p += 2;
+#endif
+	for (; *p && o + 1 < n; ++p) {
+		char c = (*p == '\\' || *p == '/') ? sep : *p;
+#if defined(_WIN32)
+		/* "\\\\server\\share", "\\\\?\\C:\\": the leading pair stays */
+		if (c == sep && o == 1 && out[0] == sep) {
+			out[o++] = c;
+			continue;
+		}
+#endif
+		if (c == sep && o && out[o - 1] == sep)
+			continue; /* "a\\\\b", "dir/" .. "/file" */
+		out[o++] = c;
+	}
+	out[o] = 0;
+#if !defined(_WIN32)
+	/*
+	 * Strip "./" pieces the concatenations leave. Resolve case only
+	 * below our own folders.
+	 */
+	size_t root = strlen(xi_data_dir());
+
+	if (!strncmp(out, xi_data_dir(), root))
+		fix_case(out, root ? root - 1 : 0);
+#endif
+	return out;
 }

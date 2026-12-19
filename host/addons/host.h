@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "../svc/chat.h"
+#include "../svc/cmd.h"
 #include "../svc/events.h"
 #include "../svc/keys.h"
 #include "../svc/packets.h"
@@ -18,16 +19,6 @@ extern "C" {
 #endif
 
 typedef struct lua_State lua_State;
-
-/* Which API an addon is written for. */
-enum {
-	XI_KIND_XI, /* ours: xi.* */
-	XI_KIND_ASHITA, /* Ashita v4 */
-	XI_KIND_WINDOWER, /* Windower 4 */
-	XI_KINDS,
-};
-/* "xi", "ashita", "windower" */
-extern const char *const xi_kind_name[XI_KINDS];
 
 /*
  * An addon's time in one kind of call (prof.c). Self time only, without
@@ -118,12 +109,6 @@ void xi_listen(Addon *a, const char *name, int on);
  */
 void xi_addon_error(Addon *a, const char *where, const char *msg);
 
-/*
- * <data dir>/<kind>/ (ashita/, windower/, xi/), with a trailing '/'. Each
- * follows that ecosystem's install layout.
- */
-const char *xi_kind_root(int kind);
-
 /* --- events (core.c) ------------------------------------------------------ */
 
 /* Raises a drawing event with no data (present, postrender). */
@@ -178,27 +163,13 @@ void xi_fps_write(uint32_t addr, const uint8_t *bytes, uint32_t n);
  */
 void xi_fps_request(int divisor);
 
-/* --- commands (cmd.c) ----------------------------------------------------- */
-
-/*
- * Routes a line from the command line, or an injected one. Returns 1 if
- * the host or an addon handled it, so the game doesn't see it.
- */
-int xi_command(const char *line, int mode, int injected);
-/*
- * Runs a script file (a kind's scripts/<name>.txt, or a path). Each line
- * runs as if typed.
- */
-int xi_exec_script(const char *name, int kind);
-/* Scripts' waits, and the boot script on the first frame. */
-void xi_cmd_frame(void);
 /*
  * Config > Addons' list (manage.c). Loads the switched-on addons on the
  * first frame, then follows the page's switches.
  */
 void xi_manage_frame(void);
-/* Aliases: /alias add /foo /bar. */
-void xi_alias_set(const char *name, const char *expansion);
+/* The addon host's own commands (addon_cmd.c), added to svc/cmd.h. */
+void xi_addon_commands_init(void);
 
 /* --- the overlay (gui.cpp) ------------------------------------------------ */
 

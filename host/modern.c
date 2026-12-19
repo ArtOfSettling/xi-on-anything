@@ -5982,7 +5982,7 @@ void modern_init(const ModernSetup *setup)
 }
 
 /*
- * /menu set and /menu dump (host/addons/cmd.c): the Config rows as a test
+ * /menu set and /menu dump (host/svc/cmd.c): the Config rows as a test
  * drives them, with no screen. A row's own rules run (Overall Quality,
  * Renderer), unlike /fx set.
  */

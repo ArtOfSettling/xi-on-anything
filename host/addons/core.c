@@ -58,7 +58,6 @@
 #include <unistd.h>
 #endif
 
-const char *const xi_kind_name[XI_KINDS] = { "xi", "ashita", "windower" };
 
 /* --- logging -------------------------------------------------------------- */
 
@@ -85,13 +84,6 @@ double xi_host_addr(uint32_t guest)
 
 /* --- paths ---------------------------------------------------------------- */
 
-static char g_kind_root[XI_KINDS][1100];
-
-const char *xi_kind_root(int kind)
-{
-	return kind >= 0 && kind < XI_KINDS ? g_kind_root[kind] : xi_data_dir();
-}
-
 static void make_dirs(const char *path)
 {
 	char p[1100];
@@ -103,106 +95,6 @@ static void make_dirs(const char *path)
 			*c = '/';
 		}
 	plat_mkdir(p);
-}
-
-#if !defined(_WIN32)
-/*
- * Looks up, without case, one path component that doesn't exist as
- * written in its folder.
- */
-static int fix_case(char *path, size_t start)
-{
-	struct stat st;
-	if (!stat(path, &st))
-		return 1;
-	char *slash = strrchr(path, '/');
-	if (!slash || (size_t)(slash - path) < start)
-		return 0;
-	*slash = 0;
-	int parent_ok = fix_case(path, start);
-	*slash = '/';
-	if (!parent_ok)
-		return 0;
-	*slash = 0;
-	DIR *d = opendir(path[0] ? path : "/");
-	*slash = '/';
-	if (!d)
-		return 0;
-	struct dirent *e;
-	int found = 0;
-	while ((e = readdir(d)))
-		if (!strcasecmp(e->d_name, slash + 1)) {
-			memcpy(slash + 1, e->d_name, strlen(e->d_name));
-			found = 1;
-			break;
-		}
-	closedir(d);
-	return found;
-}
-#endif
-
-char *xi_host_path(const char *in, char *out, size_t n)
-{
-	if (!n)
-		return out;
-	{
-		/*
-		 * C:\Windows\Fonts\<file> maps to a font of this system's
-		 * that stands in for it (gui.cpp).
-		 */
-		extern int xi_gui_windows_font(const char *file, char *out,
-					       size_t n);
-		const char *p = in;
-		for (; *p; ++p)
-			if (!strncasecmp(p, "windows\\fonts\\", 14) ||
-			    !strncasecmp(p, "windows/fonts/", 14))
-				break;
-		if (*p && xi_gui_windows_font(p + 14, out, n))
-			return out;
-	}
-	size_t o = 0;
-	const char *p = in;
-#if defined(_WIN32)
-	/*
-	 * Our own paths are Windows paths here. Keep the drive letter and
-	 * make every separator a backslash.
-	 */
-	const char sep = '\\';
-#else
-	/*
-	 * Drop a drive letter an addon put in front of our own paths. They
-	 * are never Windows paths here.
-	 */
-	const char sep = '/';
-	if (isalpha((unsigned char)p[0]) && p[1] == ':' &&
-	    (p[2] == '\\' || p[2] == '/'))
-		p += 2;
-#endif
-	for (; *p && o + 1 < n; ++p) {
-		char c = (*p == '\\' || *p == '/') ? sep : *p;
-#if defined(_WIN32)
-		/* "\\\\server\\share", "\\\\?\\C:\\": the leading pair stays */
-		if (c == sep && o == 1 && out[0] == sep) {
-			out[o++] = c;
-			continue;
-		}
-#endif
-		if (c == sep && o && out[o - 1] == sep)
-			continue; /* "a\\\\b", "dir/" .. "/file" */
-		out[o++] = c;
-	}
-	out[o] = 0;
-#if !defined(_WIN32)
-	/*
-	 * Strip "./" pieces the concatenations leave. Resolve case only
-	 * below our own folders.
-	 */
-	size_t root = strlen(xi_data_dir());
-
-	if (!strncmp(out, xi_data_dir(), root))
-		fix_case(out, root ? root - 1 : 0);
-#endif
-	return out;
 }
 
 /* --- addons --------------------------------------------------------------- */
@@ -1235,19 +1127,18 @@ void addons_init(const AddonsSetup *s)
 {
 	g_fps_field = s->fps_field, g_fps_request = s->fps_request;
 	for (int k = 0; k < XI_KINDS; ++k) {
-		snprintf(g_kind_root[k], sizeof g_kind_root[k], "%s%s/",
-			 xi_data_dir(), xi_kind_name[k]);
 		char p[1200];
-		snprintf(p, sizeof p, "%saddons", g_kind_root[k]);
+
+		snprintf(p, sizeof(p), "%saddons", xi_kind_root(k));
 		make_dirs(p);
-		snprintf(p, sizeof p, "%sscripts", g_kind_root[k]);
+		snprintf(p, sizeof(p), "%sscripts", xi_kind_root(k));
 		make_dirs(p);
 	}
 #if !defined(_MSC_VER)
 	guard_install();
 #endif
 	xi_events_add(&g_lua_client);
-	xi_chat_set_router(xi_command);
+	xi_addon_commands_init();
 	xi_input_set_layer(&g_gui_layer);
 	xi_input_on_quit(addons_shutdown);
 	xi_gui_init();
@@ -1259,11 +1150,11 @@ void addons_init(const AddonsSetup *s)
 	 */
 	void *heap = malloc(16);
 
-	if ((uintptr_t)&g_kind_root < 0x100000000ull ||
+	if ((uintptr_t)&g_addons < 0x100000000ull ||
 	    (heap && (uintptr_t)heap < 0x100000000ull))
 		xi_log("host64's memory lies below 4 GB (%p, heap %p): addons take its pointers for the game's, and a "
 		       "call through one (a Direct3D device's) faults. Build host64 position-independent",
-		       (void *)&g_kind_root, heap);
+		       (void *)&g_addons, heap);
 	free(heap);
 }
 
@@ -1290,7 +1181,6 @@ void addons_frame(void)
 	}
 	g_started = 1;
 	xi_prof_frame();
-	xi_cmd_frame();
 	xi_manage_frame();
 	for (unsigned i = 0; i < g_naddons; ++i) {
 		Addon *a = g_addons[i];
