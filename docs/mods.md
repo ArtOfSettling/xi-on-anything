@@ -5,9 +5,10 @@ client at build time, so it runs on every platform, including the ones that
 cannot load code at run time (iOS, consoles, the web).
 
 Mods build on the host services in `host/svc/`: frame steps, settings,
-commands, chat, packets, input, overlay layers, panels (part of the
-interface in a box over the world) and game state. Lua addons are separate (see
-[addons.md](addons.md)).
+commands, chat, packets, input, overlay layers, drawing, panels (part of the
+interface in a box over the world), the game's windows, claims and game
+state. Lua addons are separate
+(see [addons.md](addons.md)).
 
 ## A mod's folder
 
@@ -116,3 +117,42 @@ runs each mod's finder on the prepared build and records the result in its
 `sites.json`. The build merges these into the build's own sites, so mods add
 sites without editing `recomp/meta/builds.json`. `python3 tools/mods.py
 list` shows each mod and any site this build lacks.
+
+The services find their own sites the same way, in `host/svc/sites.py`
+(`python3 tools/mods.py sites svc`).
+
+## Replacing the game's interface
+
+A mod that draws its own interface in place of the game's uses:
+
+- **gameui** (`gameui.h`): hide the game's windows by name, or mute one so
+  it runs but nothing it draws shows. A hidden window keeps its logic and
+  takes keys, and the pointer passes through it. `FFXI_WINDOW_NAMES=1` logs
+  the names. `FFXI_HIDE_WINDOWS=compass,logwindo` hides some without a mod.
+- **draw layers** (`draw.h`): a draw step goes under everything the addons
+  draw, with their drawing, or over their windows (a pointer).
+- **claims** (`claims.h`): one owner for the cursor (the game's and the
+  system's hide) and the target arrow.
+- **input**: mouse events reach mods on the event bus (`events.h`), marked
+  blocked when an addon window took them.
+
+## Shims
+
+A shim is a Windows DLL the host stands in for. There are two sides:
+
+- **guest**: the game and translated code reach it with `LoadLibrary` and
+  `GetProcAddress`. Its functions are `ShimDef` tables in
+  `runtime/portable/winapi/`.
+- **host**: an addon's `ffi.load` of it gets the host's own exports, such
+  as `host/addons/win32_ffi.c` and `gdifont_ffi.c`.
+
+The list is `runtime/portable/winapi/shims.json`. A mod that serves a DLL,
+such as a plugin port with exports for addons, adds it to its manifest:
+
+```json
+"shims": [{"dll": "gdifonttexture.dll", "host": true}]
+```
+
+`tools/mods.py` writes both sides' lists into `generated/`. A mod's DLLs
+are listed only where the mod is built. A DLL may be listed once. Add
+guest DLLs at the end of `shims.json`: their order sets module handles.

@@ -337,6 +337,21 @@ void d3d8_ui_snap(struct D3d8UiSnap *out);
  */
 void d3d8_ui_clip(int on, float x0, float y0, float x1, float y1);
 void d3d8_ui_target(float *w, float *h);
+/*
+ * Claims (host/svc/claims.h). d3d8_hide_cursor skips the game's cursor, for
+ * an interface that draws its own. d3d8_cursor_shown says whether the game
+ * drew one this frame or the last, so the other can show only when the
+ * game's would. d3d8_hide_target_arrow skips the target arrow.
+ */
+extern int d3d8_hide_cursor;
+extern int d3d8_hide_target_arrow;
+int d3d8_cursor_shown(void);
+/*
+ * Drops the interface's draws from now until it is called with 0, in order
+ * with the draws. For a window whose drawing does more than draw
+ * (host/svc/gameui.c). Game thread only.
+ */
+void d3d8_mute_ui(int on);
 
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*

@@ -1,0 +1,58 @@
+{
+  "builds": {
+    "2026-09-03": {
+      "wraps": {
+        "menu_window_draw": "0x101177d0",
+        "window_hit": "0x10118c10",
+        "window_hit_in": "0x10118c50",
+        "window_row_at": "0x10118cb0",
+        "window_row_point": "0x1011abf0",
+        "menu_text_draw": "0x1011d7f0"
+      },
+      "addresses": {
+        "menu_window_tick": "0x10117520"
+      }
+    },
+    "2026-10-05": {
+      "wraps": {
+        "menu_window_draw": "0x101177d0",
+        "window_hit": "0x10118c10",
+        "window_hit_in": "0x10118c50",
+        "window_row_at": "0x10118cb0",
+        "window_row_point": "0x1011abf0",
+        "menu_text_draw": "0x1011d7f0"
+      },
+      "addresses": {
+        "menu_window_tick": "0x10117520"
+      }
+    },
+    "2026-11-02": {
+      "wraps": {
+        "menu_window_draw": "0x10118c60",
+        "window_hit": "0x1011a0a0",
+        "window_hit_in": "0x1011a0e0",
+        "window_row_at": "0x1011a140",
+        "window_row_point": "0x1011c080",
+        "menu_text_draw": "0x1011ec80",
+        "compass_draw": "0x102219c0"
+      },
+      "addresses": {
+        "menu_window_tick": "0x101189b0"
+      }
+    },
+    "2026-12-03": {
+      "wraps": {
+        "menu_window_draw": "0x10118d50",
+        "window_hit": "0x1011a190",
+        "window_hit_in": "0x1011a1d0",
+        "window_row_at": "0x1011a230",
+        "window_row_point": "0x1011c170",
+        "menu_text_draw": "0x1011ed70",
+        "compass_draw": "0x10221ac0"
+      },
+      "addresses": {
+        "menu_window_tick": "0x10118aa0"
+      }
+    }
+  }
+}

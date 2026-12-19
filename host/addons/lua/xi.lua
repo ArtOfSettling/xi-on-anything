@@ -359,9 +359,8 @@ do
     })
     ffi.C = proxyC
     local load = ffi.load
-    local windows = { kernel32 = true, user32 = true, gdi32 = true, winmm = true, shell32 = true, advapi32 = true,
-                      d3d8 = true, d3dx8 = true, d3dx9 = true, msvcrt = true, ntdll = true, psapi = true, ole32 = true,
-                      gdifonttexture = true }  -- gdifonts' renderer (tHotBar, tCrossBar): the host's own
+    -- runtime/portable/winapi/shims.json's host DLLs, and the mods'
+    local windows = native.ffi_dlls
     -- fancychat's gdifonts passes its renderer the fonts folder
     -- (SetFontFolder) in a call LuaJIT rejects: gsub's count becomes a
     -- second argument. Its DLL then guesses addons/fancychat/gdifonts. The

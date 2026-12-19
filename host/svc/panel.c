@@ -1,6 +1,5 @@
 #include <SDL3/SDL.h>
 
-#include "../../runtime/portable/gfx.h"
 #include "../../runtime/portable/winapi/d3d8.h"
 #include "../../runtime/portable/winapi/user32.h"
 #include "panel.h"
@@ -56,9 +55,4 @@ void panel_close_key(const char *key, int (*open)(void))
 	g_close_key = SDL_GetScancodeFromName(key);
 	g_close_open = open;
 	user32_box_closer = g_close_key != SDL_SCANCODE_UNKNOWN ? closer : NULL;
-}
-
-uint64_t panel_now_ns(void)
-{
-	return gfx_now_ns();
 }

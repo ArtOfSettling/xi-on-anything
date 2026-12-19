@@ -1843,13 +1843,14 @@ static void sh_LoadCursorFromFileA(Guest *g)
  * addons' overlay, which covers the game's cursor, the system pointer
  * shows anyway (user32_overlay_pointer).
  */
-static int g_cursor_overlay;
+static int g_cursor_overlay, g_cursor_claimed;
 
 static void cursor_apply(void)
 {
 	if (!g_sdl_up)
 		return;
-	if (g_cursor_overlay || (g_cursor_count >= 0 && g_cursor))
+	if (g_cursor_overlay || (g_cursor_count >= 0 && g_cursor &&
+				 !(g_cursor_claimed && g_app_focused)))
 		SDL_ShowCursor();
 	else
 		SDL_HideCursor();
@@ -1861,6 +1862,12 @@ static void cursor_overlay(int on)
 	if (on == g_cursor_overlay)
 		return;
 	g_cursor_overlay = on;
+	cursor_apply();
+}
+
+void user32_hide_cursor(int on)
+{
+	g_cursor_claimed = on != 0;
 	cursor_apply();
 }
 
