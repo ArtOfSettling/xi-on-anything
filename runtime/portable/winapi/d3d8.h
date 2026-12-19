@@ -50,9 +50,11 @@ int d3d8_get_render_state(uint32_t rs, uint32_t *v);
 void d3d8_grass_focus(const float *pos, uint32_t zone);
 /* Draws whose state is logged next (counted down; only the draws on the game's thread: FFXI_D3D_WORKER=0). */
 extern int d3d8_probe_draws;
-/* Called at every Present after the present hook, with the back buffer the frame is in: where the
- * addon host draws its overlay (gfx_draw into it; d3d8 binds its own targets again at its next
- * draw). */
+/*
+ * Called at every Present after the present hook, with the back buffer the
+ * frame is in. The overlay service (host/svc/overlay.c) draws its layers
+ * there with gfx_draw. d3d8 binds its own targets again at its next draw.
+ */
 typedef struct GfxTex GfxTex;
 void d3d8_set_overlay(void (*fn)(GfxTex *backbuffer, uint32_t w, uint32_t h));
 /* The next frame as shown (overlay included), written to path at its Present: "XIF1", then the
