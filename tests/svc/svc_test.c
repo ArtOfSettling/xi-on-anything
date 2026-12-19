@@ -1,0 +1,121 @@
+/* The host services (host/svc): life's order and config's sections. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../host/svc/config.h"
+#include "../../host/svc/life.h"
+
+static char g_ran[16];
+
+static void mark(char c)
+{
+	size_t n = strlen(g_ran);
+
+	if (n + 1 < sizeof(g_ran))
+		g_ran[n] = c, g_ran[n + 1] = 0;
+}
+
+static void a(void)
+{
+	mark('a');
+}
+
+static void b(void)
+{
+	mark('b');
+}
+
+static void c(void)
+{
+	mark('c');
+}
+
+static void drop_c(void)
+{
+	mark('d');
+	life_remove(LIFE_FRAME, c);
+}
+
+static int g_fail;
+
+static void need(int ok, const char *what)
+{
+	if (!ok) {
+		fprintf(stderr, "svc_test: %s\n", what);
+		g_fail = 1;
+	}
+}
+
+static void run(const char *want, const char *what)
+{
+	g_ran[0] = 0;
+	life_run(LIFE_FRAME);
+	if (strcmp(g_ran, want)) {
+		fprintf(stderr, "svc_test: %s: ran %s, want %s\n", what, g_ran,
+			want);
+		g_fail = 1;
+	}
+}
+
+static void life_tests(void)
+{
+	run("", "empty phase");
+	life_add(LIFE_FRAME, LIFE_ORDER_LATE, "c", c);
+	life_add(LIFE_FRAME, LIFE_ORDER_NORMAL, "a", a);
+	life_add(LIFE_FRAME, LIFE_ORDER_NORMAL, "b", b);
+	life_add(LIFE_FRAME, LIFE_ORDER_NORMAL, "a again", a);
+	run("abc", "order, then the order added");
+	need(life_count(LIFE_FRAME) == 3 &&
+		     !strcmp(life_name(LIFE_FRAME, 2), "c") &&
+		     !life_name(LIFE_FRAME, 3),
+	     "names in run order");
+	need(life_count(LIFE_SETUP) == 0, "phases kept apart");
+	life_remove(LIFE_FRAME, b);
+	run("ac", "removal");
+	life_add(LIFE_FRAME, LIFE_ORDER_FIRST, "drop c", drop_c);
+	run("dac", "removal while running takes effect next run");
+	run("da", "removed by a handler");
+}
+
+static void config_tests(const char *dir)
+{
+	char path[1100], line[256];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/mods.cfg", dir);
+	f = fopen(path, "w");
+	if (!f) {
+		need(0, "cannot write the test file");
+		return;
+	}
+	fputs("[map]\nscale=1.5\n# a comment\n\n[sqwt]\non=1\n", f);
+	fclose(f);
+	config_load(dir);
+	need(config_get_float("map", "scale", 0) == 1.5f, "float read");
+	need(config_get_int("sqwt", "on", 0) == 1, "int read");
+	need(config_get_int("sqwt", "scale", 7) == 7, "sections kept apart");
+	need(!strcmp(config_get("none", "x", "d"), "d"), "missing default");
+	need(!config_set_int("map", "zoom", 3), "set");
+	need(!config_set("rows", "style", "compact"), "new section");
+	config_load(dir);
+	need(config_get_int("map", "zoom", 0) == 3 &&
+		     config_get_float("map", "scale", 0) == 1.5f &&
+		     config_get_int("sqwt", "on", 0) == 1 &&
+		     !strcmp(config_get("rows", "style", ""), "compact"),
+	     "written and read back");
+	f = fopen(path, "r");
+	need(f && fgets(line, sizeof(line), f) && !strcmp(line, "[map]\n"),
+	     "first section first");
+	if (f)
+		fclose(f);
+	remove(path);
+}
+
+int main(int argc, char **argv)
+{
+	life_tests();
+	config_tests(argc > 1 ? argv[1] : ".");
+	puts(g_fail ? "svc_test: FAIL" : "svc_test: ok");
+	return g_fail;
+}
