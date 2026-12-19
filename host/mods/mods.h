@@ -14,6 +14,8 @@
 #ifndef MODS_H
 #define MODS_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -169,6 +171,66 @@ int mods_wardrobe_open(int bag); /* 0 for a wardrobe 3-8 not usable now */
 int mods_eqset_apply(int set);
 int mods_eqset_save(int set);
 int mods_eqset_list_open(void);
+
+/*
+ * Search and the Friend List, game thread. Each returns 0 when this build
+ * lacks it. mods_chat_open opens the game's input line with text in it.
+ */
+int mods_chat_open(const char *text);
+uint32_t mods_own_id(void); /* your character's id, 0 if unknown */
+
+/* A person a search found. */
+struct mod_search_row {
+	char name[17];
+	uint32_t id; /* the character's */
+	uint32_t flags; /* the game's icons on the row */
+	int zone;
+	uint8_t record[0x48]; /* what Send Message takes */
+};
+/*
+ * Searches run as the /search command. The game shows the results in its
+ * own window, which mods_search_hide(1) hides while a mod draws them.
+ * mods_search_results copies them: it returns the count, and *cut is 1
+ * when the game kept fewer than it found. The command does nothing while
+ * that window is open: mods_search_close closes it.
+ */
+int mods_search_ready(void);
+int mods_search_busy(void);
+int mods_search_window(void);
+void mods_search_close(void);
+void mods_search_hide(int on);
+int mods_search_results(struct mod_search_row *out, int cap, int *total,
+			int *cut);
+int mods_search_message(const struct mod_search_row *r);
+int mods_search_comment(void); /* edits your search comment */
+
+enum ModFriendState { MOD_FRIEND_ONLINE, MOD_FRIEND_AWAY, MOD_FRIEND_OFFLINE };
+
+/* A friend, in the Friend List's order. */
+struct mod_friend {
+	char handle[17]; /* the PlayOnline handle */
+	char name[17]; /* the character, when it shares it */
+	uint32_t id[2];
+	uint8_t world;
+	int state; /* enum ModFriendState */
+	int zone; /* -1 when not shared */
+	int tell; /* in your world with a character: a tell reaches it */
+	int mail; /* has messages */
+	int no_send; /* Send Message is off for it */
+};
+/*
+ * mods_friend_messages opens the game's message list, of one friend or of
+ * all (f NULL). The online status is 0 online, 1 away, 2 invisible.
+ * mods_take_friends returns 1 once after the game asked for its Friend
+ * List while the main menu mod is on.
+ */
+int mods_friends_ready(void);
+int mods_friends(struct mod_friend *out, int cap);
+int mods_friend_send(const struct mod_friend *f);
+int mods_friend_messages(const struct mod_friend *f);
+int mods_online_status(void);
+int mods_set_online_status(int s);
+int mods_take_friends(void);
 
 /* Game thread: a chat log line (blocks.c), for every mod on. */
 void mods_chat_line(int mode, const char *text);

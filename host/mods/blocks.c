@@ -69,6 +69,15 @@
 #include "host.h"
 #include "mods.h"
 
+#if defined(FFXI_MODS_SEARCH_HOLDER) && defined(FFXI_MODS_SEARCH_STORE) &&    \
+	defined(FFXI_MODS_SEARCH_STATE) && defined(FFXI_MODS_SEARCH_SHOWN) && \
+	defined(FFXI_MODS_MENU_CLOSE) && defined(FFXI_MODS_MENU_MGR)
+#define SEARCH 1
+#endif
+#if defined(FFXI_MODS_FRIEND_MGR) && defined(FFXI_WRAP_MENU_OPEN)
+#define FRIENDS 1
+#endif
+
 #if FFXI_MODERN && defined(FFXI_MODS_TGT_PICK_COLOR) && \
 	defined(FFXI_WRAP_MENU_WINDOW_DRAW) && defined(FFXI_MENU_WINDOW_TICK)
 #define TARGET_ARROWS 1
@@ -112,6 +121,10 @@ static void wrap_main_menu_open(Guest *g)
 }
 #endif
 
+#if defined(FRIENDS)
+static int g_friends_open; /* the game asked for its Friend List */
+#endif
+
 #if defined(FFXI_WRAP_MENU_OPEN)
 static void wrap_menu_open(Guest *g)
 {
@@ -136,6 +149,14 @@ static void wrap_menu_open(Guest *g)
 		rt_return(g, 0, 0xc);
 		return;
 	}
+#if defined(FRIENDS)
+	if (mods_blocks(MOD_BLOCK_MAIN_MENU) &&
+	    name_is(name, "menu    flistmai")) {
+		g_friends_open = 1;
+		rt_return(g, 0, 0xc);
+		return;
+	}
+#endif
 	RT_NEXT(menu_open, wrap_menu_open, g);
 }
 #endif
@@ -183,7 +204,10 @@ static void wrap_macro_update(Guest *g)
 }
 #endif
 
-enum { WIN_PARTY = 4, WIN_TARGET = 7 }; /* entries of hide_test()'s list */
+/* entries of hide_test()'s list, and the search results after it */
+enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8 };
+
+static int g_search_hide;
 
 /* The windows a block hides, by name; -1 when none. */
 static int hidden_window(const char *name)
@@ -191,7 +215,7 @@ static int hidden_window(const char *name)
 	static const struct {
 		int block;
 		char name[9];
-	} wins[8] = {
+	} wins[WIN_RESULTS] = {
 		{ MOD_BLOCK_CHAT_LOG, "logwindo" },
 		{ MOD_BLOCK_CHAT_LOG, "logwin2" },
 		{ MOD_BLOCK_CHAT_LOG, "spoolmsg" },
@@ -202,9 +226,12 @@ static int hidden_window(const char *name)
 		{ MOD_BLOCK_TARGET, "targetwi" },
 	};
 
-	for (unsigned int i = 0; i < 8; ++i)
+	for (unsigned int i = 0; i < WIN_RESULTS; ++i)
 		if (mods_blocks(wins[i].block) && !strcmp(name, wins[i].name))
 			return (int)i;
+	/* the Search screen draws the results in their place */
+	if (g_search_hide && !strcmp(name, "scresult"))
+		return WIN_RESULTS;
 	return -1;
 }
 
@@ -1022,6 +1049,409 @@ int mods_eqset_save(int set)
 	return guest_thiscall(FFXI_MODS_EQSET_PAGE_SAVE, obj, 1, &page) & 0xff;
 #else
 	(void)set;
+	return 0;
+#endif
+}
+
+/* --- search and the friend list ------------------------------------------ */
+
+/* The game's input line, opened with text, as Tell on a result opens it. */
+int mods_chat_open(const char *text)
+{
+#if defined(FFXI_MODS_INPUT_OPENER)
+	uint32_t o = rd32(FFXI_MODS_INPUT_OPENER), vt, s;
+
+	vt = o && xi_mapped(o, 4) ? rd32(o) : 0;
+	if (!vt || !xi_mapped(vt + 0x24, 4))
+		return 0;
+	/* it copies the text: the game frees its own after the call */
+	s = gheap_strdup(text);
+	if (!s)
+		return 0;
+	guest_thiscall(rd32(vt + 0x24), o, 1, &s);
+	gheap_free(s);
+	return 1;
+#else
+	(void)text;
+	return 0;
+#endif
+}
+
+/* zone_info: the zone at +0x3c400, your character's id at +0x3c440 */
+uint32_t mods_own_id(void)
+{
+#if defined(FFXI_MODS_ZONE_INFO)
+	uint32_t z = rd32(FFXI_MODS_ZONE_INFO);
+
+	return z && xi_mapped(z + 0x3c440, 4) ? rd32(z + 0x3c440) : 0;
+#else
+	return 0;
+#endif
+}
+
+#if defined(SEARCH)
+static void close_window(const char *name)
+{
+	uint32_t n = gheap_strdup(name);
+
+	if (!n)
+		return;
+	guest_thiscall(FFXI_MODS_MENU_CLOSE, FFXI_MODS_MENU_MGR, 1, &n);
+	gheap_free(n);
+}
+
+/* The results window; open while a search runs and after. */
+static int results_open(void)
+{
+	uint32_t h = rd32(FFXI_MODS_SEARCH_HOLDER);
+
+	return h && xi_mapped(h + 8, 4) && rd32(h + 8);
+}
+#endif
+
+int mods_search_ready(void)
+{
+#if defined(SEARCH)
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+/* The game's search state: 4 is idle (2026-12-03 0x1020bb20). */
+int mods_search_busy(void)
+{
+#if defined(SEARCH)
+	return rd16(FFXI_MODS_SEARCH_STATE) != 4;
+#else
+	return 0;
+#endif
+}
+
+int mods_search_window(void)
+{
+#if defined(SEARCH)
+	return results_open();
+#else
+	return 0;
+#endif
+}
+
+/*
+ * The /search command does nothing while the results window is open, and
+ * closing it also closes the result's option windows (2026-12-03
+ * 0x1020d720).
+ */
+void mods_search_close(void)
+{
+#if defined(SEARCH)
+	if (results_open())
+		close_window("menu    scresult");
+#endif
+}
+
+void mods_search_hide(int on)
+{
+	g_search_hide = on;
+}
+
+/* The result store's entries (2026-12-03 0x1020c340). */
+enum {
+	SR_COUNT = 0x8, /* entries, with group headers */
+	SR_TOTAL = 0xc, /* people found, more than kept when cut */
+	SR_ENTRIES = 0x20,
+	SE_SIZE = 0x4c,
+	SE_KIND = 0x0, /* 0 a person, else a group header */
+	SE_RECORD = 0x4,
+	SE_NAME = 0x8,
+	SE_ID = 0x1c,
+	SE_ZONE = 0x2c,
+	SE_FLAGS = 0x34,
+};
+
+int mods_search_results(struct mod_search_row *out, int cap, int *total,
+			int *cut)
+{
+#if defined(SEARCH)
+	uint32_t s = rd32(FFXI_MODS_SEARCH_STORE), ents, n, e;
+	int k = 0;
+
+	*total = 0;
+	*cut = 0;
+	if (!s || !xi_mapped(s, SR_ENTRIES + 4))
+		return 0;
+	n = rd32(s + SR_COUNT);
+	ents = rd32(s + SR_ENTRIES);
+	if (!ents || n > 4096)
+		return 0;
+	/* the window's note, "The list of people found has been truncated." */
+	*cut = n + rd32(FFXI_MODS_SEARCH_SHOWN) - 1 < rd32(s + SR_TOTAL);
+	for (uint32_t i = 0; i < n && k < cap; ++i) {
+		struct mod_search_row *r = &out[k];
+
+		e = ents + i * SE_SIZE;
+		if (!xi_mapped(e, SE_SIZE) || rd32(e + SE_KIND))
+			continue;
+		for (int c = 0; c < 16; ++c)
+			r->name[c] = (char)rd8(e + SE_NAME + (uint32_t)c);
+		r->name[16] = 0;
+		r->id = rd32(e + SE_ID);
+		r->zone = rd16(e + SE_ZONE);
+		r->flags = rd32(e + SE_FLAGS);
+		xi_game_rd(e + SE_RECORD, r->record, sizeof(r->record));
+		++k;
+	}
+	*total = k;
+	return k;
+#else
+	(void)out;
+	(void)cap;
+	*total = 0;
+	*cut = 0;
+	return 0;
+#endif
+}
+
+/* Send Message on a result: the message window, to that person. */
+int mods_search_message(const struct mod_search_row *r)
+{
+#if defined(FFXI_MODS_POL_MSG) && defined(FFXI_MODS_SEND_MESSAGE)
+	static uint32_t rec;
+	uint32_t m = rd32(FFXI_MODS_POL_MSG), args[2];
+
+	if (!m)
+		return 0;
+	/* ours, not the store's: the next search reuses the store */
+	if (!rec)
+		rec = gheap_alloc(sizeof(r->record), 1);
+	if (!rec)
+		return 0;
+	xi_game_wr(rec, r->record, sizeof(r->record));
+	args[0] = rec;
+	args[1] = 0;
+	guest_thiscall(FFXI_MODS_SEND_MESSAGE, m, 2, args);
+	return 1;
+#else
+	(void)r;
+	return 0;
+#endif
+}
+
+/* Search > Edit comment: the comment's category, then its lines. */
+int mods_search_comment(void)
+{
+#if defined(FFXI_MODS_COMMENT_HOLDER) && defined(FFXI_MODS_COMMENT_OPEN)
+	uint32_t h = rd32(FFXI_MODS_COMMENT_HOLDER), zero = 0;
+
+	if (!h)
+		return 0;
+	guest_thiscall(FFXI_MODS_COMMENT_OPEN, h, 1, &zero);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+/*
+ * The friend list (2026-12-03 0x101ec7a0, which builds the game's window).
+ * A friend is 0x100 bytes; the manager keeps them in list order.
+ */
+enum {
+	FM_SORTED = 0x830, /* s16 count, then s16 slots */
+	FM_SLOTS = 0x832,
+	FM_FRIENDS = 0xa90,
+	FM_WORLD = 0x130, /* u16, your world */
+	FR_ID = 0x0, /* u64 */
+	FR_FLAGS = 0x8,
+	FR_VALID = 0x98, /* bit 0 */
+	FR_WORLD = 0x9c, /* bits 13-18: the world's byte the calls take */
+	FR_HANDLE = 0xa0, /* the PlayOnline handle, 16 bytes */
+	FR_CHAR = 0xb0, /* bit 0: the character's name follows */
+	FR_CHAR_NAME = 0xb4,
+	FR_ZONE = 0xd8, /* u16 */
+	FR_PENDING = 0xf8, /* byte */
+	FR_MAIL = 0xfc, /* bit 1: has messages; bit 0: in a world */
+};
+
+int mods_friends_ready(void)
+{
+#if defined(FRIENDS)
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+#if defined(FRIENDS)
+/*
+ * A friend in FFXI who shares the character: its record holds the name
+ * and zone. The world's slot is (flags >> 17) & 7 (2026-12-03 0x100e7a40,
+ * 0x100e7aa0, 0x100e7b30).
+ */
+static int shares_char(uint32_t f, uint32_t mgr)
+{
+	uint32_t lo = rd32(f + FR_FLAGS), w = (lo >> 17 & 7) * 16;
+
+	if (!(lo >> 16 & 1) || rd16(f + w + 0x1a) != 1)
+		return 0;
+	return rd32(f + FR_MAIL) & 1 &&
+	       rd8(f + w + 0x1e) == rd16(mgr + FM_WORLD);
+}
+
+static void copy16(char *out, uint32_t a)
+{
+	for (int c = 0; c < 16; ++c)
+		out[c] = (char)rd8(a + (uint32_t)c);
+	out[16] = 0;
+}
+#endif
+
+int mods_friends(struct mod_friend *out, int cap)
+{
+#if defined(FRIENDS)
+	uint32_t mgr = rd32(FFXI_MODS_FRIEND_MGR), f, lo;
+	int n, k = 0, st;
+
+	if (!mgr || !xi_mapped(mgr + FM_SLOTS, 0x200))
+		return 0;
+	n = (int16_t)rd16(mgr + FM_SORTED);
+	for (int i = 0; i < n && i < 256 && k < cap; ++i) {
+		struct mod_friend *r = &out[k];
+		int slot = (int16_t)rd16(mgr + FM_SLOTS + 2 * (uint32_t)i);
+
+		f = mgr + FM_FRIENDS + (uint32_t)slot * 0x100;
+		if (slot < 0 || !xi_mapped(f, 0x100) ||
+		    !(rd8(f + FR_VALID) & 1))
+			continue;
+		lo = rd32(f + FR_FLAGS);
+		st = lo >> 13 & 7;
+		/* the window's groups: pending, no FFXI, away, on, off */
+		if (rd8(f + FR_PENDING) || lo & 0x10000000)
+			r->state = MOD_FRIEND_OFFLINE;
+		else if ((lo & 0xe000) == 0x8000)
+			r->state = MOD_FRIEND_AWAY;
+		else if (st >= 1 && st <= 3)
+			r->state = MOD_FRIEND_ONLINE;
+		else
+			r->state = MOD_FRIEND_OFFLINE;
+		copy16(r->handle, f + FR_HANDLE);
+		r->name[0] = 0;
+		r->zone = -1;
+		r->tell = r->state == MOD_FRIEND_ONLINE && shares_char(f, mgr);
+		if (r->tell && rd8(f + FR_CHAR) & 1) {
+			copy16(r->name, f + FR_CHAR_NAME);
+			r->zone = rd16(f + FR_ZONE);
+		}
+		if (!r->name[0])
+			r->tell = 0;
+		r->id[0] = rd32(f + FR_ID);
+		r->id[1] = rd32(f + FR_ID + 4);
+		r->world = (uint8_t)(rd32(f + FR_WORLD) >> 13 & 0x3f);
+		r->mail = (rd32(f + FR_MAIL) & 2) != 0;
+		r->no_send = (lo & 0x10000000) != 0;
+		++k;
+	}
+	return k;
+#else
+	(void)out;
+	(void)cap;
+	return 0;
+#endif
+}
+
+/* The game's "no messages" line, when the message list does not open. */
+static void no_messages(void)
+{
+#if defined(FFXI_MODS_UI_MSG_HOLDER) && defined(FFXI_MODS_UI_MSG)
+	uint32_t h = rd32(FFXI_MODS_UI_MSG_HOLDER), id = 0x7a;
+
+	if (h)
+		guest_thiscall(FFXI_MODS_UI_MSG, h, 1, &id);
+#endif
+}
+
+int mods_friend_send(const struct mod_friend *f)
+{
+#if defined(FFXI_MODS_POL_MSG) && defined(FFXI_MODS_SEND_TO_FRIEND)
+	uint32_t m = rd32(FFXI_MODS_POL_MSG);
+	uint32_t args[3] = { f->id[0], f->id[1], f->world };
+
+	if (!m)
+		return 0;
+	guest_thiscall(FFXI_MODS_SEND_TO_FRIEND, m, 3, args);
+	return 1;
+#else
+	(void)f;
+	return 0;
+#endif
+}
+
+int mods_friend_messages(const struct mod_friend *f)
+{
+#if defined(FFXI_MODS_POL_MSG_LIST) && defined(FFXI_MODS_MESSAGE_LIST)
+	uint32_t m = rd32(FFXI_MODS_POL_MSG_LIST);
+	uint32_t args[3] = { 0, 0, 0 };
+
+	if (!m)
+		return 0;
+	if (f) {
+		args[0] = f->id[0];
+		args[1] = f->id[1];
+		args[2] = f->world;
+	}
+	if (!(guest_thiscall(FFXI_MODS_MESSAGE_LIST, m, 3, args) & 0xff))
+		no_messages();
+	return 1;
+#else
+	(void)f;
+	return 0;
+#endif
+}
+
+/* olstat's rows give the status 0, 1 or 4 (2026-12-03 0x101ed3e0). */
+int mods_online_status(void)
+{
+#if defined(FFXI_MODS_POL_STATUS)
+	uint32_t p = rd32(FFXI_MODS_POL_STATUS), s;
+
+	if (!p || !xi_mapped(p + 0xc, 4))
+		return -1;
+	s = rd32(p + 0xc);
+	return s == 0 ? 0 : s == 1 ? 1 : s == 4 ? 2 : -1;
+#else
+	return -1;
+#endif
+}
+
+int mods_set_online_status(int s)
+{
+#if defined(FFXI_MODS_POL_STATUS) && defined(FFXI_MODS_POL_STATUS_SET) && \
+	defined(FFXI_MODS_POL_AWAY_NOTE)
+	static const uint32_t VALUES[3] = { 0, 1, 4 };
+	uint32_t v, args[2];
+
+	if (s < 0 || s > 2 || !rd32(FFXI_MODS_POL_STATUS))
+		return 0;
+	v = VALUES[s];
+	guest_call(FFXI_MODS_POL_STATUS_SET, 1, &v);
+	args[0] = 1;
+	args[1] = v == 1;
+	guest_call(FFXI_MODS_POL_AWAY_NOTE, 2, args);
+	return 1;
+#else
+	(void)s;
+	return 0;
+#endif
+}
+
+int mods_take_friends(void)
+{
+#if defined(FRIENDS)
+	int r = g_friends_open;
+
+	g_friends_open = 0;
+	return r;
+#else
 	return 0;
 #endif
 }

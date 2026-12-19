@@ -11,6 +11,9 @@
  *    opens. Builds that cannot run those rows open the game's sub-menu.
  *  - Tiles show what changed: job and levels, bag space, party size, the
  *    zone, macro set, tells and new linkshell lines.
+ *  - Search and Communication > Friend List open our own screens
+ *    (social.cpp) where the build has them. The game asking for its
+ *    Friend List opens ours too.
  *  - Recent lists the last rows, equip sets and tells, newest first.
  *  - Game menu opens the game's own menu.
  *
@@ -30,6 +33,7 @@
 #include "menulist.hpp"
 #include "mods.h"
 #include "../svc/res.h"
+#include "social.hpp"
 #include "ui.hpp"
 #include "../svc/xi.h"
 
@@ -187,9 +191,11 @@ const Entry MACRO_ROWS[] = {
 	{ "Edit Equip. Set", "Edit equipment sets.", 2 },
 };
 
+enum { COMM_FRIENDS = 1 };
+
 const Entry COMM_ROWS[] = {
 	{ "Friend List", "Use the PlayOnline viewer's Friend List functions.",
-	  1 },
+	  COMM_FRIENDS },
 	{ "Emote List", "Display the Emote List.", 2 },
 };
 
@@ -246,8 +252,10 @@ enum {
 	RECENT = 6,
 	MAX_SPOTS = 48,
 	MAX_ROWS = 16,
-	/* Recent's arg for a sub-menu row: RECENT_ROW + sub * 32 + row */
+	/* Recent's arg for a sub-menu row: RECENT_ROW + sub * 32 + i */
 	RECENT_ROW = 100,
+	/* the levels past the lists: social.cpp's screens */
+	LEVEL_SOCIAL = MOD_SUB_COUNT,
 };
 
 /* points */
@@ -290,7 +298,9 @@ struct RecentNow {
 
 struct St {
 	bool open = false;
-	int level = -1; /* the list shown (enum ModSubMenu), -1 the grid */
+	/* the list shown (enum ModSubMenu), a screen, or -1 the grid */
+	int level = -1;
+	int parent = -1; /* where a screen's Back goes */
 	int tells = 0, tells_seen = 0, linkshell = 0; /* since last looked */
 	/* read in frame() */
 	TileNow tiles[NTILES] = {};
@@ -307,6 +317,12 @@ struct St {
 	float pt = 1;
 	MenuList menu;
 } S;
+
+/* The social.cpp screen shown, or -1. */
+int social(void)
+{
+	return S.level >= LEVEL_SOCIAL ? S.level - LEVEL_SOCIAL : -1;
+}
 
 /* The rows a list shows: Config's Advanced only where it exists. */
 int sub_rows(int sub)
@@ -459,8 +475,15 @@ void open_sheet(void)
 	refresh();
 }
 
+void leave_social(void)
+{
+	if (social() >= 0)
+		social_close();
+}
+
 void close_sheet(void)
 {
+	leave_social();
 	S.open = false;
 	S.level = -1;
 	S.list = false;
@@ -470,11 +493,57 @@ void close_sheet(void)
 
 void open_list(int sub)
 {
-	if (S.level < 0)
+	leave_social();
+	if (S.level < 0 || S.level >= LEVEL_SOCIAL)
 		menu_list_reset(&S.menu);
 	else
 		menu_list_rows_top(&S.menu);
 	S.level = sub;
+}
+
+/* Back one level: a screen goes where it came from, a list to the grid. */
+void go_back(void)
+{
+	int to = social() >= 0 ? S.parent : -1;
+
+	leave_social();
+	if (to >= 0) {
+		open_list(to);
+	} else {
+		S.level = -1;
+		menu_list_reset(&S.menu);
+	}
+}
+
+void open_social(int screen, int parent)
+{
+	leave_social();
+	S.level = LEVEL_SOCIAL + screen;
+	S.parent = parent;
+	social_open(screen);
+}
+
+/* Search and Friend List: our screens, in the sheet. */
+bool run_social(int screen, int parent)
+{
+	if (!social_ready(screen))
+		return false;
+	if (screen == SOCIAL_SEARCH)
+		mods_recent_add(MOD_RECENT_TILE, T_SEARCH,
+				TILES[T_SEARCH].name);
+	else
+		mods_recent_add(MOD_RECENT_TILE, RECENT_ROW + MOD_SUB_COMM * 32,
+				"Communication / Friend List");
+	if (!S.open)
+		open_sheet();
+	open_social(screen, parent);
+	return true;
+}
+
+/* The comm list goes back from Friend List where the build runs it. */
+int friends_parent(void)
+{
+	return mods_sub_menu_driven(MOD_SUB_COMM) ? MOD_SUB_COMM : -1;
 }
 
 void open_trusts(void)
@@ -747,7 +816,9 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 	dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), SCRIM);
 	spot(K_BACK, 0, ImVec2(0, 0), ImVec2(w, h));
 	spot(K_SHEET, 0, a, b);
-	if (S.level >= 0)
+	if (social() >= 0)
+		social_draw(dl, a, b, S.pt);
+	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
 		draw_grid(dl, a, b);
@@ -822,6 +893,8 @@ void tap(const Spot *s)
 
 		if (t < 0 || t >= NTILES || S.tiles[t].grey)
 			break;
+		if (t == T_SEARCH && run_social(SOCIAL_SEARCH, -1))
+			break;
 		sub = TILES[t].sub;
 		if (sub >= 0 && mods_sub_menu_driven(sub)) {
 			open_list(sub);
@@ -831,12 +904,23 @@ void tap(const Spot *s)
 		run_tile(t);
 		break;
 	}
-	case K_RECENT:
+	case K_RECENT: {
+		const RecentNow *r;
+
 		if (s->i < 0 || s->i >= S.nrecent)
 			break;
+		r = &S.recent[s->i];
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_SEARCH &&
+		    run_social(SOCIAL_SEARCH, -1))
+			break;
+		if (r->kind == MOD_RECENT_TILE &&
+		    r->arg == RECENT_ROW + MOD_SUB_COMM * 32 &&
+		    run_social(SOCIAL_FRIENDS, friends_parent()))
+			break;
 		close_sheet();
-		run_recent(&S.recent[s->i]);
+		run_recent(r);
 		break;
+	}
 	default:
 		break;
 	}
@@ -846,7 +930,7 @@ void list_tap(int kind, int i)
 {
 	switch (kind) {
 	case MENU_TAP_BACK:
-		S.level = -1;
+		go_back();
 		break;
 	case MENU_TAP_CLOSE:
 		close_sheet();
@@ -864,7 +948,12 @@ void list_tap(int kind, int i)
 	case MENU_TAP_ROW: {
 		int sub = S.level;
 
-		if (sub < 0 || i < 0 || i >= sub_rows(sub))
+		if (sub < 0 || sub >= MOD_SUB_COUNT || i < 0 ||
+		    i >= sub_rows(sub))
+			break;
+		if (sub == MOD_SUB_COMM &&
+		    SUBS[sub].rows[i].row == COMM_FRIENDS &&
+		    run_social(SOCIAL_FRIENDS, MOD_SUB_COMM))
 			break;
 		close_sheet();
 		run_row(sub, i);
@@ -888,12 +977,26 @@ void pointer(int id, int phase, float x, float y)
 		/* the sheet's inside belongs to the list when one is shown */
 		S.list = S.level >= 0 && s && s->kind == K_SHEET;
 		S.press = s && !S.list ? *s : Spot{};
-		if (S.list)
+		if (S.list && social() >= 0)
+			social_pointer(id, phase, x, y);
+		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
 	}
 	if (id != S.held)
 		return;
+	if (S.list && social() >= 0) {
+		t = social_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == SOCIAL_BACK)
+			go_back();
+		else if (t == SOCIAL_CLOSE)
+			close_sheet();
+		return;
+	}
 	if (S.list) {
 		t = menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		if (phase == MOD_MOVE)
@@ -921,6 +1024,7 @@ void pointer(int id, int phase, float x, float y)
 void on(int on)
 {
 	if (!on) {
+		leave_social();
 		S.open = false;
 		S.level = -1;
 		S.held = -1;
@@ -938,18 +1042,21 @@ void frame(void)
 		else if (mods_main_menu_ok())
 			open_sheet();
 	}
+	if (mods_take_friends() && mods_main_menu_ok())
+		run_social(SOCIAL_FRIENDS, friends_parent());
 	/*
 	 * Escape lets go of the sheet with no one else holding it. In a list
-	 * it goes back to the grid instead of closing.
+	 * or a screen it goes back one level instead of closing.
 	 */
 	if (S.open && !mods_sheet_held(&MOD_HUB)) {
 		if (S.level >= 0 && mods_sheet_held(NULL)) {
-			S.level = -1;
+			if (social() < 0 || !social_escape())
+				go_back();
 			S.held = -1;
 			S.list = false;
-			menu_list_reset(&S.menu);
 			mods_sheet_claim(&MOD_HUB);
 		} else {
+			leave_social();
 			S.open = false;
 			S.level = -1;
 		}
@@ -964,6 +1071,8 @@ void frame(void)
 		close_sheet();
 	if (S.open)
 		refresh();
+	if (S.open && social() >= 0)
+		social_frame();
 }
 
 /* "Name>> text" for a tell to you. */
