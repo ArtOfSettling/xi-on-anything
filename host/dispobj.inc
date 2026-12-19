@@ -111,7 +111,7 @@ static int do_cap_now(void)
 static void do_w_cap(Guest *g)
 {
 	if (rd8(DO_ZONE130 + RD)) {
-		rt_orig_dispobj_cap(g);
+		RT_NEXT(dispobj_cap, do_w_cap, g);
 		return;
 	}
 	rt_return(g, (uint32_t)do_cap_now(), 0);
@@ -122,7 +122,7 @@ static void do_w_origin(Guest *g)
 {
 	uint32_t scene, cam;
 
-	rt_orig_dispobj_origin(g);
+	RT_NEXT(dispobj_origin, do_w_origin, g);
 	scene = rd32(FFXI_POSE_CAMERA + RD);
 	cam = scene ? rd32(scene + 0x50u) : 0;
 	if (cam) {
@@ -135,7 +135,7 @@ static void do_w_origin(Guest *g)
 static void do_w_ondraw(Guest *g)
 {
 	uint32_t actor = g->ecx, before = rd32(FFXI_CHARS_DRAWN + RD);
-	rt_orig_dispobj_ondraw(g);
+	RT_NEXT(dispobj_ondraw, do_w_ondraw, g);
 	uint32_t after = rd32(FFXI_CHARS_DRAWN + RD);
 	int s = dispobj_ondraw_state(before, after,
 				     rd32(FFXI_CHARS_DRAWN + 4u + RD));
@@ -172,14 +172,14 @@ static void do_w_new(Guest *g)
 		++g_do_acc.new_made;
 		g_do_acc.new_put += g_do_in_put;
 	}
-	rt_orig_dispobj_new(g);
+	RT_NEXT(dispobj_new, do_w_new, g);
 }
 
 static void do_w_del(Guest *g)
 {
 	++g_do_acc.del_all;
 	g_do_acc.del_put += g_do_in_put;
-	rt_orig_dispobj_del(g);
+	RT_NEXT(dispobj_del, do_w_del, g);
 }
 
 /* Sampled before PutDisplayList: the buffers as SysDraw left them. */
@@ -273,7 +273,7 @@ static void do_w_put(Guest *g)
 {
 	do_sample();
 	g_do_in_put = 1;
-	rt_orig_dispobj_put(g);
+	RT_NEXT(dispobj_put, do_w_put, g);
 	g_do_in_put = 0;
 	g_do_acc.after += rd32(DO_COUNT + RD);
 }
@@ -281,12 +281,12 @@ static void do_w_put(Guest *g)
 /* The wraps the switches ask for. Set between frames. */
 static void do_wire(void)
 {
-	rt_wrap_dispobj_cap = g_do_on ? do_w_cap : NULL;
-	rt_wrap_dispobj_put = g_do_count ? do_w_put : NULL;
-	rt_wrap_dispobj_new = g_do_count ? do_w_new : NULL;
-	rt_wrap_dispobj_del = g_do_count ? do_w_del : NULL;
-	rt_wrap_dispobj_ondraw = g_do_count ? do_w_ondraw : NULL;
-	rt_wrap_dispobj_origin = g_do_cam ? do_w_origin : NULL;
+	RT_WRAP_IF(dispobj_cap, g_do_on, RT_ORDER_NORMAL, do_w_cap);
+	RT_WRAP_IF(dispobj_put, g_do_count, RT_ORDER_NORMAL, do_w_put);
+	RT_WRAP_IF(dispobj_new, g_do_count, RT_ORDER_NORMAL, do_w_new);
+	RT_WRAP_IF(dispobj_del, g_do_count, RT_ORDER_NORMAL, do_w_del);
+	RT_WRAP_IF(dispobj_ondraw, g_do_count, RT_ORDER_NORMAL, do_w_ondraw);
+	RT_WRAP_IF(dispobj_origin, g_do_cam, RT_ORDER_NORMAL, do_w_origin);
 }
 
 static void dispobj_log(void)

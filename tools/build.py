@@ -209,6 +209,7 @@ PORTABLE = ['runtime\\runtime.c', 'runtime\\portable\\plat_win.c', 'runtime\\por
             'runtime\\portable\\winapi\\reg.c', 'runtime\\portable\\winapi\\ole.c', 'runtime\\portable\\gamecore\\gamecore_files.c',
             'runtime\\portable\\winapi\\k32_misc.c', 'runtime\\portable\\gamecore\\gamecore_presence.c',
             'runtime\\portable\\geometry\\geometry_simd.c', 'runtime\\portable\\geometry\\geometry_guest.c']
+PORTABLE += ['runtime\\hookreg.c']  # the hook registry (runtime.h)
 
 
 def msvc_env(arch='x86'):

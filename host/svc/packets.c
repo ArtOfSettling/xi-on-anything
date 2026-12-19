@@ -357,7 +357,7 @@ static void wrap_packet_decrypt(Guest *g)
 	}
 	uint32_t out = rt_arg(g, 0), capacity = rt_arg(g, 1);
 
-	rt_orig_packet_decrypt(g);
+	RT_NEXT(packet_decrypt, wrap_packet_decrypt, g);
 	int32_t n = (int32_t)g->eax;
 
 	if (n <= 0x1C || (uint32_t)n > capacity || !xi_mapped(out, (uint32_t)n))
@@ -387,7 +387,7 @@ static void wrap_packet_encrypt(Guest *g)
 		if (size >= 0x1C && size <= sizeof(g_pbuf[1]) &&
 		    xi_mapped(in, size))
 			record_last(1, GUEST_PTR(in), size);
-		rt_orig_packet_encrypt(g);
+		RT_NEXT(packet_encrypt, wrap_packet_encrypt, g);
 		return;
 	}
 	/*
@@ -397,7 +397,7 @@ static void wrap_packet_encrypt(Guest *g)
 	uint32_t buf = guest_scratch(1, 0x2000);
 
 	if (!buf) {
-		rt_orig_packet_encrypt(g);
+		RT_NEXT(packet_encrypt, wrap_packet_encrypt, g);
 		return;
 	}
 	size_t w = process(1, GUEST_PTR(in), size, g_pbuf[1], 0x2000);
@@ -405,7 +405,7 @@ static void wrap_packet_encrypt(Guest *g)
 	memcpy(GUEST_PTR(buf), g_pbuf[1], w);
 	wr32(g->esp + 4 + 12, buf);
 	wr32(g->esp + 4 + 16, (uint32_t)w);
-	rt_orig_packet_encrypt(g);
+	RT_NEXT(packet_encrypt, wrap_packet_encrypt, g);
 	wr32(g->esp + 12, in);
 	wr32(g->esp + 16, size);
 }
@@ -427,10 +427,10 @@ void xi_packet_send(const uint8_t *p, size_t n)
 void xi_packets_init(void)
 {
 #if defined(FFXI_WRAP_PACKET_DECRYPT)
-	rt_wrap_packet_decrypt = wrap_packet_decrypt;
+	RT_WRAP(packet_decrypt, RT_ORDER_NORMAL, wrap_packet_decrypt);
 #endif
 #if defined(FFXI_WRAP_PACKET_ENCRYPT)
-	rt_wrap_packet_encrypt = wrap_packet_encrypt;
+	RT_WRAP(packet_encrypt, RT_ORDER_NORMAL, wrap_packet_encrypt);
 #endif
 #if !defined(FFXI_WRAP_PACKET_DECRYPT) || !defined(FFXI_WRAP_PACKET_ENCRYPT)
 	xi_log("build %s lacks some packet hooks (recomp/meta/builds.json wraps): packets are not seen",

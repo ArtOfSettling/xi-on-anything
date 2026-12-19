@@ -1035,7 +1035,7 @@ static void w_native(Guest *g)
 		g_bad = !check();
 	}
 	if (g_bad) {
-		rt_orig_kz_draw(g);
+		RT_NEXT(kz_draw, w_native, g);
 		return;
 	}
 	struct KD k;
@@ -1408,7 +1408,6 @@ static void dry_trace(int kind, uint32_t a, uint32_t b, uint32_t c,
  *  the pose's answers by the game's run (the oracle of the plan): a wrap in
  *  front of whatever wraps it; watched too
  */
-static GuestFn g_pose_prev;
 static struct KD *g_pose_kd;
 static void dry_pose(Guest *g)
 {
@@ -1417,7 +1416,8 @@ static void dry_pose(Guest *g)
 		   r == (FFXI_WRAP_KZ_DRAW + 0xfbu) ? 1 :
 						      -1;
 	int watch = site >= 0 && cw_begin(g_orc, CW_POSE, g, 4);
-	(g_pose_prev ? g_pose_prev : rt_orig_pose)(g);
+
+	RT_NEXT(pose, dry_pose, g);
 	if (watch)
 		cw_end(g_orc);
 	if (site >= 0 && g_pose_kd)
@@ -1430,12 +1430,11 @@ static void dry_pose(Guest *g)
  *  the mesh draws f_1002a3b0 makes (vt+0x1c -> f_1002a000, scene.c's and
  *  gxchars' wrap on the console), watched
  */
-static GuestFn g_mesh_prev;
 static void dry_mesh(Guest *g)
 {
 	int watch = rd32(g->esp) - RD == (FFXI_KZDRAW_PART + 0x314u) &&
 		    cw_begin(g_orc, CW_MESH, g, 6);
-	(g_mesh_prev ? g_mesh_prev : rt_orig_mesh_draw)(g);
+	RT_NEXT(mesh_draw, dry_mesh, g);
 	if (watch) {
 		cw_end(g_orc);
 		g_st.meshes++;
@@ -1448,12 +1447,11 @@ static void dry_mesh(Guest *g)
  * d3d8_host_*, not the COM setters the trace sees)
  */
 #if defined(FFXI_WRAP_SHADOW_GROUND)
-static GuestFn g_shadow_prev;
 static void dry_shadow(Guest *g)
 {
 	int watch = cw_begin(g_orc, CW_SHADOW, g, 0);
 
-	g_shadow_prev(g);
+	RT_NEXT(shadow_ground, dry_shadow, g);
 	if (watch) {
 		cw_end(g_orc);
 		g_st.shadows++;
@@ -1618,25 +1616,24 @@ static void dry(Guest *g)
 
 	memset(&oracle, 0, sizeof(oracle));
 	/* the game's run, traced; the pose and the mesh draws watched */
-	g_pose_prev = rt_wrap_pose;
 	g_pose_kd = &oracle;
-	rt_wrap_pose = dry_pose;
-	g_mesh_prev = rt_wrap_mesh_draw;
-	rt_wrap_mesh_draw = dry_mesh;
+	RT_WRAP(pose, RT_ORDER_FIRST, dry_pose);
+	RT_WRAP(mesh_draw, RT_ORDER_FIRST, dry_mesh);
 #if defined(FFXI_WRAP_SHADOW_GROUND)
-	g_shadow_prev = rt_wrap_shadow_ground;
-	if (g_shadow_prev)
-		rt_wrap_shadow_ground = dry_shadow;
+	const int shadow = rt_wrap_shadow_ground != NULL;
+
+	if (shadow)
+		RT_WRAP(shadow_ground, RT_ORDER_FIRST, dry_shadow);
 #endif
 	d3d8_set_call_trace(dry_trace);
 	rt_orig_kz_draw(g);
 	d3d8_set_call_trace(NULL);
 #if defined(FFXI_WRAP_SHADOW_GROUND)
-	if (g_shadow_prev)
-		rt_wrap_shadow_ground = g_shadow_prev;
+	if (shadow)
+		RT_UNWRAP(shadow_ground, dry_shadow);
 #endif
-	rt_wrap_mesh_draw = g_mesh_prev;
-	rt_wrap_pose = g_pose_prev;
+	RT_UNWRAP(mesh_draw, dry_mesh);
+	RT_UNWRAP(pose, dry_pose);
 	g_pose_kd = NULL;
 	o->on = 0;
 	Guest gg = *g;
@@ -1757,7 +1754,7 @@ static void w_dry(Guest *g)
 		g_bad = !check();
 	}
 	if (g_bad) {
-		rt_orig_kz_draw(g);
+		RT_NEXT(kz_draw, w_dry, g);
 		return;
 	}
 	dry(g);
@@ -1770,7 +1767,12 @@ static int native(void)
 
 static void apply(void)
 {
-	rt_wrap_kz_draw = g_dry ? w_dry : native() ? w_native : NULL;
+	RT_UNWRAP(kz_draw, w_dry);
+	RT_UNWRAP(kz_draw, w_native);
+	if (g_dry)
+		RT_WRAP(kz_draw, RT_ORDER_NORMAL, w_dry);
+	else if (native())
+		RT_WRAP(kz_draw, RT_ORDER_NORMAL, w_native);
 }
 
 void kzdraw_setup(void)

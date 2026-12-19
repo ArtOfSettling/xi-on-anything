@@ -10109,6 +10109,9 @@ typedef struct LampZoneItem {
 	uint32_t first, count, prim, inst;
 } LampZoneItem;
 
+/* Lamps that cast shadows at most (scene_lamp_shadows). */
+#define LAMP_SH 24
+
 static struct {
 	GfxWorldLight l[256];
 	uint32_t n;
@@ -10126,9 +10129,9 @@ static struct {
 	 */
 	GfxTex *lsm, *dummy;
 	uint32_t lsize, nsh;
-	uint32_t lsm_dirty; /* bitmask of lsm layers holding drawn shadows */
-	float shpos[4][4]; /* the shadowed lamps' places (w: range) */
-	float shm[24][16]; /* their faces' matrices */
+	uint8_t lsm_dirty[LAMP_SH * 6]; /* lsm layers holding drawn shadows */
+	float shpos[LAMP_SH][4]; /* the shadowed lamps' places (w: range) */
+	float shm[LAMP_SH * 6][16]; /* their faces' matrices */
 	uint64_t sh_serial; /* the frame they were drawn */
 	/*
 	 * The zone in the same lamps' cubes (zlsm, Depth32F), kept per slot.
@@ -10136,9 +10139,9 @@ static struct {
 	 * frames for doors and lifts.
 	 */
 	GfxTex *zlsm;
-	float zpos[4][4];
-	uint64_t z_slot_serial[4];
-	uint32_t zlsm_dirty; /* bitmask of zlsm layers holding drawn shadows */
+	float zpos[LAMP_SH][4];
+	uint64_t z_slot_serial[LAMP_SH];
+	uint8_t zlsm_dirty[LAMP_SH * 6]; /* zlsm layers holding drawn shadows */
 	/*
 	 * The frame's opaque zone items from every batch, with their world
 	 * matrices, for the cubes at frame end
@@ -12623,13 +12626,13 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 			      VkDescriptorBufferInfo st)
 {
 	uint32_t prev_nsh = g_lamps.nsh;
-	float prev_pos[4][4];
+	float prev_pos[LAMP_SH][4];
 	int want;
 
 	memcpy(prev_pos, g_lamps.shpos, sizeof(prev_pos));
 	g_lamps.nsh = 0;
 	want = (int)g_fxs.scene_lamp_shadows;
-	want = want < 0 ? 0 : want > 4 ? 4 : want;
+	want = want < 0 ? 0 : want > LAMP_SH ? LAMP_SH : want;
 	int has_chars = cf && cf->nbones && g_shd.nitems && g_shd.chars;
 	int has_zone = g_fxs.scene_lamp_zone > 0.0f &&
 		       g_lamps.zc_serial == g_serial && g_lamps.nzi;
@@ -12642,17 +12645,19 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 	if (!g_lamps.lsm || g_lamps.lsize != size) {
 		end_pass();
 		gfx_tex_destroy(g_lamps.lsm);
-		g_lamps.lsm = tex_array(VK_FORMAT_D16_UNORM, size, 24);
+		g_lamps.lsm = tex_array(VK_FORMAT_D16_UNORM, size, LAMP_SH * 6);
 		g_lamps.lsize = size;
-		g_lamps.lsm_dirty = 0;
+		memset(g_lamps.lsm_dirty, 0, sizeof(g_lamps.lsm_dirty));
 		if (!g_lamps.lsm)
 			return;
 	}
 	/*
-	 * Nearest lamps to the camera: lamps with a character in reach first,
-	 * then remaining nearest lamps when zone lamp shadows are active. Keep
-	 * still-active lamps in their previous slots so zlsm zone cubes stay
-	 * valid when lamp distances swap.
+	 * With the zone casting, the lamps whose light comes nearest the
+	 * camera, characters or not: a lamp without a shadow lights through
+	 * walls. Without it, the nearest with a character in reach. A lamp
+	 * shadowed last frame counts as a little nearer, so two at a like
+	 * distance do not swap. Still-active lamps keep their slots below, so
+	 * zlsm zone cubes stay valid.
 	 */
 	float dist[256];
 	uint32_t order[256];
@@ -12661,17 +12666,36 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 		float cx = p[0] - g_lamps.cam[0], cy = p[1] - g_lamps.cam[1],
 		      cz = p[2] - g_lamps.cam[2];
 		dist[i] = cx * cx + cy * cy + cz * cz;
+		if (has_zone) {
+			dist[i] = sqrtf(dist[i]) - p[3];
+			for (uint32_t s = 0; s < prev_nsh; ++s) {
+				float ex = p[0] - prev_pos[s][0],
+				      ey = p[1] - prev_pos[s][1],
+				      ez = p[2] - prev_pos[s][2];
+				if (ex * ex + ey * ey + ez * ez < 0.01f)
+					dist[i] -= 4.0f;
+			}
+		}
 		uint32_t j = i;
 		for (; j > 0 && dist[order[j - 1]] > dist[i]; --j)
 			order[j] = order[j - 1];
 		order[j] = i;
 	}
-	int raw[4] = { -1, -1, -1, -1 };
-	uint8_t raw_chars[4] = { 0 };
-	uint8_t picked[256] = { 0 };
+	int raw[LAMP_SH];
+	uint8_t raw_chars[LAMP_SH] = { 0 };
 	uint32_t np = 0;
 
-	if (has_chars) {
+	if (has_zone) {
+		float far = fmaxf(g_fxs.scene_lamp_far, 1.0f);
+
+		for (uint32_t o = 0; o < g_lamps.n && np < (uint32_t)want;
+		     ++o) {
+			if (dist[order[o]] > far)
+				break;
+			raw_chars[np] = (uint8_t)has_chars;
+			raw[np++] = (int)order[o];
+		}
+	} else {
 		for (uint32_t o = 0; o < g_lamps.n && np < (uint32_t)want;
 		     ++o) {
 			const GfxWorldLight *l = &g_lamps.l[order[o]];
@@ -12692,25 +12716,15 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 			if (near) {
 				raw_chars[np] = 1;
 				raw[np++] = (int)order[o];
-				picked[order[o]] = 1;
-			}
-		}
-	}
-	if (has_zone) {
-		for (uint32_t o = 0; o < g_lamps.n && np < (uint32_t)want;
-		     ++o) {
-			if (!picked[order[o]]) {
-				raw[np++] = (int)order[o];
-				picked[order[o]] = 1;
 			}
 		}
 	}
 	if (!np)
 		return;
 	{
-		int pick[4] = { -1, -1, -1, -1 };
-		uint8_t pick_chars[4] = { 0 };
-		int used[4] = { 0, 0, 0, 0 };
+		int pick[LAMP_SH];
+		uint8_t pick_chars[LAMP_SH] = { 0 };
+		int used[LAMP_SH] = { 0 };
 		static const float AX[6][3][3] = {
 			/* Each face: right, up, forward */
 			{ { 0, 0, -1 }, { 0, -1, 0 }, { 1, 0, 0 } },
@@ -12724,6 +12738,8 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 		static uint32_t lcap;
 		int opened = 0;
 
+		for (uint32_t s = 0; s < np; ++s)
+			pick[s] = -1;
 		for (uint32_t s = 0; s < prev_nsh && s < np; ++s) {
 			for (uint32_t j = 0; j < np; ++j) {
 				const float *p;
@@ -12822,13 +12838,13 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 				}
 			}
 			if (!nl) {
-				if (!((g_lamps.lsm_dirty >> layer) & 1u))
+				if (!g_lamps.lsm_dirty[layer])
 					continue;
 				ts = shadow_pass_begin(g_lamps.lsm, layer,
 						       GFX_PASS_LAMPS, opened);
 				pass_close(ts);
 				opened = 1;
-				g_lamps.lsm_dirty &= ~(1u << layer);
+				g_lamps.lsm_dirty[layer] = 0;
 				continue;
 			}
 			ts = shadow_pass_begin(g_lamps.lsm, layer,
@@ -12840,7 +12856,7 @@ static void lamp_shadows_draw(const GfxCharFrame *cf,
 			for (uint32_t k = 0; k < nl; ++k)
 				cast_char(&c, &g_shd.items[list[k]]);
 			pass_close(ts);
-			g_lamps.lsm_dirty |= 1u << layer;
+			g_lamps.lsm_dirty[layer] = 1;
 		}
 	}
 	g_lamps.nsh = np;
@@ -12869,9 +12885,10 @@ static void lamp_zone_cubes(void)
 	if (!g_lamps.zlsm || g_lamps.zlsm->w != size) {
 		end_pass();
 		gfx_tex_destroy(g_lamps.zlsm);
-		g_lamps.zlsm = tex_array(VK_FORMAT_D32_SFLOAT, size, 24);
+		g_lamps.zlsm =
+			tex_array(VK_FORMAT_D32_SFLOAT, size, LAMP_SH * 6);
 		memset(g_lamps.z_slot_serial, 0, sizeof(g_lamps.z_slot_serial));
-		g_lamps.zlsm_dirty = 0;
+		memset(g_lamps.zlsm_dirty, 0, sizeof(g_lamps.zlsm_dirty));
 		if (!g_lamps.zlsm)
 			return;
 	}
@@ -12922,13 +12939,13 @@ static void lamp_zone_cubes(void)
 		Cast c;
 
 		if (!no) {
-			if (!((g_lamps.zlsm_dirty >> layer) & 1u))
+			if (!g_lamps.zlsm_dirty[layer])
 				continue;
 			ts = shadow_pass_begin(g_lamps.zlsm, layer,
 					       GFX_PASS_LAMPS, opened);
 			pass_close(ts);
 			opened = 1;
-			g_lamps.zlsm_dirty &= ~(1u << layer);
+			g_lamps.zlsm_dirty[layer] = 0;
 			continue;
 		}
 		ts = shadow_pass_begin(g_lamps.zlsm, layer, GFX_PASS_LAMPS,
@@ -12944,7 +12961,7 @@ static void lamp_zone_cubes(void)
 				  it->prim);
 		}
 		pass_close(ts);
-		g_lamps.zlsm_dirty |= 1u << layer;
+		g_lamps.zlsm_dirty[layer] = 1;
 	}
 	memcpy(g_lamps.zpos[s], g_lamps.shpos[s], 16);
 	g_lamps.z_slot_serial[s] = g_serial;

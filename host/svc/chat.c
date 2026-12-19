@@ -95,12 +95,14 @@ static int g_injecting; /* parse_input's line is one the host runs (queued) */
 static int g_raw; /* ... and has passed the host and addons: to the game */
 
 #if defined(FFXI_WRAP_PARSE_INPUT)
+static void wrap_parse_input(struct Guest *g);
+
 static void game_parse_input(Guest *g, uint32_t text, const char *line)
 {
 	size_t n = xi_game_line_len(line);
 	if (line[n])
 		wr8(text + (uint32_t)n, 0);
-	rt_orig_parse_input(g);
+	RT_NEXT(parse_input, wrap_parse_input, g);
 }
 
 static void wrap_parse_input(Guest *g)
@@ -357,7 +359,7 @@ static void wrap_write_line(Guest *g)
 		rt_return(g, 0, 0);
 		return;
 	case LINE_AS_IS:
-		rt_orig_write_line(g);
+		RT_NEXT(write_line, wrap_write_line, g);
 		return;
 	}
 	wr32(g->esp + 4, (uint32_t)mode_mod);
@@ -379,7 +381,7 @@ static void wrap_chat_add(Guest *g)
 {
 	uint32_t text = rt_arg(g, 0), block = rt_arg(g, 1);
 	if (!chat_add_hooked() || !block || !xi_mapped(block, 1)) {
-		rt_orig_chat_add(g);
+		RT_NEXT(chat_add, wrap_chat_add, g);
 		return;
 	}
 	int mode = rd8(block), mode_mod = mode;
@@ -391,7 +393,7 @@ static void wrap_chat_add(Guest *g)
 			0x14); /* as the method's own exits for a line it drops */
 		return;
 	case LINE_AS_IS:
-		rt_orig_chat_add(g);
+		RT_NEXT(chat_add, wrap_chat_add, g);
 		return;
 	}
 	/*
@@ -400,7 +402,8 @@ static void wrap_chat_add(Guest *g)
 	 */
 	wr32(g->esp + 4, buf);
 	wr8(block, (uint8_t)mode_mod);
-	rt_orig_chat_add(g); /* thiscall: it pops its arguments */
+	RT_NEXT(chat_add, wrap_chat_add,
+		g); /* thiscall: it pops its arguments */
 	wr8(block, (uint8_t)mode);
 	gheap_free(buf);
 }
@@ -447,10 +450,10 @@ int xi_chat_input(char *out, size_t n)
 	return (int)len;
 }
 
+/* The chat line's state is 3 while it is closed, 4 or 5 while typing in it. */
 int xi_chat_input_open(void)
 {
-	uint32_t m = chat_manager();
-	return m ? rd32(m + 0xF108) != 1 : 0;
+	return xi_chat_typing();
 }
 
 int xi_chat_typing(void)
@@ -478,13 +481,13 @@ void xi_chat_set_input(const char *text)
 void xi_chat_init(void)
 {
 #if defined(FFXI_WRAP_PARSE_INPUT)
-	rt_wrap_parse_input = wrap_parse_input;
+	RT_WRAP(parse_input, RT_ORDER_NORMAL, wrap_parse_input);
 #endif
 #if defined(FFXI_WRAP_WRITE_LINE)
-	rt_wrap_write_line = wrap_write_line;
+	RT_WRAP(write_line, RT_ORDER_NORMAL, wrap_write_line);
 #endif
 #if defined(FFXI_WRAP_CHAT_ADD)
-	rt_wrap_chat_add = wrap_chat_add;
+	RT_WRAP(chat_add, RT_ORDER_NORMAL, wrap_chat_add);
 #endif
 #if !defined(FFXI_WRAP_PARSE_INPUT) || !defined(FFXI_WRAP_WRITE_LINE) || \
 	!defined(FFXI_WRAP_CHAT_ADD)

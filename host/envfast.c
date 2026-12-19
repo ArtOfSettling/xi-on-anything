@@ -320,7 +320,7 @@ static void dist_wrap(Guest *g)
 	if (g_env_dry) {
 		const Guest before = *g;
 
-		rt_orig_env_dist(g);
+		RT_NEXT(env_dist, dist_wrap, g);
 		st0_check(E_DIST, g, &before, env_dist_val(cw, self, kind),
 			  self);
 		return;
@@ -338,7 +338,7 @@ static void clip_wrap(Guest *g)
 	if (g_env_dry) {
 		const Guest before = *g;
 
-		rt_orig_env_clip(g);
+		RT_NEXT(env_clip, clip_wrap, g);
 		st0_check(E_CLIP, g, &before, env_clip_val(cw, self, kind),
 			  self);
 		return;
@@ -369,7 +369,7 @@ static void fog_wrap(Guest *g)
 	if (g_env_dry) {
 		const Guest before = *g;
 
-		rt_orig_env_fog(g);
+		RT_NEXT(env_fog, fog_wrap, g);
 		const uint32_t got[3] = { rd32(col), rd32(nr), rd32(fr) };
 
 		wr32(col, 0xdeadbeefu), wr32(nr, 0xdeadbeefu),
@@ -412,7 +412,7 @@ static void light_wrap(Guest *g)
 	if (g_env_dry) {
 		const Guest before = *g;
 
-		rt_orig_env_light(g);
+		RT_NEXT(env_light, light_wrap, g);
 		const uint32_t got = rd32(out);
 
 		wr32(out, 0xdeadbeefu);
@@ -436,7 +436,7 @@ static void light_wrap(Guest *g)
 	}
 	if (!env_light_run(cw, self, out, kind, &eax)) {
 		g_env.refused++;
-		rt_orig_env_light(g);
+		RT_NEXT(env_light, light_wrap, g);
 		return;
 	}
 	g->eax = eax;
@@ -447,10 +447,10 @@ static void env_install(void)
 {
 	const int on = g_env_on || g_env_dry;
 
-	rt_wrap_env_fog = on ? fog_wrap : NULL;
-	rt_wrap_env_dist = on ? dist_wrap : NULL;
-	rt_wrap_env_light = on ? light_wrap : NULL;
-	rt_wrap_env_clip = on ? clip_wrap : NULL;
+	RT_WRAP_IF(env_fog, on, RT_ORDER_NORMAL, fog_wrap);
+	RT_WRAP_IF(env_dist, on, RT_ORDER_NORMAL, dist_wrap);
+	RT_WRAP_IF(env_light, on, RT_ORDER_NORMAL, light_wrap);
+	RT_WRAP_IF(env_clip, on, RT_ORDER_NORMAL, clip_wrap);
 }
 #endif
 
