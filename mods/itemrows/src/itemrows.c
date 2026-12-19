@@ -374,7 +374,7 @@ static void wrap_init(Guest *g)
 		extend(self, ctrl, rows);
 	if (k)
 		keep_rows(self, ctrl);
-	rt_orig_list_init(g);
+	RT_NEXT(list_init, wrap_init, g);
 }
 
 /* The game gives a list 10 rows a page as it opens: a taller one keeps its. */
@@ -388,7 +388,7 @@ static void wrap_set_line(Guest *g)
 		if (buttons > GAME_ROWS)
 			wr32(g->esp + 4, (uint32_t)buttons);
 	}
-	rt_orig_list_set_line(g);
+	RT_NEXT(list_set_line, wrap_set_line, g);
 }
 
 /*
@@ -407,7 +407,7 @@ static void wrap_reposition(Guest *g)
 		if (right && x < right)
 			wr32(g->esp + 4, (uint32_t)(right + GAP));
 	}
-	rt_orig_list_reposition(g);
+	RT_NEXT(list_reposition, wrap_reposition, g);
 }
 
 /* The open list window with more rows whose menu data is data, or 0. */
@@ -453,17 +453,17 @@ static void wrap_jump(Guest *g)
 	int rows, probe, to;
 
 	if (!ctrl) {
-		rt_orig_list_jump(g);
+		RT_NEXT(list_jump, wrap_jump, g);
 		return;
 	}
 	rows = (int16_t)xi_game_rd16(ctrl + W_BUTTONS);
 	if (cursor < 1 || cursor > rows) {
-		rt_orig_list_jump(g);
+		RT_NEXT(list_jump, wrap_jump, g);
 		return;
 	}
 	probe = game_jump(data, 2, key);
 	if (cursor < GAME_ROWS || (cursor == GAME_ROWS && probe != 3)) {
-		rt_orig_list_jump(g);
+		RT_NEXT(list_jump, wrap_jump, g);
 		return;
 	}
 	if (probe == 3 && cursor < rows)
@@ -495,10 +495,10 @@ static const struct config_row ROWS_ROW = {
 
 int mod_itemrows(void)
 {
-	rt_wrap_list_init = wrap_init;
-	rt_wrap_list_set_line = wrap_set_line;
-	rt_wrap_list_reposition = wrap_reposition;
-	rt_wrap_list_jump = wrap_jump;
+	RT_WRAP(list_init, RT_ORDER_NORMAL, wrap_init);
+	RT_WRAP(list_set_line, RT_ORDER_NORMAL, wrap_set_line);
+	RT_WRAP(list_reposition, RT_ORDER_NORMAL, wrap_reposition);
+	RT_WRAP(list_jump, RT_ORDER_NORMAL, wrap_jump);
 	config_row_add(&ROWS_ROW);
 	return 0;
 }

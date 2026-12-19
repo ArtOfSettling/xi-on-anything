@@ -60,9 +60,10 @@ It runs once at setup. Return -1 if the mod cannot run. Everything else is
 added through the services from there. Settings go in the mod's own section
 of `mods.cfg` (`config_get("mapbox", ...)`).
 
-A site in `wraps` gives the mod two slots: `rt_orig_<key>`, the game's
-function, and `rt_wrap_<key>`, which the mod sets to its own. An address
-is `FFXI_<KEY>`.
+A site in `wraps` gives the mod a wrap slot. Add a handler with
+`RT_WRAP(<key>, RT_ORDER_NORMAL, fn)` and call on with
+`RT_NEXT(<key>, fn, g)`, so other mods on the same site still run. An
+address is `FFXI_<KEY>`.
 
 A mod can add a row to a Config page with `config_row_add()`. The row saves
 to the mod's section of `mods.cfg`.
