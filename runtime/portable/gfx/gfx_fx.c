@@ -338,8 +338,8 @@ static const struct {
 	{ "scene_lamp_flicker", offsetof(GfxFxSettings, scene_lamp_flicker),
 	  0.06f },
 	/*
-	 * Character shadows from the nearest lamps (0 to 4; needs
-	 * scene_shadows), and the cube face size.
+	 * Shadows from the nearest lamps (0 to 24; needs scene_shadows), and
+	 * the cube face size.
 	 */
 	{ "scene_lamp_shadows", offsetof(GfxFxSettings, scene_lamp_shadows),
 	  4.0f },

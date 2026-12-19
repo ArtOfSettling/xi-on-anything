@@ -590,6 +590,12 @@ static void host_shadow(Guest *g)
 	g->eax = 0x33330000u;
 	g->esp += 4;
 }
+/* never reached: the dry check watches the ground shadow only over a wrap */
+static void no_shadow(Guest *g)
+{
+	g->esp += 4;
+}
+const GuestFn rt_orig_shadow_ground = no_shadow;
 /* the pose: its wrap (the dry check's oracle watches it) or the stand-in */
 GuestFn rt_wrap_pose;
 void f_1002c2d0_body(Guest *g)
@@ -839,7 +845,7 @@ static void make_case(struct Case *c, uint32_t *regs)
 				     (i & 3u) == (i >> 2) ? 0x3f800000u :
 							    0u);
 	}
-	rt_wrap_shadow_ground = c->shadow_host ? host_shadow : NULL;
+	RT_WRAP_IF(shadow_ground, c->shadow_host, RT_ORDER_NORMAL, host_shadow);
 	c->calls_made = 0;
 	regs[0] = self, regs[1] = rnd(), regs[2] = rnd(), regs[3] = rnd(),
 	regs[4] = rnd(), regs[5] = rnd(), regs[6] = rnd();

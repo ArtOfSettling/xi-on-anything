@@ -293,7 +293,7 @@ static void setup_chars_cap(void)
 	g_cap_hold_ms =
 		(uint32_t)chars_cap_env("FFXI_WII_CHARCAP_HOLD", 0, 3600, 10) *
 		1000u;
-	rt_hook_chars_cap = chars_cap;
+	RT_HOOK(chars_cap, RT_ORDER_NORMAL, chars_cap);
 	if (g_cap_mode == 1)
 		snprintf(
 			rule, sizeof(rule),
@@ -717,10 +717,11 @@ static void setup_heap_free(void)
 			"kept (FFXI_WII_DISCARD=1 discards, count or check measure)";
 
 	if (mode != XI_MMU_DISCARD_OFF) {
-		rt_hook_heap_free = heap_free;
-		rt_hook_heap_freed = heap_freed;
+		RT_HOOK(heap_free, RT_ORDER_NORMAL, heap_free);
+		RT_HOOK(heap_freed, RT_ORDER_NORMAL, heap_freed);
 	} else if (gxchars_on()) {
-		rt_hook_heap_free = heap_free; /* gxchars' cache alone */
+		RT_HOOK(heap_free, RT_ORDER_NORMAL,
+			heap_free); /* gxchars' cache alone */
 	}
 	fprintf(stderr, "[ps2] freed heap blocks: %s\n", what);
 }
@@ -913,8 +914,8 @@ static void setup_mcb_visit(void)
 				      0;
 	if (!g_visit_fix && !g_visit_log)
 		return;
-	rt_hook_mcb_visit = mcb_visit;
-	rt_hook_mcb_visit_next = mcb_visit_next;
+	RT_HOOK(mcb_visit, RT_ORDER_NORMAL, mcb_visit);
+	RT_HOOK(mcb_visit_next, RT_ORDER_NORMAL, mcb_visit_next);
 	if (g_visit_log)
 		atexit(visit_log_atexit);
 	fprintf(stderr, "[ps2] the zone-change visitor: first dword 0 %s%s\n",
@@ -1015,7 +1016,7 @@ static void setup_ps2_heap(void)
 	if (mb > 0) {
 		mb = mb < 4 ? 4 : mb > 256 ? 256 : mb;
 		g_data_heap = ((uint32_t)(mb * 1048576.0) + 0x8000u) & ~0xFFFFu;
-		rt_hook_data_heap = data_heap;
+		RT_HOOK(data_heap, RT_ORDER_NORMAL, data_heap);
 		capped = 1;
 	}
 #else
@@ -1038,9 +1039,9 @@ static void setup_ps2_heap(void)
 		 * happen whenever its size is not the game's.
 		 */
 		if (s > 0 || capped) {
-			rt_hook_heap_alloc = heap_alloc;
-			rt_hook_heap_error = heap_error;
-			rt_hook_evict_none = evict_none;
+			RT_HOOK(heap_alloc, RT_ORDER_NORMAL, heap_alloc);
+			RT_HOOK(heap_error, RT_ORDER_NORMAL, heap_error);
+			RT_HOOK(evict_none, RT_ORDER_NORMAL, evict_none);
 		}
 	}
 #endif
