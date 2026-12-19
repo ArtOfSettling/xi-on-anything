@@ -40,3 +40,4 @@ void kzdraw_dry_counts(uint32_t *compared, uint32_t *different, char *first,
 extern GuestFn rt_wrap_kz_draw, rt_wrap_pose, rt_wrap_mesh_draw;
 extern const GuestFn rt_orig_kz_draw, rt_orig_pose, rt_orig_mesh_draw;
 extern GuestFn rt_wrap_shadow_ground;
+extern const GuestFn rt_orig_shadow_ground;

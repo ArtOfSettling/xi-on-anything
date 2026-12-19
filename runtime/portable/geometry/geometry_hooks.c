@@ -24,7 +24,7 @@ static const GeometryLayout layout = { FFXI_GEOMETRY_INFO,
 static void parent(Guest *g)
 {
 	if (!geometry_guest_run(g, &layout, rt_orig_geometry_parent))
-		rt_orig_geometry_parent(g);
+		RT_NEXT(geometry_parent, parent, g);
 }
 static void feature_sse(Guest *g)
 {
@@ -55,11 +55,11 @@ void geometry_hooks_init(void)
 	    rt_wrap_geometry_feature_sse2 || rt_wrap_geometry_rigid ||
 	    rt_wrap_geometry_weighted)
 		return;
-	rt_wrap_geometry_feature_sse = feature_sse;
-	rt_wrap_geometry_feature_sse2 = feature_sse2;
-	rt_wrap_geometry_rigid = rigid;
-	rt_wrap_geometry_weighted = weighted;
-	rt_wrap_geometry_parent = parent;
+	RT_WRAP(geometry_feature_sse, RT_ORDER_NORMAL, feature_sse);
+	RT_WRAP(geometry_feature_sse2, RT_ORDER_NORMAL, feature_sse2);
+	RT_WRAP(geometry_rigid, RT_ORDER_NORMAL, rigid);
+	RT_WRAP(geometry_weighted, RT_ORDER_NORMAL, weighted);
+	RT_WRAP(geometry_parent, RT_ORDER_NORMAL, parent);
 	rt_log("[recomp] geometry: opt-in SSE-order adapter installed for %s; guarded fallback active\n",
 	       FFXI_BUILD);
 #else

@@ -39,7 +39,7 @@ windows, text and images over the game's frame.
 
 | Piece | Files |
 |---|---|
-| Recompiler wraps | `recomp/recomp.py --wraps`, `recomp/meta/builds.json` "wraps", `runtime/runtime.h` rt_arg/rt_return |
+| Recompiler wraps | `recomp/recomp.py --wraps`, `recomp/meta/builds.json` "wraps", `runtime/runtime.h` rt_arg/rt_return, the hook registry (`RT_WRAP`, `RT_NEXT`: `runtime/hookreg.c`) |
 | Core: addons, states, errors, crash guard | `host/addons/core.c`, `host.h`, `addons.h` |
 | Services on every platform: events, chat, packets, input, code patches | `host/svc/events.c`, `chat.c`, `packets.c`, `patch.c`, `guest.c`; set up by `svc.c` |
 | Commands, scripts, aliases | `host/addons/cmd.c` |

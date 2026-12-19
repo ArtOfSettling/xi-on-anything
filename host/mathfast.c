@@ -426,11 +426,11 @@ static void apply(void)
 {
 	int set = native() || g_dry;
 
-	rt_wrap_mat_mul = set ? w_mul : NULL;
-	rt_wrap_mat_rot_x = set ? w_rotx : NULL;
-	rt_wrap_mat_rot_y = set ? w_roty : NULL;
-	rt_wrap_mat_rot_z = set ? w_rotz : NULL;
-	rt_wrap_vec_xform = set ? w_xform : NULL;
+	RT_WRAP_IF(mat_mul, set, RT_ORDER_NORMAL, w_mul);
+	RT_WRAP_IF(mat_rot_x, set, RT_ORDER_NORMAL, w_rotx);
+	RT_WRAP_IF(mat_rot_y, set, RT_ORDER_NORMAL, w_roty);
+	RT_WRAP_IF(mat_rot_z, set, RT_ORDER_NORMAL, w_rotz);
+	RT_WRAP_IF(vec_xform, set, RT_ORDER_NORMAL, w_xform);
 }
 
 void mathfast_setup(void)

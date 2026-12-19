@@ -612,14 +612,14 @@ void ps2fix_setup(void)
 			rt_log("[recomp] ps2fix: build %s's particle emit isn't where expected; disintegrate without its smoke\n",
 			       FFXI_BUILD);
 		if (g_disint_ok)
-			rt_hook_particle_op = particle_op;
+			RT_HOOK(particle_op, RT_ORDER_NORMAL, particle_op);
 	}
 #else
 	(void)g_disint_ok, (void)g_emit_ok;
 	rt_log("[recomp] ps2fix: build %s has no particle op hook; disintegrate off\n",
 	       FFXI_BUILD);
 #endif
-	rt_hook_skin_part = skin_part;
+	RT_HOOK(skin_part, RT_ORDER_NORMAL, skin_part);
 #else
 	(void)split_part, (void)split_undo, (void)bytes_at, (void)g_split_ok,
 		(void)g_disint_ok, (void)g_emit_ok;
