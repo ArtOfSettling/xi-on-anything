@@ -122,7 +122,18 @@
         "mods_eqset_page_load": "0x101a8820",
         "mods_eqset_page_defaults": "0x101a87a0",
         "mods_eqset_page_save": "0x101a88d0",
-        "mods_menu_is_open": "0x1015ec50"
+        "mods_menu_is_open": "0x1015ec50",
+        "mods_main_menu_input": "0x10140400",
+        "mods_main_menu_holder": "0x1057823c",
+        "mods_social_menu_input": "0x1014e7b0",
+        "mods_social_menu_holder": "0x10578468",
+        "mods_monstrosity": "0x10097d50",
+        "mods_event_busy": "0x10087070",
+        "mods_party_trusts_only": "0x10201f00",
+        "mods_in_mog_house": "0x100f0c50",
+        "mods_mog_zone": "0x10097b40",
+        "mods_own_mog_house": "0x101cc0a0",
+        "mods_emote_open": "0x10225460"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -252,7 +263,8 @@
         "win_draw": "0x101177d0",
         "magic_open": "0x1022b220",
         "tgt_icons_draw": "0x10228440",
-        "equip_open": "0x10133130"
+        "equip_open": "0x10133130",
+        "main_menu_open": "0x1015ee40"
       },
       "patches": {
         "XIUI": {
@@ -649,7 +661,18 @@
         "mods_eqset_page_load": "0x101a6f80",
         "mods_eqset_page_defaults": "0x101a6f00",
         "mods_eqset_page_save": "0x101a7030",
-        "mods_menu_is_open": "0x1015d980"
+        "mods_menu_is_open": "0x1015d980",
+        "mods_main_menu_input": "0x1013ff40",
+        "mods_main_menu_holder": "0x105760cc",
+        "mods_social_menu_input": "0x1014d500",
+        "mods_social_menu_holder": "0x105762e8",
+        "mods_monstrosity": "0x10097b60",
+        "mods_event_busy": "0x10086e80",
+        "mods_party_trusts_only": "0x10200620",
+        "mods_in_mog_house": "0x100f0840",
+        "mods_mog_zone": "0x10097950",
+        "mods_own_mog_house": "0x101ca800",
+        "mods_emote_open": "0x10223b20"
       },
       "hooks": {
         "nameplate_scale": "0x100861e6",
@@ -766,7 +789,8 @@
         "win_draw": "0x101173d0",
         "magic_open": "0x102298e0",
         "tgt_icons_draw": "0x10226b00",
-        "equip_open": "0x10132c70"
+        "equip_open": "0x10132c70",
+        "main_menu_open": "0x1015db70"
       },
       "frame_look_once": [
         "0x1001f3b7",
@@ -1104,7 +1128,18 @@
         "mods_eqset_page_load": "0x101a6bc0",
         "mods_eqset_page_defaults": "0x101a6b40",
         "mods_eqset_page_save": "0x101a6c70",
-        "mods_menu_is_open": "0x1015d630"
+        "mods_menu_is_open": "0x1015d630",
+        "mods_main_menu_input": "0x1013fc10",
+        "mods_main_menu_holder": "0x10575fc8",
+        "mods_social_menu_input": "0x1014d1b0",
+        "mods_social_menu_holder": "0x105761e0",
+        "mods_monstrosity": "0x10097b50",
+        "mods_event_busy": "0x10086e80",
+        "mods_party_trusts_only": "0x102001d0",
+        "mods_in_mog_house": "0x100f0830",
+        "mods_mog_zone": "0x10097940",
+        "mods_own_mog_house": "0x101ca400",
+        "mods_emote_open": "0x10223390"
       },
       "offsets": {
         "km_table": "0x9860",
@@ -1235,7 +1270,8 @@
         "win_draw": "0x101173c0",
         "magic_open": "0x10229150",
         "tgt_icons_draw": "0x10226370",
-        "equip_open": "0x10132940"
+        "equip_open": "0x10132940",
+        "main_menu_open": "0x1015d820"
       },
       "geometry": {
         "layout": 1,
@@ -1571,7 +1607,18 @@
         "mods_eqset_page_load": "0x101a8820",
         "mods_eqset_page_defaults": "0x101a87a0",
         "mods_eqset_page_save": "0x101a88d0",
-        "mods_menu_is_open": "0x1015ec50"
+        "mods_menu_is_open": "0x1015ec50",
+        "mods_main_menu_input": "0x10140400",
+        "mods_main_menu_holder": "0x1057823c",
+        "mods_social_menu_input": "0x1014e7b0",
+        "mods_social_menu_holder": "0x10578468",
+        "mods_monstrosity": "0x10097d50",
+        "mods_event_busy": "0x10087070",
+        "mods_party_trusts_only": "0x10201f00",
+        "mods_in_mog_house": "0x100f0c50",
+        "mods_mog_zone": "0x10097b40",
+        "mods_own_mog_house": "0x101cc0a0",
+        "mods_emote_open": "0x10225460"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -1631,7 +1678,8 @@
         "win_draw": "0x101177d0",
         "magic_open": "0x1022b220",
         "tgt_icons_draw": "0x10228440",
-        "equip_open": "0x10133130"
+        "equip_open": "0x10133130",
+        "main_menu_open": "0x1015ee40"
       },
       "modern": {
         "mgr": "0x10621838",
@@ -2191,7 +2239,18 @@
         "mods_eqset_page_load": "0x101a9df0",
         "mods_eqset_page_defaults": "0x101a9d70",
         "mods_eqset_page_save": "0x101a9ea0",
-        "mods_menu_is_open": "0x10160220"
+        "mods_menu_is_open": "0x10160220",
+        "mods_main_menu_input": "0x10141800",
+        "mods_main_menu_holder": "0x105793f4",
+        "mods_social_menu_input": "0x1014fd80",
+        "mods_social_menu_holder": "0x10579624",
+        "mods_monstrosity": "0x10097d50",
+        "mods_event_busy": "0x10087070",
+        "mods_party_trusts_only": "0x10203510",
+        "mods_in_mog_house": "0x100f0d90",
+        "mods_mog_zone": "0x10097b40",
+        "mods_own_mog_house": "0x101cd670",
+        "mods_emote_open": "0x10226a70"
       },
       "hooks": {
         "nameplate_scale": "0x100863d6",
@@ -2301,7 +2360,8 @@
         "win_draw": "0x10118c60",
         "magic_open": "0x1022c830",
         "tgt_icons_draw": "0x10229a50",
-        "equip_open": "0x10134530"
+        "equip_open": "0x10134530",
+        "main_menu_open": "0x10160410"
       },
       "modern": {
         "mgr": "0x106229f0",
@@ -2876,7 +2936,18 @@
         "mods_eqset_page_load": "0x101a9ee0",
         "mods_eqset_page_defaults": "0x101a9e60",
         "mods_eqset_page_save": "0x101a9f90",
-        "mods_menu_is_open": "0x10160310"
+        "mods_menu_is_open": "0x10160310",
+        "mods_main_menu_input": "0x101418f0",
+        "mods_main_menu_holder": "0x105793f4",
+        "mods_social_menu_input": "0x1014fe70",
+        "mods_social_menu_holder": "0x10579624",
+        "mods_monstrosity": "0x10097e40",
+        "mods_event_busy": "0x10087160",
+        "mods_party_trusts_only": "0x10203610",
+        "mods_in_mog_house": "0x100f0e80",
+        "mods_mog_zone": "0x10097c30",
+        "mods_own_mog_house": "0x101cd760",
+        "mods_emote_open": "0x10226b70"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
@@ -2986,7 +3057,8 @@
         "win_draw": "0x10118d50",
         "magic_open": "0x1022c930",
         "tgt_icons_draw": "0x10229b50",
-        "equip_open": "0x10134620"
+        "equip_open": "0x10134620",
+        "main_menu_open": "0x10160500"
       },
       "modern": {
         "mgr": "0x106229f0",

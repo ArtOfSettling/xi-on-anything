@@ -475,6 +475,10 @@ static int hook(const void *ev, int ww, int wh)
 		int taken = xi_gui_key((uint32_t)e->key.scancode, down, dik);
 		int game_taken = 0;
 
+		/* Escape closes a mod's sheet before the game sees it */
+		if (!taken && down && !e->key.repeat &&
+		    e->key.scancode == SDL_SCANCODE_ESCAPE && mods_escape())
+			taken = 1;
 		if ((!down || !taken) && user32_game_event_hook)
 			game_taken = user32_game_event_hook(e);
 		if (game_taken)

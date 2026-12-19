@@ -7,11 +7,17 @@
 
 #include "mods.h"
 
-static const struct mod *const MODS[] = {
-	&MOD_ACTIONS, &MOD_CHAT,   &MOD_PARTY,
-	&MOD_TARGET,  &MOD_TRUSTS, &MOD_EQUIP
+/* The hub is last, so its sheet takes taps over every other mod's keys. */
+static const struct mod *const MODS[] = { &MOD_ACTIONS, &MOD_CHAT,   &MOD_PARTY,
+					  &MOD_TARGET,	&MOD_TRUSTS, &MOD_EQUIP,
+					  &MOD_HUB };
+enum {
+	NMODS = SDL_arraysize(MODS),
+	MAX_HITS = 64,
+	QUEUE = 64,
+	HELD = 10,
+	RECENT = 6,
 };
-enum { NMODS = SDL_arraysize(MODS), MAX_HITS = 64, QUEUE = 64, HELD = 10 };
 
 struct queued {
 	int mod, id, phase;
@@ -64,6 +70,8 @@ void mods_set_on(int i, int on)
 	g_on[i] = !!on;
 	if (MODS[i]->on)
 		MODS[i]->on(g_on[i]);
+	if (!on)
+		mods_sheet_release(MODS[i]);
 	if (!on && g_lock) {
 		SDL_LockMutex(g_lock);
 		g_nhits[i] = 0;
@@ -133,10 +141,18 @@ static void key_event(int scancode, int down)
 	SDL_PushEvent(&k);
 }
 
+static const struct mod *g_sheet;
+/* g_sheet_up mirrors g_sheet for Escape, which comes on the event thread */
+static SDL_AtomicInt g_sheet_up, g_escape;
+
 void mods_frame(void)
 {
 	struct queued q[QUEUE];
 	int n = 0;
+
+	/* each mod closes its own sheet when it no longer holds it */
+	if (SDL_SetAtomicInt(&g_escape, 0))
+		mods_sheet_release(g_sheet);
 
 	if (g_lock) {
 		SDL_LockMutex(g_lock);
@@ -178,16 +194,66 @@ int mods_take_open(int block)
 	return r;
 }
 
-static const struct mod *g_sheet;
-
 void mods_sheet_claim(const struct mod *m)
 {
 	g_sheet = m;
+	SDL_SetAtomicInt(&g_sheet_up, m != NULL);
 }
 
 int mods_sheet_held(const struct mod *m)
 {
 	return g_sheet == m;
+}
+
+void mods_sheet_release(const struct mod *m)
+{
+	if (m && g_sheet == m)
+		mods_sheet_claim(NULL);
+}
+
+int mods_escape(void)
+{
+	if (!SDL_GetAtomicInt(&g_sheet_up))
+		return 0;
+	SDL_SetAtomicInt(&g_escape, 1);
+	return 1;
+}
+
+static struct {
+	int kind, arg;
+	char text[48];
+} g_recent[RECENT];
+static int g_nrecent;
+
+void mods_recent_add(int kind, int arg, const char *text)
+{
+	int i = 0;
+
+	if (!text)
+		text = "";
+	/* the same entry moves to the top */
+	while (i < g_nrecent &&
+	       (g_recent[i].kind != kind || g_recent[i].arg != arg ||
+		(kind == MOD_RECENT_TELL && strcmp(g_recent[i].text, text))))
+		++i;
+	if (i == g_nrecent && g_nrecent < RECENT)
+		++g_nrecent;
+	if (i == RECENT)
+		i = RECENT - 1;
+	memmove(&g_recent[1], &g_recent[0], sizeof(g_recent[0]) * (size_t)i);
+	g_recent[0].kind = kind;
+	g_recent[0].arg = arg;
+	snprintf(g_recent[0].text, sizeof(g_recent[0].text), "%s", text);
+}
+
+int mods_recent_get(int i, int *kind, int *arg, const char **text)
+{
+	if (i < 0 || i >= g_nrecent)
+		return 0;
+	*kind = g_recent[i].kind;
+	*arg = g_recent[i].arg;
+	*text = g_recent[i].text;
+	return 1;
 }
 
 void mods_press_key(int scancode)

@@ -28,6 +28,7 @@ enum ModBlock {
 	MOD_BLOCK_TARGET, /* the game's target window */
 	MOD_BLOCK_TRUST_LIST, /* the game's Trust list */
 	MOD_BLOCK_EQUIP_WINDOW, /* the game's equipment window */
+	MOD_BLOCK_MAIN_MENU, /* the game's main menu */
 	MOD_BLOCK_COUNT,
 };
 
@@ -64,10 +65,10 @@ int mods_blocks(int block);
 
 /*
  * The mods, one file each: actions.cpp, chat.cpp, party.cpp,
- * target.cpp, trusts.cpp, equipment.cpp.
+ * target.cpp, trusts.cpp, equipment.cpp, hub.cpp.
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
-	MOD_TRUSTS, MOD_EQUIP;
+	MOD_TRUSTS, MOD_EQUIP, MOD_HUB;
 
 /* Host side: modern.c, gui.cpp, touch.c, keys.c. */
 void mods_init(const char *data_dir);
@@ -106,6 +107,23 @@ int mods_target_member(uint32_t index, int row);
 double mods_game_seconds(void); /* the game clock, -1 if unknown */
 /* The game's own Trust list, in arrange mode. Returns 0 if not built in. */
 int mods_game_trust_list(void);
+
+/*
+ * The main menu, game thread. Each returns 0 when this build lacks it.
+ * mods_main_menu_key: the menu key, through the game's checks; with the
+ * hub on it asks for the hub. mods_game_main_menu: the game's own menu.
+ * mods_main_menu_row: runs row `row` (1-12) of page 0 ("menuwind") or 1
+ * ("socialme") as a confirm on it does. mods_main_menu_ok: not in an event
+ * or cutscene, and not dead.
+ */
+int mods_main_menu_key(void);
+int mods_game_main_menu(void);
+int mods_main_menu_row(int page, int row);
+int mods_main_menu_ok(void);
+int mods_party_trusts_only(void); /* 1 alone, or with only trusts */
+int mods_mog_house(int *own); /* 1 in a Mog House; *own: it is yours */
+void mods_map_mode(int mog); /* row 12: the Mog House menu, else the map */
+int mods_emote_list(void);
 
 /*
  * Equipment, game thread. Each returns 0 when this build lacks the call.
@@ -151,6 +169,18 @@ int mods_take_open(int block);
  */
 void mods_sheet_claim(const struct mod *m);
 int mods_sheet_held(const struct mod *m);
+/* A mod whose sheet is closed lets it go. */
+void mods_sheet_release(const struct mod *m);
+/*
+ * Escape, from the event thread: returns 1 and closes the open sheet on
+ * the next frame, or 0 when no sheet is open.
+ */
+int mods_escape(void);
+
+/* The hub's Recent list, game thread. Newest first, at most 6. */
+enum ModRecent { MOD_RECENT_TILE, MOD_RECENT_EQSET, MOD_RECENT_TELL };
+void mods_recent_add(int kind, int arg, const char *text);
+int mods_recent_get(int i, int *kind, int *arg, const char **text);
 
 /* A mod's own: where it has something to press, in the addons' pixels. */
 void mods_set_hits(const struct mod *m, const struct mod_rect *r, int n);

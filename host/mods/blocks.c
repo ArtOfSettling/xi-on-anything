@@ -43,6 +43,14 @@
  * Equipment menu and the Equipment key. The Equipment mod opens in its
  * place once the game's own checks pass. When they fail, the game's call
  * shows its message.
+ *
+ *   main_menu_open bool (void), plain ret; loads its own ecx
+ * The main menu key: event 7 with no menu focused, from the menu manager
+ * and the command menus. It refuses during a target pick, while typing,
+ * and in a few other states; else it opens "menuwind". No caller reads
+ * the result. The hub opens in its place: while it runs, menu_open
+ * refuses "menuwind". Other code opens "menuwind" directly (page 2,
+ * windows that return to the menu) and stays the game's.
  */
 #include <stdint.h>
 #include <string.h>
@@ -66,11 +74,45 @@ static int name_is(uint32_t p, const char *name)
 }
 #endif
 
+#if defined(FFXI_WRAP_MAIN_MENU_OPEN)
+static int g_main_key; /* inside main_menu_open: "menuwind" is the hub */
+static int g_main_pass; /* the next main menu is the game's own */
+
+static int monstrosity(void)
+{
+#if defined(FFXI_MODS_MONSTROSITY)
+	return guest_call(FFXI_MODS_MONSTROSITY, 0, NULL) & 0xff;
+#else
+	return 0;
+#endif
+}
+
+/* Monstrosity has its own menu rows, so it keeps the game's menu. */
+static void wrap_main_menu_open(Guest *g)
+{
+	if (!mods_blocks(MOD_BLOCK_MAIN_MENU) || g_main_pass || monstrosity()) {
+		g_main_pass = 0;
+		rt_orig_main_menu_open(g);
+		return;
+	}
+	g_main_key = 1;
+	rt_orig_main_menu_open(g);
+	g_main_key = 0;
+}
+#endif
+
 #if defined(FFXI_WRAP_MENU_OPEN)
 static void wrap_menu_open(Guest *g)
 {
 	uint32_t name = rt_arg(g, 0);
 
+#if defined(FFXI_WRAP_MAIN_MENU_OPEN)
+	if (g_main_key && name_is(name, "menu    menuwind")) {
+		mods_request_open(MOD_BLOCK_MAIN_MENU);
+		rt_return(g, 0, 0xc);
+		return;
+	}
+#endif
 	if (mods_blocks(MOD_BLOCK_COMMAND_MENU) &&
 	    (name_is(name, "menu    playermo") ||
 	     name_is(name, "menu    mp_pmode"))) {
@@ -342,8 +384,136 @@ int mods_game_trust_list(void)
 #endif
 }
 
+/* --- the main menu ------------------------------------------------------- */
+
+int mods_main_menu_key(void)
+{
+#if defined(FFXI_WRAP_MAIN_MENU_OPEN)
+	guest_call(FFXI_WRAP_MAIN_MENU_OPEN, 0, NULL);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+int mods_game_main_menu(void)
+{
+#if defined(FFXI_WRAP_MAIN_MENU_OPEN)
+	g_main_pass = 1;
+	guest_call(FFXI_WRAP_MAIN_MENU_OPEN, 0, NULL);
+	g_main_pass = 0;
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+#if defined(FFXI_MODS_MAIN_MENU_INPUT) &&       \
+	defined(FFXI_MODS_MAIN_MENU_HOLDER) &&  \
+	defined(FFXI_MODS_SOCIAL_MENU_INPUT) && \
+	defined(FFXI_MODS_SOCIAL_MENU_HOLDER)
+#define MENU_ROWS 1
+#endif
+
+/*
+ * The menus' input handlers live as long as the interface, so a row runs
+ * while its menu is closed. The rows open their own windows and never use
+ * the menu's, except Trade (page 0 row 7) and the page arrows (2026-12-03
+ * 0x101418f0, 0x1014fe70).
+ */
+int mods_main_menu_row(int page, int row)
+{
+#if defined(MENU_ROWS)
+	uint32_t h = rd32(page ? FFXI_MODS_SOCIAL_MENU_HOLDER :
+				 FFXI_MODS_MAIN_MENU_HOLDER);
+	uint32_t args[2] = { 5, (uint32_t)row }; /* event 5: confirm */
+
+	if (!h || row < 1 || row > 12 || (page == 0 && row == 7))
+		return 0;
+	guest_thiscall(page ? FFXI_MODS_SOCIAL_MENU_INPUT :
+			      FFXI_MODS_MAIN_MENU_INPUT,
+		       h, 2, args);
+	return 1;
+#else
+	(void)page;
+	(void)row;
+	return 0;
+#endif
+}
+
+/* Row 12 reads its mode from the menu, set when the menu opens. */
+void mods_map_mode(int mog)
+{
+#if defined(MENU_ROWS)
+	uint32_t h = rd32(FFXI_MODS_MAIN_MENU_HOLDER);
+
+	if (h)
+		wr32(h + 0x14, mog ? 1 : 0);
+#else
+	(void)mog;
+#endif
+}
+
+/* The menu's open slot closes it again in these (2026-12-03 0x10141580). */
+int mods_main_menu_ok(void)
+{
+#if defined(FFXI_MODS_EVENT_BUSY)
+	enum { ENT_STATUS_NOW = 0x170 }; /* entity_t */
+	uint32_t zero = 0, st;
+	int32_t pi = xi_game_player_index();
+	uint32_t e = pi >= 0 ? xi_game_entity((uint32_t)pi) : 0;
+
+	if (guest_call(FFXI_MODS_EVENT_BUSY, 1, &zero) & 0xff)
+		return 0;
+	st = e ? xi_game_rd32(e + ENT_STATUS_NOW) : 0;
+	return st != 2 && st != 3; /* dead */
+#else
+	return 0;
+#endif
+}
+
+int mods_party_trusts_only(void)
+{
+#if defined(FFXI_MODS_PARTY_TRUSTS_ONLY)
+	return guest_call(FFXI_MODS_PARTY_TRUSTS_ONLY, 0, NULL) & 0xff;
+#else
+	return 0;
+#endif
+}
+
+int mods_mog_house(int *own)
+{
+	*own = 0;
+#if defined(FFXI_MODS_IN_MOG_HOUSE) && defined(FFXI_MODS_MOG_ZONE) && \
+	defined(FFXI_MODS_OWN_MOG_HOUSE)
+	if (!(guest_call(FFXI_MODS_IN_MOG_HOUSE, 0, NULL) & 0xff))
+		return 0;
+	*own = (guest_call(FFXI_MODS_MOG_ZONE, 0, NULL) & 0xff) &&
+	       (guest_call(FFXI_MODS_OWN_MOG_HOUSE, 0, NULL) & 0xff);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+int mods_emote_list(void)
+{
+#if defined(FFXI_MODS_EMOTE_OPEN)
+	uint32_t one = 1; /* what Communication > Emote List passes */
+
+	guest_call(FFXI_MODS_EMOTE_OPEN, 1, &one);
+	return 1;
+#else
+	/* Communication, which lists the emotes */
+	return mods_main_menu_row(1, 9);
+#endif
+}
+
 void mods_hooks_init(void)
 {
+#if defined(FFXI_WRAP_MAIN_MENU_OPEN)
+	rt_wrap_main_menu_open = wrap_main_menu_open;
+#endif
 #if defined(FFXI_WRAP_EQUIP_OPEN) && defined(FFXI_MODS_EQUIP_HOLDER)
 	rt_wrap_equip_open = wrap_equip_open;
 #endif

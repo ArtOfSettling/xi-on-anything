@@ -1226,10 +1226,12 @@ void pick_set(int i)
 	S.set_sel = i;
 	if (!S.sets[i].used || now_s() < S.set_wait)
 		return;
-	if (mods_eqset_apply(i))
+	if (mods_eqset_apply(i)) {
 		S.set_wait = now_s() + SET_WAIT;
-	else
+		mods_recent_add(MOD_RECENT_EQSET, i, S.sets[i].name);
+	} else {
 		say("The game did not take that set now.");
+	}
 }
 
 void save_set(void)
@@ -1368,6 +1370,8 @@ void frame(void)
 		open_sheet();
 	if (S.open && !mods_sheet_held(&MOD_EQUIP))
 		S.open = false;
+	if (!S.open)
+		mods_sheet_release(&MOD_EQUIP);
 	if (!xi_game_char()) {
 		S.open = false;
 		S.have = false;

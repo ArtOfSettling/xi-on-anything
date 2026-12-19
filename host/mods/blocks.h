@@ -29,5 +29,9 @@ extern const GuestFn rt_orig_tgt_icons_draw;
 extern GuestFn rt_wrap_equip_open;
 extern const GuestFn rt_orig_equip_open;
 #endif
+#if defined(FFXI_WRAP_MAIN_MENU_OPEN)
+extern GuestFn rt_wrap_main_menu_open;
+extern const GuestFn rt_orig_main_menu_open;
+#endif
 
 #endif

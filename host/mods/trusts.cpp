@@ -1108,6 +1108,8 @@ void frame(void)
 	}
 	if (S.open && !mods_sheet_held(&MOD_TRUSTS))
 		S.open = false;
+	if (!S.open)
+		mods_sheet_release(&MOD_TRUSTS);
 	if (!xi_game_char()) {
 		S.run.on = false;
 		return;
