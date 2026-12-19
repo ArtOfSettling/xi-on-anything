@@ -26,7 +26,10 @@ host/                host64.c: the 64-bit game host; frame, scene, modern (Confi
                      cexi, discord, appdefaults, touch and display_fit (phones), benchmark
   ui/                datui (the game's own windows, drawn by us), uidraw, ui_art, vicons
   signin/            the sign-in screen, lsb_login.c (the LandSandBoat sign-in), keychain
+  svc/               the host services mods and addons build on: frame steps, settings, chat,
+                     packets, input, overlay layers, game state, and the mods' table (mods.c)
   addons/            Ashita and Windower addons: the native side and lua/
+mods/                native mods, one folder each, linked into the client (docs/mods.md)
 platforms/           each port's own code, packaging and tests (guides: docs/platforms/)
   android/           the Android app (manifest, activity), android_main.c, android_overlay.c, tests/
   ios/               ios_main.c, the app icon

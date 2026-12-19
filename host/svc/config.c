@@ -89,13 +89,18 @@ static void save(void)
 void config_load(const char *data_dir)
 {
 	char line[512], section[48] = "";
+	size_t n;
+	int slash;
 	FILE *f;
 
 	g_cfg_n = 0;
 	g_cfg_path[0] = 0;
 	if (!data_dir || !data_dir[0])
 		return;
-	snprintf(g_cfg_path, sizeof(g_cfg_path), "%s/mods.cfg", data_dir);
+	n = strlen(data_dir);
+	slash = data_dir[n - 1] == '/' || data_dir[n - 1] == '\\';
+	snprintf(g_cfg_path, sizeof(g_cfg_path), "%s%smods.cfg", data_dir,
+		 slash ? "" : "/");
 	f = fopen(g_cfg_path, "r");
 	if (!f)
 		return;

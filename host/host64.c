@@ -172,6 +172,9 @@
 #include "scene.h"
 #include "svc/config.h"
 #include "svc/life.h"
+#include "mod_list.h"
+#include "svc/mods.h"
+#include "svc/xi.h"
 #ifdef __SWITCH__
 #include "../platforms/switch/nx_bridge.h"
 #elif defined(__EMSCRIPTEN__)
@@ -3421,9 +3424,10 @@ int main(int argc, char **argv)
 			AddonsSetup as = { fps_field, fps_request };
 
 			addons_init(&as);
-			modern_set_addons(addons_menu());
 			g_addons_on = 1;
 		}
+		modern_set_addons(
+			mod_list_menu(g_addons_on ? addons_menu() : NULL));
 #ifndef _WIN32
 		SDL_free(pref);
 #endif
@@ -3437,7 +3441,8 @@ int main(int argc, char **argv)
 			1; /* the profile splits the game's time into its code and our API calls */
 	dsound_setup();
 	dinput_setup();
-	config_load(data_dir);
+	config_load(xi_data_dir());
+	mods_setup();
 	life_run(LIFE_SETUP);
 	if (getenv("FFXI_RECOMP_MISSING"))
 		thunk_report_missing();
