@@ -1,0 +1,38 @@
+{
+  "builds": {
+    "2026-11-02": {
+      "wraps": {
+        "map_image": "0x101f01a0",
+        "map_limits": "0x101ef610",
+        "map_close": "0x101fba30",
+        "analog_key": "0x10124e00"
+      },
+      "addresses": {
+        "map_draw": "0x101fbfb0",
+        "map_zoom": "0x101ef400",
+        "map_glide": "0x101f0f60",
+        "map_set_player": "0x101fa4b0",
+        "key_level": "0x1036f3d8",
+        "map_pan_key_x": "0x101f0c77",
+        "map_pan_key_y": "0x101f0c84"
+      }
+    },
+    "2026-12-03": {
+      "wraps": {
+        "map_image": "0x101f02a0",
+        "map_limits": "0x101ef710",
+        "map_close": "0x101fbb30",
+        "analog_key": "0x10124ef0"
+      },
+      "addresses": {
+        "map_draw": "0x101fc0b0",
+        "map_zoom": "0x101ef500",
+        "map_glide": "0x101f1060",
+        "map_set_player": "0x101fa5b0",
+        "key_level": "0x1036f3d8",
+        "map_pan_key_x": "0x101f0d77",
+        "map_pan_key_y": "0x101f0d84"
+      }
+    }
+  }
+}

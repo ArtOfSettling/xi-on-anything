@@ -5,8 +5,9 @@ client at build time, so it runs on every platform, including the ones that
 cannot load code at run time (iOS, consoles, the web).
 
 Mods build on the host services in `host/svc/`: frame steps, settings,
-commands, chat, packets, input, overlay layers and game state. Lua addons
-are separate (see [addons.md](addons.md)).
+commands, chat, packets, input, overlay layers, panels (part of the
+interface in a box over the world) and game state. Lua addons are separate (see
+[addons.md](addons.md)).
 
 ## A mod's folder
 
@@ -58,6 +59,14 @@ int mod_mapbox(void)
 It runs once at setup. Return -1 if the mod cannot run. Everything else is
 added through the services from there. Settings go in the mod's own section
 of `mods.cfg` (`config_get("mapbox", ...)`).
+
+A site in `wraps` gives the mod a wrap slot. Add a handler with
+`RT_WRAP(<key>, RT_ORDER_NORMAL, fn)` and call on with
+`RT_NEXT(<key>, fn, g)`, so other mods on the same site still run. An
+address is `FFXI_<KEY>`.
+
+A mod can add a row to a Config page with `config_row_add()`. The row saves
+to the mod's section of `mods.cfg`.
 
 Every file in `src/` is built. Use no `#ifdef` for platforms or sites: the
 manifest says those.

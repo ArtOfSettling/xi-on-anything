@@ -1,0 +1,15 @@
+{
+  "name": "mapbox",
+  "title": "Map box",
+  "version": "1.0",
+  "platforms": ["*"],
+  "needs": {
+    "sites": [
+      "wraps.map_image", "wraps.map_limits", "wraps.map_close",
+      "wraps.analog_key", "addresses.map_draw", "addresses.map_zoom",
+      "addresses.map_glide", "addresses.map_set_player",
+      "addresses.key_level", "addresses.map_pan_key_x",
+      "addresses.map_pan_key_y"
+    ]
+  }
+}

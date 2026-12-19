@@ -6,6 +6,7 @@
 #include <string.h>
 
 #define CFG_MAX 512
+#define ROWS_MAX 32
 
 struct cfg_entry {
 	char section[48];
@@ -184,4 +185,25 @@ int config_set_float(const char *section, const char *key, float value)
 
 	snprintf(v, sizeof(v), "%g", (double)value);
 	return config_set(section, key, v);
+}
+
+static const struct config_row *g_rows[ROWS_MAX];
+static int g_nrows;
+
+int config_row_add(const struct config_row *r)
+{
+	if (g_nrows == ROWS_MAX || r->nopt < 2 || r->nopt > 5)
+		return -1;
+	g_rows[g_nrows++] = r;
+	return 0;
+}
+
+int config_rows(void)
+{
+	return g_nrows;
+}
+
+const struct config_row *config_row(int i)
+{
+	return i >= 0 && i < g_nrows ? g_rows[i] : NULL;
 }

@@ -166,6 +166,18 @@ static void config_tests(const char *dir)
 	if (f)
 		fclose(f);
 	remove(path);
+
+	struct config_row row = {
+		"Interface",	"Menus",    "Rows", "rows", "n", 2,
+		{ "10", "20" }, { 10, 20 }, 10,	    "",	    0
+	};
+	need(!config_row_add(&row) && config_rows() == 1 &&
+		     !strcmp(config_row(0)->label, "Rows"),
+	     "row added");
+	row.nopt = 6;
+	need(config_row_add(&row) == -1 && config_rows() == 1,
+	     "row with too many options refused");
+	need(!config_row(1), "no row past the end");
 }
 
 void rt_log(const char *fmt, ...)
