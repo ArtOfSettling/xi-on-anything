@@ -66,6 +66,13 @@ void rt_safepoint(void)
 {
 }
 const GuestFn rt_orig_kz_pose = f_1002a140_body;
+
+/* Takes kzpose.c's wrap off, whichever it is. */
+static void unwrap_pose(void)
+{
+	if (rt_wrap_kz_pose)
+		rt_wrap_remove(&rt_wrap_kz_pose, rt_wrap_kz_pose);
+}
 uint64_t rt_monotonic_ns(void)
 {
 	struct timespec t;
@@ -595,7 +602,7 @@ static int run_case(const Guest *g0, const char *what)
 	memset(&g_log_game, 0, sizeof(g_log_game));
 	g_log = &g_log_game;
 	g_rec_call_k = 0;
-	rt_wrap_kz_pose = NULL;
+	unwrap_pose();
 	g_game_fn(&gg);
 	rg_copy_out(g_after);
 	/*
@@ -617,7 +624,7 @@ static int run_case(const Guest *g0, const char *what)
 	__atomic_store_n(&g_where, where[1], __ATOMIC_RELAXED);
 	g_native_fn(&gn);
 	__atomic_store_n(&g_where, "between", __ATOMIC_RELAXED);
-	rt_wrap_kz_pose = NULL;
+	unwrap_pose();
 	g_log = NULL;
 	g_cases++;
 	int bad = 0;
@@ -1328,7 +1335,7 @@ static void bench_case(const Guest *g0)
 
 			g_log = NULL;
 			g_rec_call_k = 0;
-			rt_wrap_kz_pose = NULL;
+			unwrap_pose();
 			if (k == 3)
 				continue;
 			uint64_t t0 = rt_monotonic_ns();
@@ -1800,7 +1807,7 @@ int main(int argc, char **argv)
 	 * level 1
 	 */
 	{
-		rt_wrap_kz_pose = NULL;
+		unwrap_pose();
 		int lv[6];
 
 		lv[0] = kzpose_fast_set(1) == 0 && rt_wrap_kz_pose &&
@@ -1816,7 +1823,7 @@ int main(int argc, char **argv)
 		lv[5] = kzpose_fast_set(1) == 0 && !rt_wrap_kz_pose &&
 			kzpose_get() == 0;
 		kzpose_fast_set(0);
-		rt_wrap_kz_pose = NULL;
+		unwrap_pose();
 		for (int i = 0; i < 6; ++i)
 			if (!lv[i])
 				fail("the levers: step %d (kzposefast 1; kzpose 0; kzpose 1; kzposefast 0; kzpose 0; kzposefast 1): the wrap or a lever's value wrong",
@@ -1863,7 +1870,7 @@ int main(int argc, char **argv)
 		kzpose_setup();
 		GuestFn dry = rt_wrap_kz_pose;
 
-		rt_wrap_kz_pose = NULL;
+		unwrap_pose();
 		if (!dry)
 			fail("kzpose_setup with FFXI_KZPOSE_DRY=1 set no wrap");
 		else {

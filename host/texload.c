@@ -620,7 +620,7 @@ static void tex_normal_map(Guest *g)
 	uint32_t heights = rd32(rt_arg(g, 0) + 0x20),
 		 out = rd32(rt_arg(g, 1) + 4);
 	if (!x87_double(g)) {
-		rt_orig_tex_normal_map(g);
+		RT_NEXT(tex_normal_map, tex_normal_map, g);
 		return;
 	}
 	size_t size = (size_t)w * (size_t)h * 4;
@@ -647,9 +647,9 @@ void texload_setup(void)
 	g_mode = !s ? 1 : !strcmp(s, "check") ? 2 : strcmp(s, "0") != 0;
 	if (!g_mode)
 		return;
-	rt_wrap_dxt_encode_rgb = dxt_encode_rgb;
-	rt_wrap_dxt_encode_bc2 = dxt_encode_bc2;
-	rt_wrap_tex_normal_map = tex_normal_map;
+	RT_WRAP(dxt_encode_rgb, RT_ORDER_NORMAL, dxt_encode_rgb);
+	RT_WRAP(dxt_encode_bc2, RT_ORDER_NORMAL, dxt_encode_bc2);
+	RT_WRAP(tex_normal_map, RT_ORDER_NORMAL, tex_normal_map);
 	if (g_mode == 2)
 		rt_log("[texload] check: the translation and the native encoder and normal maps run side by side\n");
 #else

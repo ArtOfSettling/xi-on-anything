@@ -11033,14 +11033,15 @@ extern const GuestFn rt_orig_probe_ctor, rt_orig_probe_dtor;
 static void android_wrap_probe_ctor(Guest *guest)
 {
 	uint32_t object = guest->ecx;
-	rt_orig_probe_ctor(guest);
+
+	RT_NEXT(probe_ctor, android_wrap_probe_ctor, guest);
 	if (android_probe_mapped(object, 8))
 		android_probe_created(object);
 }
 static void android_wrap_probe_dtor(Guest *guest)
 {
 	android_probe_destroyed(guest->ecx);
-	rt_orig_probe_dtor(guest);
+	RT_NEXT(probe_dtor, android_wrap_probe_dtor, guest);
 }
 /* FNV-1a of guest bytes */
 static uint64_t android_probe_hash(uint32_t address, unsigned bytes)
@@ -11061,8 +11062,8 @@ static void android_probe_hooks_init(void)
 	    android_probe_mapped(c, 12) && android_probe_mapped(d, 14) &&
 	    android_probe_hash(c, 12) == UINT64_C(3548464250665196336) &&
 	    android_probe_hash(d, 14) == UINT64_C(6811020891934928636)) {
-		rt_wrap_probe_ctor = android_wrap_probe_ctor;
-		rt_wrap_probe_dtor = android_wrap_probe_dtor;
+		RT_WRAP(probe_ctor, RT_ORDER_NORMAL, android_wrap_probe_ctor);
+		RT_WRAP(probe_dtor, RT_ORDER_NORMAL, android_wrap_probe_dtor);
 		g_android_probe_hooks = 1;
 		rt_log("[recomp] d3d8: Android probe lifetime hooks admitted ctor=%08x dtor=%08x; delayed reads up to 16 frames old\n",
 		       c, d);

@@ -222,8 +222,8 @@ typedef struct Row {
 	const char *key; /* a settings file key; "@..." is host64's */
 	int kind;
 	int nopt;
-	const char *opt[5];
-	float val[5];
+	const char *opt[7];
+	float val[7];
 	float lo, hi; /* a slider's range */
 	const char *help;
 } Row;
@@ -1214,12 +1214,12 @@ static const Row SHADOWS_ROWS[] = {
 	{ "Lamp Shadows",
 	  "scene_lamp_shadows",
 	  CHOICE,
-	  4,
-	  { "Off", "1", "2", "4" },
-	  { 0, 1, 2, 4 },
+	  7,
+	  { "Off", "1", "2", "4", "8", "16", "24" },
+	  { 0, 1, 2, 4, 8, 16, 24 },
 	  0,
 	  0,
-	  "How many of the nearest lamps cast shadows of characters." },
+	  "How many of the nearest lamps cast shadows. A lamp without one lights through walls." },
 	{ "Walls Cast",
 	  "scene_lamp_zone",
 	  TOGGLE,
@@ -5507,7 +5507,7 @@ static void volume_wrap(Guest *g)
 	uint32_t id = rt_arg(g, 0);
 	int k = (int)id - VOLUME_IDS;
 
-	rt_orig_config_set(g);
+	RT_NEXT(config_set, volume_wrap, g);
 	if (g_volume_setting || k < 0 || k > 1)
 		return;
 
@@ -6059,7 +6059,7 @@ void modern_init(const ModernSetup *setup)
 #ifdef FFXI_WRAP_CONFIG_SET
 	g_volume_mtime = volume_file_time(path);
 	if (FFXI_MODERN)
-		rt_wrap_config_set = volume_wrap;
+		RT_WRAP(config_set, RT_ORDER_NORMAL, volume_wrap);
 #endif
 }
 

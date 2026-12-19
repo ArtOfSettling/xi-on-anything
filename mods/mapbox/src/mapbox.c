@@ -262,7 +262,7 @@ static void wrap_limits(Guest *g)
 
 	if (mine)
 		rescale(self, wanted());
-	rt_orig_map_limits(g);
+	RT_NEXT(map_limits, wrap_limits, g);
 	if (mine && box(&b)) {
 		box_limits(self, &b);
 		g_mb.limits_obj = self;
@@ -510,12 +510,12 @@ static void wrap_image(Guest *g)
 	int opened;
 
 	if (!g_mb.on || !zone_map(self)) {
-		rt_orig_map_image(g);
+		RT_NEXT(map_image, wrap_image, g);
 		return;
 	}
 	panel_ui_size(&g_mb.aw, &g_mb.ah);
 	if (!box(&b)) {
-		rt_orig_map_image(g);
+		RT_NEXT(map_image, wrap_image, g);
 		return;
 	}
 	opened = life_now_ns() >= g_mb.shown_until;
@@ -545,7 +545,7 @@ static void wrap_image(Guest *g)
 	panel_mouse_box(b.x / b.aw, b.y / b.ah, (b.x + b.w) / b.aw,
 			(b.y + b.h) / b.ah);
 	panel_clip(b.x, b.y, b.x + b.w, b.y + b.h);
-	rt_orig_map_image(g);
+	RT_NEXT(map_image, wrap_image, g);
 	panel_unclip();
 }
 
@@ -562,7 +562,7 @@ static void wrap_close(Guest *g)
 
 	if (scaled)
 		wrf(self + M_SCALE, kept / g_mb.ratio);
-	rt_orig_map_close(g);
+	RT_NEXT(map_close, wrap_close, g);
 	if (scaled)
 		wrf(self + M_SCALE, kept);
 }
@@ -574,12 +574,12 @@ static void wrap_analog_key(Guest *g)
 
 	if ((ret != FFXI_MAP_PAN_KEY_X && ret != FFXI_MAP_PAN_KEY_Y) ||
 	    !shown()) {
-		rt_orig_analog_key(g);
+		RT_NEXT(analog_key, wrap_analog_key, g);
 		return;
 	}
 	level = rd32(FFXI_KEY_LEVEL);
 	wr32(FFXI_KEY_LEVEL, 0); /* no key's kind in it: it reads 0 */
-	rt_orig_analog_key(g);
+	RT_NEXT(analog_key, wrap_analog_key, g);
 	wr32(FFXI_KEY_LEVEL, level);
 }
 
@@ -630,10 +630,10 @@ int mod_mapbox(void)
 	set_place(config_get_float("mapbox", "x", 0.5f),
 		  config_get_float("mapbox", "y", 0.5f),
 		  config_get_float("mapbox", "size", 0.7f));
-	rt_wrap_map_image = wrap_image;
-	rt_wrap_map_limits = wrap_limits;
-	rt_wrap_map_close = wrap_close;
-	rt_wrap_analog_key = wrap_analog_key;
+	RT_WRAP(map_image, RT_ORDER_NORMAL, wrap_image);
+	RT_WRAP(map_limits, RT_ORDER_NORMAL, wrap_limits);
+	RT_WRAP(map_close, RT_ORDER_NORMAL, wrap_close);
+	RT_WRAP(analog_key, RT_ORDER_NORMAL, wrap_analog_key);
 	panel_close_key("M", can_close);
 	config_row_add(&MAP_ROW);
 	return 0;
