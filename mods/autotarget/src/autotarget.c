@@ -13,9 +13,10 @@
  *
  * With no such enemy the game picks as it always does.
  *
- * On a touch screen a quick sideways swipe moves the target to the next
- * one left or right, as the game's own cycling picks it. With nothing that
- * way the target stays.
+ * On a touch screen a quick sideways swipe moves the target to the
+ * nearest thing beside it on screen, left or right. Only what is in the
+ * camera's view counts. With nothing that way the target stays. The game's
+ * own cycling is not used: it also takes things behind the camera.
  *
  *	autotarget on|off
  *	autotarget health any|lowest|highest
@@ -47,7 +48,8 @@
 #define PARTY_SLOTS 18
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define HINT_MODE 207 /* the chat mode of the host's own lines */
-#define VIEW_COS 0.5f /* the camera's view: 60 degrees each side */
+#define VIEW_COS 0.6f /* the camera's view: 53 degrees each side */
+#define REACH2 2500.0f /* the game's own reach for a target: 50, squared */
 
 /* the target cursor's filter masks: types it takes, types it skips */
 #define MASK_DEFAULT SPAWN_MONSTER
@@ -93,25 +95,65 @@ static void ground(uint32_t ent, float *x, float *y)
 	*y = rdf(ent + E_POS + 8);
 }
 
+/* The camera's eye and its aim on the ground. 0 when there is none. */
+struct view {
+	float x, y, cx, cy;
+};
+
+static int view(struct view *v)
+{
+	float pos[3], cam[6], len;
+
+	frame_motion(pos, cam);
+	v->x = cam[0];
+	v->y = cam[2];
+	v->cx = cam[3] - cam[0];
+	v->cy = cam[5] - cam[2];
+	len = sqrtf(v->cx * v->cx + v->cy * v->cy);
+	if (len <= 0)
+		return 0;
+	v->cx /= len;
+	v->cy /= len;
+	return 1;
+}
+
 /*
- * Whether (dx, dy) from you is in front of you or in the camera's view.
+ * Where (x, y) is from the camera's eye: its angle off the aim in radians,
+ * positive to the left on screen, and the angle's cosine.
+ */
+static float bearing(const struct view *v, float x, float y, float *cosine)
+{
+	float dx = x - v->x, dy = y - v->y, d = sqrtf(dx * dx + dy * dy);
+	float along = v->cx * dx + v->cy * dy;
+	float across = v->cx * dy - v->cy * dx;
+
+	*cosine = d > 0 ? along / d : 1;
+	return atan2f(across, along);
+}
+
+/*
+ * Whether (x, y) is in front of you, at (mx, my), or in the camera's view.
  * Heading h faces (cos h, -sin h).
  */
-static int in_front(uint32_t me, float dx, float dy)
+static int in_front(uint32_t me, float mx, float my, float x, float y)
 {
-	float h = rdf(me + E_HEADING), pos[3], cam[6];
-	float cx, cy, len, dist;
+	float h = rdf(me + E_HEADING), cosine;
+	struct view v;
 
-	if (cosf(h) * dx - sinf(h) * dy > 0)
+	if (cosf(h) * (x - mx) - sinf(h) * (y - my) > 0)
 		return 1;
-	frame_motion(pos, cam);
-	cx = cam[3] - cam[0];
-	cy = cam[5] - cam[2];
-	len = sqrtf(cx * cx + cy * cy);
-	dist = sqrtf(dx * dx + dy * dy);
-	if (len <= 0 || dist <= 0)
+	if (!view(&v))
 		return 0;
-	return (cx * dx + cy * dy) / (len * dist) >= VIEW_COS;
+	bearing(&v, x, y, &cosine);
+	return cosine >= VIEW_COS;
+}
+
+/* Whether the game's target cursor takes an actor. */
+static int takes(uint32_t actor, uint32_t subject, uint32_t take, uint32_t skip)
+{
+	uint32_t args[5] = { actor, subject, take, skip, 1 };
+
+	return guest_call(FFXI_TARGET_CHECK, 5, args) & 0xff;
 }
 
 /* Whether a ranks before b. */
@@ -152,7 +194,6 @@ static uint32_t pick(uint32_t take, uint32_t skip)
 	subject = guest_call(FFXI_TARGET_SUBJECT, 0, NULL);
 	for (uint32_t i = 0; i < n; ++i) {
 		uint32_t ent = xi_game_entity(i), actor, claim;
-		uint32_t args[5];
 		struct pick p;
 		float x, y;
 
@@ -168,17 +209,12 @@ static uint32_t pick(uint32_t take, uint32_t skip)
 		if (!actor || xi_game_rd32(actor + ACTOR_ENTITY) != ent)
 			continue;
 		/* the game's own test: in range, shown, targetable */
-		args[0] = actor;
-		args[1] = subject;
-		args[2] = take;
-		args[3] = skip;
-		args[4] = 1;
-		if (!(guest_call(FFXI_TARGET_CHECK, 5, args) & 0xff))
+		if (!takes(actor, subject, take, skip))
 			continue;
 		ground(ent, &x, &y);
 		p.actor = actor;
 		p.dist2 = (x - mx) * (x - mx) + (y - my) * (y - my);
-		p.behind = !in_front(me, x - mx, y - my);
+		p.behind = !in_front(me, mx, my, x, y);
 		p.claim_rank = claim_rank(claim);
 		p.hp = xi_game_rd8(ent + E_HP);
 		if (!best.actor || better(&p, &best))
@@ -223,17 +259,66 @@ static void target_actor(uint32_t actor)
 		xi_game_set_target(xi_game_rd32(ent + E_INDEX));
 }
 
+/*
+ * The actor nearest `from` on screen in direction dir (1 right, -1 left),
+ * in the camera's view and the target cursor's reach, or 0. With no
+ * target the screen's middle is the start.
+ */
+static uint32_t beside(const struct view *v, uint32_t from, int dir)
+{
+	int32_t pi = xi_game_player_index();
+	uint32_t me = pi >= 0 ? xi_game_entity((uint32_t)pi) : 0;
+	uint32_t n = xi_game_entity_count(), subject, best = 0;
+	float start = 0, gap = 0, cosine, mx, my;
+
+	if (!me)
+		return 0;
+	ground(me, &mx, &my);
+	if (from) {
+		float x, y;
+
+		ground(xi_game_rd32(from + ACTOR_ENTITY), &x, &y);
+		start = bearing(v, x, y, &cosine);
+	}
+	subject = guest_call(FFXI_TARGET_SUBJECT, 0, NULL);
+	for (uint32_t i = 0; i < n; ++i) {
+		uint32_t ent = xi_game_entity(i), actor;
+		float x, y, off;
+
+		if (!ent || ent == me)
+			continue;
+		actor = xi_game_rd32(ent + E_ACTOR);
+		if (!actor || actor == from ||
+		    xi_game_rd32(actor + ACTOR_ENTITY) != ent)
+			continue;
+		ground(ent, &x, &y);
+		if ((x - mx) * (x - mx) + (y - my) * (y - my) > REACH2)
+			continue;
+		off = (start - bearing(v, x, y, &cosine)) * (float)dir;
+		if (cosine < VIEW_COS || off <= 0 || (best && off >= gap))
+			continue;
+		if (!takes(actor, subject, g_at.take, g_at.skip))
+			continue;
+		best = actor;
+		gap = off;
+	}
+	return best;
+}
+
 /* dir: 1 right, -1 left. */
 static void swipe(int dir)
 {
 	uint32_t from = current(), to;
 	uint32_t args[3] = { from, g_at.take, g_at.skip };
+	struct view v;
 
-	if (!from)
-		to = guest_call(FFXI_WRAP_TARGET_AUTO, 2, args + 1);
-	else
+	if (view(&v))
+		to = beside(&v, from, dir);
+	else if (from)
 		to = guest_call(dir > 0 ? FFXI_TARGET_RIGHT : FFXI_TARGET_LEFT,
 				3, args);
+	else
+		to = guest_call(FFXI_WRAP_TARGET_AUTO, 2, args + 1);
 	if (to && to != from)
 		target_actor(to);
 }
