@@ -965,6 +965,14 @@
       "version": "30251101_2",
       "addresses": {
         "chars_ptr": "0x104dd500",
+        "login_notice": "0x1023c061",
+        "login_play": "0x1023e58b",
+        "login_list": "0x10241542",
+        "login_prompt": "0x1023c212",
+        "login_enter": "0x10241a07",
+        "login_slot": "0x106342e4",
+        "login_fade": "0x104547c8",
+        "login_poll": "0x1026b199",
         "present_site": "0x100035cb",
         "map_cull_ret1": "0x1017b00a",
         "map_cull_ret2": "0x1017b28a",
@@ -1037,6 +1045,7 @@
         "frame_cam_wait": "0x1001f9ac",
         "frame_look1": "0x1001f3e9",
         "frame_look2": "0x1001ff8c",
+        "frame_fall": "0x100a506b",
         "skin_part": "0x1002dc04",
         "particle_op": "0x1004a7f1"
       },

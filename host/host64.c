@@ -155,6 +155,9 @@
 #include "../runtime/portable/winapi/user32.h"
 #include "../runtime/portable/winapi/d3d8.h"
 #include "gfx.h"
+#if defined(XI_GFX_VULKAN) || defined(XI_GFX_METAL) || defined(XI_GFX_PBR_PACK)
+#include "../runtime/portable/gfx/gfx_pbr_pack.h"
+#endif
 #include "../runtime/portable/gfx/gfx_select.h"
 #include "../runtime/portable/gfx/gfx_queue.h" /* -DGFX_QUEUE: the calls go through the render queue */
 #include "../runtime/portable/winapi/dsound.h"
@@ -1443,6 +1446,9 @@ static void moghouse_tap(const uint8_t *p, size_t n)
 	static int in = -1;
 	if (((p[0] | p[1] << 8) & 0x1FF) != 0x00A || n <= 0x80)
 		return;
+#if defined(XI_GFX_VULKAN) || defined(XI_GFX_METAL) || defined(XI_GFX_PBR_PACK)
+	gfx_pbr_pack_set_zone((uint32_t)(p[0x30] | (p[0x31] << 8)));
+#endif
 	int now = p[0x80] == 1; /* 1 in it, 2 elsewhere: not merely nonzero */
 	if (now != in) {
 		in = now;
@@ -2084,7 +2090,7 @@ static void present_hook(void)
 	if (!g_fps_global)
 		find_fps_global();
 	if (g_fps_global == 0xFFFFFFFFu) {
-		frame_present(0, 0, 0, 0);
+		frame_present(0, 0, 0, 0, 0);
 		frametrace_hook_end(0, 0, 0);
 		return;
 	}
@@ -2106,6 +2112,11 @@ static void present_hook(void)
 	/* uncapped behind another app: held lower, so it costs less */
 	if (bg_fps() && !user32_focused() && (!limit || limit > bg_fps()))
 		limit = bg_fps();
+	int world = xi_game_login_status() == 2;
+	int sim = world && frame_sim.fps;
+
+	if (sim)
+		want = 0;
 	uint32_t object = rd32(g_fps_global);
 	if (object && rd32(object + 0x30) != want)
 		wr32(object + 0x30, want);
@@ -2115,11 +2126,10 @@ static void present_hook(void)
 	 * and runs fast on purpose. Either way the wait for the server keeps
 	 * wall-clock pace (frame_net_wait).
 	 */
-	int uncapped = object && g_fps_addon < 0 && want == 0;
-	int world = xi_game_login_status() == 2;
+	int uncapped = object && (sim || g_fps_addon < 0) && want == 0;
 	int menus30 = object && g_fps_addon < 0 && want < 2 && !world;
 
-	frame_present(uncapped, menus30, limit, want == 0);
+	frame_present(uncapped, menus30, limit, want == 0, world);
 	frametrace_hook_end(want, limit,
 			    (uncapped ? FT_UNCAPPED : 0) |
 				    (menus30 ? FT_MENUS30 : 0) |
@@ -2813,6 +2823,15 @@ int main(int argc, char **argv)
 	 * retail's, whatever --server says.
 	 */
 	const int private_pol = have_session && server_name;
+	const char *character = getenv("FFXI_HEADLESS_CHARACTER");
+
+	if (character && *character &&
+	    (have_session || !lsb.user || game_server != DEFAULT_GAME_SERVER ||
+	     !frame_login_start(character))) {
+		fputs("Direct login needs a local headless test account.\n",
+		      stderr);
+		return 2;
+	}
 	if (!addon_harness && !have_session &&
 	    !(lsb.user && (lsb.password || lsb.login_token))) {
 #if defined(XI_GFX_NULL) || defined(XI_HEADLESS_VK)

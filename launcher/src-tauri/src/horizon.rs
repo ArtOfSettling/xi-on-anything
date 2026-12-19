@@ -1,4 +1,4 @@
-//! HorizonXI's own install and update path (desktop only).
+//! HorizonXI's own install and update path.
 //!
 //! HorizonXI publishes its client as a chain of zips. The launcher API lists them
 //! (`update-game?ver=N` gives every update after version N), each with a magnet link and the files
@@ -210,12 +210,20 @@ pub fn install(dir: &Path, report: &mut dyn FnMut(Progress)) -> Result<Installed
 
 /// Downloads one update's zip by its magnet link; returns the file.
 fn download(dir: &Path, u: &Update, on: &mut dyn FnMut(Option<f32>, String)) -> Result<PathBuf, String> {
-    use librqbit::{AddTorrent, AddTorrentOptions, Session};
+    use librqbit::dht::DhtPersistenceConfig;
+    use librqbit::{AddTorrent, AddTorrentOptions, DhtSessionConfig, Session, SessionOptions};
     let out = dir.join(WORK).join(&u.update_zip_name);
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let magnet = u.update_magnet_link.clone();
+    // The DHT table is saved in the install. Its default place is under HOME, which an
+    // Android app does not have.
+    let dht = DhtSessionConfig {
+        persistence: Some(DhtPersistenceConfig { config_filename: Some(dir.join(WORK).join("dht.json")), ..Default::default() }),
+        ..Default::default()
+    };
+    let opts = SessionOptions { dht: Some(dht), ..Default::default() };
     let run = async {
-        let session = Session::new(out.clone()).await.map_err(|e| format!("Torrent: {e}"))?;
+        let session = Session::new_with_opts(out.clone(), opts).await.map_err(|e| format!("Torrent: {e:#}"))?;
         let added = session
             .add_torrent(AddTorrent::from_url(magnet), Some(AddTorrentOptions { overwrite: true, ..Default::default() }))
             .await
