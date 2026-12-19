@@ -13,6 +13,8 @@
         offscreen, without the game (tests/gfx/gfx_test.c, tests/gfx/d3d8_test.c)
   python3 tools/build_posix.py vfstest                   the game's paths to host paths (runtime/portable/vfs.c),
         without the game (tests/runtime/vfs_test.c)
+  python3 tools/build_posix.py hookstest                 the hook registry
+        (runtime/hookreg.c), without the game (tests/runtime/hooks_test.c)
   python3 tools/build_posix.py keytest                   the graphics back ends' map hash and compare
   python3 tools/build_posix.py grasstest                 grass tufts
         (runtime/portable/gfx/gfx_key.h), without a GPU (tests/gfx/gfx_key_test.c)
@@ -680,6 +682,14 @@ def vfstest():
     run(['build/vfs_test'])
 
 
+def hookstest():
+    """The hook registry (runtime/hookreg.c): tests/runtime/hooks_test.c."""
+    os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
+    run(CC + CFLAGS + ['-o', 'build/hooks_test',
+                       'tests/runtime/hooks_test.c', 'runtime/hookreg.c'])
+    run(['build/hooks_test'])
+
+
 def grasstest():
     """runtime/portable/gfx/gfx_grass.h on this host: tests/gfx/grass_test.c."""
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
@@ -925,6 +935,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('target', choices=[
         'prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest',
+        'hookstest',
         'grasstest', 'pacetest', 'svctest', 'giltest', 'datuitest', 'app',
         'kit',
         'desktop', 'host64-headless', 'host64-headless-vk'])
@@ -953,6 +964,8 @@ def main():
         return gfxtest()
     if args.target == 'vfstest':
         return vfstest()
+    if args.target == 'hookstest':
+        return hookstest()
     if args.target == 'keytest':
         return keytest()
     if args.target == 'grasstest':

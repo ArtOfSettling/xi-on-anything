@@ -239,7 +239,8 @@ static void km_wrap(Guest *g)
 
 static void km_install(void)
 {
-	rt_wrap_km_proc = g_km_on || g_km_dry || g_km_gate ? km_wrap : NULL;
+	RT_WRAP_IF(km_proc, g_km_on || g_km_dry || g_km_gate, RT_ORDER_NORMAL,
+		   km_wrap);
 }
 
 /*
@@ -316,7 +317,7 @@ static void n2_wrap(Guest *g)
 
 	if (!empty) {
 		g_n2.drawn++;
-		rt_orig_name2_line(g);
+		RT_NEXT(name2_line, n2_wrap, g);
 		return;
 	}
 	g_n2.empty++;
@@ -327,7 +328,7 @@ static void n2_wrap(Guest *g)
 	if (g_n2_dry) {
 		const uint32_t d0 = g_n2.draws;
 
-		rt_orig_name2_line(g);
+		RT_NEXT(name2_line, n2_wrap, g);
 		if (g_n2.draws != d0 && g_n2.bad_draw++ < 5)
 			fprintf(stderr,
 				"[uifast] name2 dry: an empty string drew (%u draws)\n",
@@ -350,7 +351,7 @@ static void n2_wrap(Guest *g)
 	if (!g_n2_mat) {
 		g_n2.drawn++;
 		g_n2.empty--;
-		rt_orig_name2_line(g);
+		RT_NEXT(name2_line, n2_wrap, g);
 		return;
 	}
 	for (int i = 0; i < 16; ++i)
@@ -363,8 +364,8 @@ static void n2_wrap(Guest *g)
 
 static void n2_install(void)
 {
-	rt_wrap_name2_line = g_n2_on || g_n2_dry ? n2_wrap : NULL;
-	rt_hook_name2_draw = g_n2_dry ? n2_draw_hook : NULL;
+	RT_WRAP_IF(name2_line, g_n2_on || g_n2_dry, RT_ORDER_NORMAL, n2_wrap);
+	RT_HOOK_IF(name2_draw, g_n2_dry, RT_ORDER_NORMAL, n2_draw_hook);
 }
 
 static void n2_log(uint64_t now)

@@ -302,7 +302,8 @@ static void probe_hooks_init(void)
 	for (int i = 0; ok && i < 16; ++i)
 		ok = rd8(FFXI_WRAP_PROBE_TEST + RD + i) == entry[i];
 	if (ok)
-		rt_wrap_probe_test = probe_test, d3d8_probe_wrapped();
+		RT_WRAP(probe_test, RT_ORDER_NORMAL, probe_test),
+			d3d8_probe_wrapped();
 	rt_log("[recomp] d3d8: characters' occlusion probes %s\n",
 	       ok ? "answered without drawing" :
 		    "drawn as the game draws them");
@@ -997,7 +998,7 @@ static void setup_nameplates(void)
 	}
 #ifdef FFXI_HOOK_NAMEPLATE_SCALE
 	(void)wanted;
-	rt_hook_nameplate_scale = nameplate_scale;
+	RT_HOOK(nameplate_scale, RT_ORDER_NORMAL, nameplate_scale);
 	rt_log("[recomp] nameplates: %s, scale %gx%g\n",
 	       g_nameplate_fix ? "4:3 shape" : "as the game draws them",
 	       g_nameplate_sx, g_nameplate_sy);
@@ -1088,8 +1089,8 @@ static void setup_water(void)
 		return;
 	}
 #if defined(FFXI_HOOK_WATER_MODEL_LOAD) && defined(FFXI_HOOK_WATER_MODEL_LOADED)
-	rt_hook_water_model_load = water_model_load;
-	rt_hook_water_model_loaded = water_model_loaded;
+	RT_HOOK(water_model_load, RT_ORDER_NORMAL, water_model_load);
+	RT_HOOK(water_model_loaded, RT_ORDER_NORMAL, water_model_loaded);
 #else
 	(void)water_model_load, (void)water_model_loaded;
 	rt_log("[recomp] water: build %s has no model-loader hook; its water is drawn as the game draws it\n",
@@ -1256,8 +1257,8 @@ static void setup_lod(void)
 		return;
 	}
 #if defined(FFXI_HOOK_LOD_PICK) && defined(FFXI_HOOK_LOD_PICK2)
-	rt_hook_lod_pick = lod_pick;
-	rt_hook_lod_pick2 = lod_pick2;
+	RT_HOOK(lod_pick, RT_ORDER_NORMAL, lod_pick);
+	RT_HOOK(lod_pick2, RT_ORDER_NORMAL, lod_pick2);
 #ifdef FFXI_WII
 	rt_log("[recomp] lod: %s\n",
 	       g_lod_near == 2 ? "near models where the game draws" :
@@ -1404,11 +1405,11 @@ static void cull_prime_frame(void)
 	 * prime out-of-view casters, avoiding hook traffic on every box test.
 	 */
 	if (gfx_sun_prime(c) > 0.0f) {
-		rt_hook_cull_test = cull_test;
-		rt_hook_cull_test2 = cull_test;
+		RT_HOOK(cull_test, RT_ORDER_NORMAL, cull_test);
+		RT_HOOK(cull_test2, RT_ORDER_NORMAL, cull_test);
 	} else if (rt_hook_cull_test || rt_hook_cull_test2) {
-		rt_hook_cull_test = NULL;
-		rt_hook_cull_test2 = NULL;
+		RT_UNHOOK(cull_test, cull_test);
+		RT_UNHOOK(cull_test2, cull_test);
 		cull_prime_log_flush();
 	}
 #endif
@@ -1430,8 +1431,8 @@ static void setup_cull_prime(void)
 	uint32_t bits;
 	memcpy(&bits, &one, 4);
 	wr32(g_cull_pass + 0x3c, bits);
-	rt_hook_cull_test = NULL;
-	rt_hook_cull_test2 = NULL;
+	RT_UNHOOK(cull_test, cull_test);
+	RT_UNHOOK(cull_test2, cull_test);
 #else
 	rt_log("[recomp] shadows: build %s has no map culling hook; what is behind the camera casts once seen\n",
 	       FFXI_BUILD);
