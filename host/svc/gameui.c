@@ -218,7 +218,7 @@ static void text_wrap(Guest *g)
 
 	if (g_in_mute && fn)
 		fn(g_muted, g_muted_n++, rt_arg(g, 0));
-	rt_orig_menu_text_draw(g);
+	RT_NEXT(menu_text_draw, text_wrap, g);
 }
 #endif
 
@@ -269,7 +269,7 @@ static void hit_wrap(Guest *g)
 	if (pointer_off(g->ecx))
 		rt_return(g, g->eax & ~0xffu, 4);
 	else
-		rt_orig_window_hit(g);
+		RT_NEXT(window_hit, hit_wrap, g);
 }
 
 /* (point, offsets): window_hit with each edge moved by an offset. */
@@ -278,7 +278,7 @@ static void hit_in_wrap(Guest *g)
 	if (pointer_off(g->ecx))
 		rt_return(g, g->eax & ~0xffu, 8);
 	else
-		rt_orig_window_hit_in(g);
+		RT_NEXT(window_hit_in, hit_in_wrap, g);
 }
 
 /* (point, out): the row under the point, -1 for none. */
@@ -287,7 +287,7 @@ static void row_at_wrap(Guest *g)
 	if (pointer_off(g->ecx))
 		rt_return(g, g->eax | 0xffffu, 8);
 	else
-		rt_orig_window_row_at(g);
+		RT_NEXT(window_row_at, row_at_wrap, g);
 }
 
 /* (out): the cursor row's point. 0 when there is none. */
@@ -296,7 +296,7 @@ static void row_point_wrap(Guest *g)
 	if (pointer_off(g->ecx))
 		rt_return(g, g->eax & ~0xffu, 4);
 	else
-		rt_orig_window_row_point(g);
+		RT_NEXT(window_row_point, row_point_wrap, g);
 }
 #else
 static void note_drawn(uint32_t win, uint32_t layout, int off)
@@ -315,7 +315,7 @@ static void draw_wrap(Guest *g)
 	int r;
 
 	if (!layout) {
-		rt_orig_menu_window_draw(g);
+		RT_NEXT(menu_window_draw, draw_wrap, g);
 		return;
 	}
 	full = (const char *)GUEST_PTR(layout + 0x46);
@@ -325,7 +325,7 @@ static void draw_wrap(Guest *g)
 	r = decide(name, win);
 	note_drawn(win, layout, r != GAMEUI_SHOW);
 	if (r == GAMEUI_SHOW) {
-		rt_orig_menu_window_draw(g);
+		RT_NEXT(menu_window_draw, draw_wrap, g);
 		return;
 	}
 	if (r == GAMEUI_MUTE) {
@@ -333,7 +333,7 @@ static void draw_wrap(Guest *g)
 		g_muted_n = 0;
 		g_in_mute = 1;
 		d3d8_mute_ui(1);
-		rt_orig_menu_window_draw(g);
+		RT_NEXT(menu_window_draw, draw_wrap, g);
 		d3d8_mute_ui(0);
 		g_in_mute = 0;
 		return;
@@ -353,7 +353,7 @@ static void compass_wrap(Guest *g)
 	if (decide("compass", 0) != GAMEUI_SHOW)
 		rt_return(g, g->eax, 0);
 	else
-		rt_orig_compass_draw(g);
+		RT_NEXT(compass_draw, compass_wrap, g);
 }
 #endif
 #endif
@@ -367,25 +367,28 @@ int gameui_ready(void)
 #endif
 }
 
-/* Takes the window sites on first use, so they cost nothing until then. */
+/*
+ * Takes the window sites on first use, so they cost nothing until then.
+ * Early, so a hidden window skips the other handlers on its site too.
+ */
 static void install(void)
 {
 	if (g_installed)
 		return;
 	g_installed = 1;
 #if defined(HAVE_HIDE)
-	rt_wrap_menu_window_draw = draw_wrap;
+	RT_WRAP(menu_window_draw, RT_ORDER_EARLY, draw_wrap);
 #if defined(FFXI_WRAP_COMPASS_DRAW)
-	rt_wrap_compass_draw = compass_wrap;
+	RT_WRAP(compass_draw, RT_ORDER_EARLY, compass_wrap);
 #endif
 #if defined(FFXI_WRAP_MENU_TEXT_DRAW)
-	rt_wrap_menu_text_draw = text_wrap;
+	RT_WRAP(menu_text_draw, RT_ORDER_EARLY, text_wrap);
 #endif
 #if defined(HAVE_HIT)
-	rt_wrap_window_hit = hit_wrap;
-	rt_wrap_window_hit_in = hit_in_wrap;
-	rt_wrap_window_row_at = row_at_wrap;
-	rt_wrap_window_row_point = row_point_wrap;
+	RT_WRAP(window_hit, RT_ORDER_EARLY, hit_wrap);
+	RT_WRAP(window_hit_in, RT_ORDER_EARLY, hit_in_wrap);
+	RT_WRAP(window_row_at, RT_ORDER_EARLY, row_at_wrap);
+	RT_WRAP(window_row_point, RT_ORDER_EARLY, row_point_wrap);
 #endif
 #else
 	fprintf(stderr, "[gameui] this build has no window sites\n");
