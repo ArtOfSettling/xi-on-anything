@@ -689,11 +689,11 @@ static void install(void)
 {
 	const int on = g_ok && (g_on || g_dry);
 
-	rt_wrap_ui_sprite = on ? w_sprite : NULL;
-	rt_wrap_ui_build = on ? w_build : NULL;
-	rt_wrap_ui_build2 = on ? w_build2 : NULL;
-	rt_wrap_ui_glyph = on ? w_glyph : NULL;
-	rt_wrap_ui_scaled = on ? w_scaled : NULL;
+	RT_WRAP_IF(ui_sprite, on, RT_ORDER_NORMAL, w_sprite);
+	RT_WRAP_IF(ui_build, on, RT_ORDER_NORMAL, w_build);
+	RT_WRAP_IF(ui_build2, on, RT_ORDER_NORMAL, w_build2);
+	RT_WRAP_IF(ui_glyph, on, RT_ORDER_NORMAL, w_glyph);
+	RT_WRAP_IF(ui_scaled, on, RT_ORDER_NORMAL, w_scaled);
 	d3d8_ui_pkt_key(g_on && !g_dry ? g_key : 0);
 }
 

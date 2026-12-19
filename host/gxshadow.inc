@@ -787,7 +787,7 @@ static void gs_wrap(Guest *g)
 	g_gs.fcw = g->fcw;
 	if (!gs_check()) {
 		g_gs.refused++;
-		rt_orig_shadow_ground(g);
+		RT_NEXT(shadow_ground, gs_wrap, g);
 		return;
 	}
 	if (g_gs_dry) {
@@ -796,14 +796,14 @@ static void gs_wrap(Guest *g)
 	}
 #if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
 	if (gfx_fx_get("scene_shadows") > 0.0f) {
-		rt_orig_shadow_ground(g);
+		RT_NEXT(shadow_ground, gs_wrap, g);
 		return;
 	}
 #endif
 	const uint32_t wrapper = rd32(FFXI_SCENE_DEV + RD);
 	if (!wrapper || g_gs_bad) {
 		g_gs.refused++;
-		rt_orig_shadow_ground(g);
+		RT_NEXT(shadow_ground, gs_wrap, g);
 		return;
 	}
 	const uint64_t t0 = g_gs_log ? rt_monotonic_ns() : 0;
@@ -860,8 +860,8 @@ static void gs_install(int on)
 	 * (the dry check's wrap stays in for any lever: it is how the game's
 	 * draws are compared)
 	 */
-	rt_wrap_shadow_ground =
-		(on || g_gs_z1 || g_gs_dry) && !g_gs_bad ? gs_wrap : NULL;
+	RT_WRAP_IF(shadow_ground, (on || g_gs_z1 || g_gs_dry) && !g_gs_bad,
+		   RT_ORDER_NORMAL, gs_wrap);
 }
 
 static int gs_batch(void)
