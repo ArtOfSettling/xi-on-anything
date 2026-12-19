@@ -40,16 +40,16 @@ windows, text and images over the game's frame.
 | Piece | Files |
 |---|---|
 | Recompiler wraps | `recomp/recomp.py --wraps`, `recomp/meta/builds.json` "wraps", `runtime/runtime.h` rt_arg/rt_return, the hook registry (`RT_WRAP`, `RT_NEXT`: `runtime/hookreg.c`) |
-| Core: addons, states, events, errors, crash guard | `host/addons/core.c`, `host.h`, `addons.h` |
-| Game hooks: command line, chat log, packets | `host/addons/hooks.c` |
+| Core: addons, states, errors, crash guard | `host/addons/core.c`, `host.h`, `addons.h` |
+| Services on every platform: events, chat, packets, code patches | `host/svc/events.c`, `chat.c`, `packets.c`, `patch.c`, `guest.c`; set up by `svc.c` |
 | Commands, scripts, aliases | `host/addons/cmd.c` |
 | Input, binds | `host/addons/keys.c` (+ `user32_event_hook` in user32.c) |
 | Overlay: ImGui, text objects, primitives, textures | `host/addons/gui.cpp` (+ `d3d8_set_overlay`, `GfxDraw.scissor`) |
 | Ashita's ImGui manager for Lua | `host/addons/gui_lua.cpp`, `tools/addons/gen_imgui_lua.py` |
 | Native `xi.*` | `host/addons/lua_xi.c` |
 | Runtime every state starts with | `host/addons/lua/xi.lua` |
-| Game data (Ashita's IMemoryManager) | `host/addons/game.c`, `game_lua.c`, `lua/ashita_memory.lua` |
-| DAT resources | `host/addons/res.c`, `res_lua.c` |
+| Game data (Ashita's IMemoryManager) | `host/svc/game.c`, `host/addons/game_lua.c`, `lua/ashita_memory.lua` |
+| DAT resources | `host/svc/res.c`, `host/addons/res_lua.c` |
 | Ashita / Windower layers | `host/addons/lua/ashita*.lua`, `lua/windower*.lua` |
 | Headless test host | `host64 --addon-harness <script>` (`host/addons/harness.c`); its tests: `tests/addons/run_all.sh --game <FINAL FANTASY XI>` |
 | Config > Addons (on/off a row each, scrolling; `addons.cfg`) | `host/addons/manage.c` (list, autoload), `host/modern.c` (the page) |

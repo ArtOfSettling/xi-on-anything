@@ -1,6 +1,6 @@
 #!/bin/sh
 # Regression test for the length of a line the game's command parser gets
-# (host/addons/hooks.c, xi_game_line_len). The parser copies a line into a
+# (host/svc/chat.c, xi_game_line_len). The parser copies a line into a
 # 248-byte stack buffer with no bound, so a 300-byte line from the host
 # crashes the game.
 # - Lines no addon handles reach the game cut to 247 bytes at a whole

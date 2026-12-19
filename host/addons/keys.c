@@ -372,7 +372,7 @@ static int mouse(int msg, float px, float py, int delta)
 		x = (int)(vx / s), y = (int)(vy / s);
 	}
 	int taken = xi_gui_mouse(msg, x, y, delta);
-	XiEvent e;
+	struct xi_event e;
 	memset(&e, 0, sizeof e);
 	e.name = "mouse";
 	e.msg = msg, e.x = x, e.y = y, e.delta = delta;
@@ -432,7 +432,7 @@ static int hook(const void *ev, int ww, int wh)
 				g_down[dik] = (uint8_t)down;
 			if (!taken && !e->key.repeat && run_binds(dik, down))
 				taken = 1;
-			XiEvent k;
+			struct xi_event k;
 			memset(&k, 0, sizeof k);
 			k.name = "key";
 			k.key = dik, k.down = down, k.blocked = taken;
@@ -511,7 +511,7 @@ static uint32_t dinput_pad(int want_btn, int want_st)
 			memcpy(&was, g_di_last + ofs, i < 32 ? 1 : 4);
 			if (v == was)
 				continue;
-			XiEvent e;
+			struct xi_event e;
 
 			memset(&e, 0, sizeof(e));
 			e.name = "dinput_button";
@@ -529,7 +529,7 @@ static uint32_t dinput_pad(int want_btn, int want_st)
 		memset(g_di_held, 0, sizeof(g_di_held));
 	}
 	if (want_st) {
-		XiEvent st;
+		struct xi_event st;
 
 		memset(&st, 0, sizeof(st));
 		st.name = "dinput_state";
@@ -581,7 +581,7 @@ static void xpad(uint32_t user, XPad *pad)
 			if (!(changed & m))
 				continue;
 			int down = (now & m) != 0;
-			XiEvent e;
+			struct xi_event e;
 
 			memset(&e, 0, sizeof(e));
 			e.name = "xinput_button";

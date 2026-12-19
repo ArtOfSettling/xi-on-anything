@@ -13,7 +13,7 @@
  * texture, decoded from the status icon DAT (file 87). That DAT has
  * 0x1800-byte records with the icon at +0x280: u32 size, u8 type, a
  * 16-byte name, then a 32-bit DIB with alpha 0 or 0x80
- * (host/addons/res.c reads the rest). Each upload is decoded and compared
+ * (host/svc/res.c reads the rest). Each upload is decoded and compared
  * with every icon in the DAT, and the nearest is its record. DXT3 error
  * averages ~6-8 per channel, and the next icon is 18 or more away.
  *

@@ -13,7 +13,7 @@
  * so an activity goes out only when its text changes, and at most every
  * few seconds.
  *
- * Game state comes from the addon host's readers (host/addons/game.c and
+ * Game state comes from the game services (host/svc/game.c and
  * res.c): party member 0's name and zone, the jobs from player_t, and the
  * zone name from the DATs. All reads run on the game thread from the
  * Present hook.
@@ -27,8 +27,8 @@
 #include <time.h>
 
 #include "runtime.h" /* rt_monotonic_ns */
-#include "addons/game.h"
-#include "addons/res.h"
+#include "svc/game.h"
+#include "svc/res.h"
 
 #if defined(FFXI_UWP)
 /* no Discord client on the console */

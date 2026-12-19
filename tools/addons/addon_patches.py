@@ -11,7 +11,7 @@ host logs every such write as
 
   [addons] codepatch <addon> at=<addr> fn=<function> old=<hex> new=<hex>
 
-(host/addons/patch.c; "?" when a raw ffi store was found by comparison).
+(host/svc/patch.c; "?" when a raw ffi store was found by comparison).
 
 Run the addons first, e.g.
 `tools/addons/addon_survey.py --kind ashita ... --keep-logs <folder>`. Its

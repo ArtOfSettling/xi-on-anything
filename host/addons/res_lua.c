@@ -39,20 +39,9 @@
 #include "lauxlib.h"
 #include "lua.h"
 
-#include "res.h"
+#include "../svc/res.h"
 
 int xi_res_open(lua_State *L);
-void xi_res_setup(const char *game_dir, const char *const *overlays,
-		  unsigned n);
-
-/*
- * The host calls this once at startup. It only records the folders. The
- * DATs load on first use.
- */
-void xi_res_setup(const char *game_dir, const char *const *overlays, unsigned n)
-{
-	res_init(game_dir, overlays, (int)n);
-}
 
 /* ---- helpers ---- */
 

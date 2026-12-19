@@ -659,7 +659,7 @@ int xi_command(const char *in, int mode, int injected)
 	if ((line[0] == '/') && host_command(line))
 		return 1;
 
-	XiEvent e;
+	struct xi_event e;
 	memset(&e, 0, sizeof e);
 	e.name = "command";
 	e.mode = mode;
@@ -677,7 +677,7 @@ int xi_command(const char *in, int mode, int injected)
 	 * change or block it.
 	 */
 	static uint8_t mod[1024];
-	XiEvent t;
+	struct xi_event t;
 	memset(&t, 0, sizeof t);
 	t.name = "text_out";
 	t.mode = mode;

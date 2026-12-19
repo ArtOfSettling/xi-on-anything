@@ -1,11 +1,13 @@
 /*
- * Cross-check of host/addons/res.c (the DAT resource reader) and its Lua
+ * Cross-check of host/svc/res.c (the DAT resource reader) and its Lua
  * binding against Windower's generated resources
  * (addon-deps/Resources/resources_data/<name>.lua).
  *
  * Build (from the repo root):
- *   cc -std=c11 -O2 -Ihost/addons -Iruntime -Iruntime/portable -Ithird_party/luajit/src tests/addons/res_test.c \
- *      host/addons/res.c host/addons/res_lua.c runtime/portable/vfs.c runtime/portable/plat_posix.c \
+ *   cc -std=c11 -O2 -Ihost/svc -Ihost/addons -Iruntime -Iruntime/portable \
+ *      -Ithird_party/luajit/src <this file> host/svc/res.c \
+ *      host/addons/res_lua.c runtime/portable/vfs.c \
+ *      runtime/portable/plat_posix.c \
  *      build/third_party/luajit.a -lm -lpthread -o build/res_test
  * Run:
  *   build/res_test ["<FINAL FANTASY XI folder>" [<resources_data folder>]]

@@ -1,9 +1,8 @@
 /*
- * The addon host's shared declarations (host/addons/).
+ * The host services' shared declarations (host/svc), built on every
+ * platform. The Lua addon host (host/addons) uses them too.
  *
- * The host runs Lua addons written for our own API (xi.*), for Ashita v4
- * and for Windower 4. Each gets its own LuaJIT state and runs on the game
- * thread with the guest lock held (docs/addons.md).
+ * Callers run on the game thread with the guest lock held.
  *
  * Guest addresses are 32-bit (guest.h, rd32/wr32). Lua sees host
  * addresses (rt_guest_base + guest) so that `ffi.cast` on them works.
@@ -41,14 +40,6 @@ void xi_log_once(const char *key, const char *fmt, ...);
 
 /* Whether [a, a+n) is committed guest memory (reads there are safe). */
 int xi_mapped(uint32_t a, uint32_t n);
-/*
- * A number Lua passed as an address. Below 2^32 it is a guest address.
- * Inside the guest window it is a host address. Returns 0 and sets *ok to
- * 0 for anything else.
- */
-uint32_t xi_guest_addr(double v, int *ok);
-/* The host address Lua sees for a guest address (0 stays 0). */
-double xi_host_addr(uint32_t guest);
 
 /*
  * FFXiMain's image: its guest range and its code (the unpacked .text, for
@@ -81,7 +72,7 @@ const char *xi_game_dir(void);
  * Turns a Windows-style or host path from an addon into a host path. It
  * fixes slashes, maps the Ashita and Windower install prefixes, and looks
  * up without case each component that doesn't exist as written. Writes
- * out and returns it.
+ * out and returns it. Only in builds with the addon host.
  */
 char *xi_host_path(const char *in, char *out, size_t n);
 
@@ -98,6 +89,35 @@ void xi_chat_write(int mode, const char *text);
  */
 void xi_chat_queue(int mode, const char *line);
 
+/*
+ * --addon-harness: no game is running. Chat lines go to stdout, commands
+ * are routed directly, and there is no GPU.
+ */
+extern int xi_headless;
+
+/* Sets xi_data_dir and xi_game_dir. Each gets a trailing '/'. */
+void xi_paths_set(const char *data_dir, const char *game_dir);
+
+/* --- code patches (patch.c) ------------------------------------------------- */
+
+/*
+ * who (an addon) is about to write n bytes at addr. Reported if it is in
+ * the game's code.
+ */
+void xi_code_patch(const char *who, uint32_t addr, const uint8_t *bytes,
+		   uint32_t n);
+/* Call every frame. Finds code changed by other means (ffi stores). */
+void xi_patch_watch(void);
+/*
+ * How many code changes were seen so far: writes through xi.memory and
+ * the watcher's finds. Cached pattern scans depend on it.
+ */
+uint32_t xi_code_changes(void);
+/*
+ * Whether code changes are seen at all, that is, the watcher has its
+ * snapshot of the code.
+ */
+int xi_code_watched(void);
 #ifdef __cplusplus
 }
 #endif

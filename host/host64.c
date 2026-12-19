@@ -146,7 +146,9 @@
 #include "frame.h"
 #include "frametrace.h"
 #include "addons/addons.h"
-#include "addons/game.h"
+#include "svc/game.h"
+#include "svc/packets.h"
+#include "svc/svc.h"
 #include "addons/host.h"
 #if defined(_WIN32) || defined(__SWITCH__) || defined(XI_SAMPLER_POSIX)
 #include "sampler.h"
@@ -501,9 +503,9 @@ static void frame60_frame(void)
 				 want == 1 && g_addons_on &&
 					 xi_game_login_status() == 2;
 	for (int i = 0; i < g_frame60_n; ++i)
+		/* each frame: svc/patch.c clears it if an addon writes it */
 		if (*g_frame60[i] != on)
-			*g_frame60[i] =
-				on; /* every frame: host/addons/patch.c turns it off if an addon writes there */
+			*g_frame60[i] = on;
 	if (on != g_frame60_on) {
 		g_frame60_on = on;
 		rt_log("[recomp] frame60: %s\n",
@@ -3401,37 +3403,33 @@ int main(int argc, char **argv)
 #else
 	gxshadow_setup();
 #endif
-	cexi_init(cexi, game);
-	addons_packet_tap(moghouse_tap);
 	{
+		const char *where = data_dir;
+#ifndef _WIN32
+		char *pref = NULL;
+
+		if (!where)
+			where = pref =
+				SDL_GetPrefPath(XI_PREF_ORG, XI_PREF_APP);
+#endif
+		const struct svc_setup ss = { where, host_game, dats, ndats };
 		/* the addon host: Ashita v4 and Windower 4 Lua addons, and our own (docs/addons.md) */
 		const char *off = getenv("FFXI_ADDONS");
+
+		svc_init(&ss);
 		if (!off || strcmp(off, "0")) {
-			const char *where = data_dir;
-#ifndef _WIN32
-			char *pref = NULL;
-			if (!where)
-				where = pref = SDL_GetPrefPath(XI_PREF_ORG,
-							       XI_PREF_APP);
-#endif
-			AddonsSetup as = {
-				where ? where : ".", host_game,	 dats, ndats,
-				fps_field,	     fps_request
-			};
+			AddonsSetup as = { fps_field, fps_request };
+
 			addons_init(&as);
 			modern_set_addons(addons_menu());
 			g_addons_on = 1;
-#ifndef _WIN32
-			SDL_free(pref);
-#endif
-		} else {
-			/* Discord's zone names need the addon DAT reader */
-			extern void xi_res_setup(const char *game_dir,
-						 const char *const *overlays,
-						 unsigned n);
-			xi_res_setup(host_game, dats, ndats);
 		}
+#ifndef _WIN32
+		SDL_free(pref);
+#endif
 	}
+	cexi_init(cexi, game);
+	xi_packet_tap(moghouse_tap);
 	if (getenv("FFXI_PROFILE") && getenv("FFXI_PROFILE")[0] &&
 	    getenv("FFXI_PROFILE")[0] != '0')
 		thunk_timer = gfx_prof_shim,

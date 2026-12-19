@@ -58,7 +58,7 @@ static uint64_t
 static uint64_t
 	g_logged_at; /* the slow-call log's last line, and the lines held back since */
 static unsigned g_held;
-static const XiEvent *g_event; /* the event being raised */
+static const struct xi_event *g_event; /* the event being raised */
 
 /* Time of the nested calls inside the current one, per depth. */
 static uint64_t g_child_wall[64], g_child_cpu[64];
@@ -165,9 +165,9 @@ static void slow_log(uint64_t now, const char *line)
 	g_logged_at = now, g_held = 0;
 }
 
-const XiEvent *xi_prof_event(const XiEvent *e)
+const struct xi_event *xi_prof_event(const struct xi_event *e)
 {
-	const XiEvent *was = g_event;
+	const struct xi_event *was = g_event;
 	g_event = e;
 	return was;
 }
