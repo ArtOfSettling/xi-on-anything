@@ -232,6 +232,33 @@ int mods_online_status(void);
 int mods_set_online_status(int s);
 int mods_take_friends(void);
 
+/*
+ * Messaging, game thread. Each returns 0 when this build lacks it.
+ * mods_game_string copies one of the game's own strings, in game text.
+ * mods_party_invite: 1 while the game asks whether to join a party, with
+ * the inviter and the game's line for it. mods_party_invite_answer
+ * answers as its Yes or No row does.
+ */
+int mods_game_string(int cat, int idx, char *out, int cap);
+int mods_party_invite(char *name, int name_cap, char *text, int text_cap);
+int mods_party_invite_answer(int yes);
+/*
+ * The blacklist, as the game keeps it: up to cap names. Returns -1 while
+ * the game has not loaded it; that asks the server for it.
+ */
+struct mod_name {
+	char name[17];
+};
+int mods_blacklist(struct mod_name *out, int cap);
+/* The Assist channel actions on a player, as the game's menus run them. */
+enum ModAssist {
+	MOD_ASSIST_THUMBS_UP = 0x24,
+	MOD_ASSIST_WARN = 0x25,
+	MOD_ASSIST_MUTE = 0x26,
+	MOD_ASSIST_UNMUTE = 0x27,
+};
+int mods_assist(const char *name, int act);
+
 /* Game thread: a chat log line (blocks.c), for every mod on. */
 void mods_chat_line(int mode, const char *text);
 
@@ -261,6 +288,12 @@ void mods_sheet_release(const struct mod *m);
  * the next frame, or 0 when no sheet is open.
  */
 int mods_escape(void);
+/*
+ * A prompt over everything, such as a party invite on an open sheet. While
+ * a mod holds it, that mod draws last and takes every tap, and Escape does
+ * nothing. Game thread.
+ */
+void mods_modal(const struct mod *m, int up);
 
 /* The main menu's Recent list, game thread. Newest first, at most 6. */
 enum ModRecent { MOD_RECENT_TILE, MOD_RECENT_EQSET, MOD_RECENT_TELL };

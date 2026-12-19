@@ -2973,7 +2973,13 @@
         "mods_friend_mgr": "0x104e0920",
         "mods_pol_status": "0x104e0abc",
         "mods_pol_status_set": "0x100f7cc0",
-        "mods_pol_away_note": "0x100e4800"
+        "mods_pol_away_note": "0x100e4800",
+        "mods_get_string": "0x101545b0",
+        "mods_invite_holder": "0x10665590",
+        "mods_invite_input": "0x10207ae0",
+        "mods_invite_kind": "0x1066555f",
+        "mods_blacklist_load": "0x100e0b90",
+        "mods_assist_act": "0x100e3740"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

@@ -13,8 +13,10 @@
  *    zone, macro set, tells and new linkshell lines.
  *  - Search and Communication > Friend List open our own screens
  *    (social.cpp) where the build has them. The game asking for its
- *    Friend List opens ours too.
- *  - Recent lists the last rows, equip sets and tells, newest first.
+ *    Friend List opens ours too. The Friend List's Messages tab opens
+ *    Messages: tells, PlayOnline messages, linkshell messages, blocked.
+ *  - Recent lists the last rows, equip sets and tells, newest first. A
+ *    tell opens Messages at that person's tells.
  *  - Game menu opens the game's own menu.
  *
  * Its key in mods.cfg stays "hub", so the saved on or off carries over.
@@ -531,7 +533,7 @@ bool run_social(int screen, int parent)
 	if (screen == SOCIAL_SEARCH)
 		mods_recent_add(MOD_RECENT_TILE, T_SEARCH,
 				TILES[T_SEARCH].name);
-	else
+	else if (screen == SOCIAL_FRIENDS)
 		mods_recent_add(MOD_RECENT_TILE, RECENT_ROW + MOD_SUB_COMM * 32,
 				"Communication / Friend List");
 	if (!S.open)
@@ -866,6 +868,14 @@ const Spot *spot_at(float x, float y)
 	return NULL;
 }
 
+/* Recent's "Tell from Name" (chat() below writes it). */
+const char *tell_entry_name(const char *t)
+{
+	static const char FROM[] = "Tell from ";
+
+	return strncmp(t, FROM, sizeof(FROM) - 1) ? t : t + sizeof(FROM) - 1;
+}
+
 void tap(const Spot *s)
 {
 	switch (s->kind) {
@@ -910,6 +920,11 @@ void tap(const Spot *s)
 		if (s->i < 0 || s->i >= S.nrecent)
 			break;
 		r = &S.recent[s->i];
+		if (r->kind == MOD_RECENT_TELL &&
+		    run_social(SOCIAL_MESSAGES, -1)) {
+			social_open_tells(tell_entry_name(r->text));
+			break;
+		}
 		if (r->kind == MOD_RECENT_TILE && r->arg == T_SEARCH &&
 		    run_social(SOCIAL_SEARCH, -1))
 			break;
@@ -1096,6 +1111,7 @@ void chat(int mode, const char *text)
 {
 	char line[160], name[40], entry[48];
 
+	social_chat(mode, text);
 	if (mode == 14 || mode == 214) {
 		++S.linkshell;
 		return;

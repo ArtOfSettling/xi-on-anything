@@ -12,6 +12,13 @@
  *
  * The rail sits left of the Actions mod's launchers and above its action
  * row; the macro grid may cover it while open.
+ *
+ * A party invite is a card in the middle of the screen, with the game's
+ * line for it and Yes / No, in place of the game's window. The title
+ * says only Party: the game's line says what is asked. Over an open sheet
+ * it is a prompt that takes every tap. Escape leaves it up: the game's
+ * window answers only Yes or No (2026-12-03 0x10207ae0).
+ * XI_MODS_FAKE_INVITE=1 shows a sample card; its keys only close it.
  */
 #include <math.h>
 #include <stdio.h>
@@ -25,6 +32,7 @@
 #include "../svc/game.h"
 #include "host.h"
 #include "mods.h"
+#include "../svc/res.h"
 #include "ui.hpp"
 
 namespace
@@ -67,9 +75,9 @@ struct Member {
 
 /* in points */
 const float RAIL_W = 216, ROW_H = 49, ROW_H_PICK = 58, GAP = 3, ICON = 14,
-	    CELL_W = 42, CELL_H = 20, MARGIN = 12;
+	    CELL_W = 42, CELL_H = 20, MARGIN = 12, CARD_W = 340, KEY_H = 44;
 
-enum Kind { K_NONE, K_ROW, K_CANCEL };
+enum Kind { K_NONE, K_ROW, K_CANCEL, K_YES, K_NO };
 
 struct Spot {
 	Kind kind;
@@ -82,7 +90,10 @@ struct St {
 	uint32_t target = 0xffffffffu; /* the current target's index */
 	bool pick = false;
 	int pick_row = 0, pick_lo = 0, pick_hi = 0;
-	Spot spots[NMEMBERS + 2];
+	/* a party invite the game waits on */
+	bool invite = false, fake_invite = false, modal = false;
+	char inviter[17] = "", invite_line[160] = "";
+	Spot spots[NMEMBERS + 4];
 	int nspots = 0;
 	Spot press = {};
 	int held = -1;
@@ -123,6 +134,43 @@ void read_party(void)
 					      m->buffs, m->secs);
 	}
 	S.pick = mods_party_pick(&S.pick_row, &S.pick_lo, &S.pick_hi) != 0;
+}
+
+/* The game's line has a %s for the inviter. */
+void invite_line(const char *fmt)
+{
+	char raw[160], line[160];
+	const char *at = strstr(fmt, "%s");
+
+	if (!at) {
+		snprintf(raw, sizeof(raw), "%s", fmt);
+	} else {
+		snprintf(raw, sizeof(raw), "%.*s%s%s", (int)(at - fmt), fmt,
+			 S.inviter, at + 2);
+	}
+	res_utf8(raw, (size_t)-1, line, sizeof(line), 0);
+	snprintf(S.invite_line, sizeof(S.invite_line), "%s", line);
+}
+
+void read_invite(void)
+{
+	char fmt[160];
+
+	if (S.fake_invite) {
+		S.invite = true;
+		snprintf(S.inviter, sizeof(S.inviter), "Aerith");
+		snprintf(S.invite_line, sizeof(S.invite_line),
+			 "Aerith invites you to join a party.");
+		return;
+	}
+	S.invite = mods_party_invite(S.inviter, sizeof(S.inviter), fmt,
+				     sizeof(fmt)) != 0;
+	if (!S.invite)
+		return;
+	invite_line(fmt);
+	/* no line from this build: the name alone */
+	if (!S.invite_line[0])
+		snprintf(S.invite_line, sizeof(S.invite_line), "%s", S.inviter);
 }
 
 /* --- drawing ------------------------------------------------------------- */
@@ -265,10 +313,63 @@ void draw_cell(ImDrawList *dl, int row, ImVec2 a, ImVec2 b)
 	spot(K_ROW, row, a, b);
 }
 
-void draw(float w, float)
+void card_key(ImDrawList *dl, Kind k, ImVec2 a, ImVec2 b, const char *t,
+	      bool main)
+{
+	ImFont *f = mod_font(1);
+	ImVec2 ts = f->CalcTextSizeA(P(14), FLT_MAX, 0, t);
+	bool down = S.held >= 0 && S.press.kind == k;
+
+	dl->AddRectFilled(a, b,
+			  down ? MOD_KEY_BG_DOWN :
+			  main ? MOD_KEY_LIT :
+				 MOD_KEY_BG);
+	dl->AddRect(a, b, MOD_KEY_EDGE, 0, 0, P(1));
+	dl->AddText(f, P(14),
+		    ImVec2(a.x + (b.x - a.x - ts.x) / 2,
+			   a.y + (b.y - a.y - ts.y) / 2),
+		    main && !down ? MOD_TEXT_DARK : MOD_TEXT, t);
+	spot(k, 0, a, b);
+}
+
+/*
+ * In the middle, above the action row and clear of the rail. Over an open
+ * sheet it is a prompt: the screen dims and only its keys answer.
+ */
+void draw_invite(ImDrawList *dl, float w, float h)
+{
+	ImFont *f = mod_font(0);
+	float cw = P(CARD_W), pad = P(16), tw = cw - 2 * pad, y;
+	ImVec2 ts = f->CalcTextSizeA(P(15), FLT_MAX, tw, S.invite_line);
+	float ch = pad + P(16) + P(10) + ts.y + P(16) + P(KEY_H) + pad;
+	ImVec2 a((w - cw) / 2, (S.modal ? h * 0.5f : h * 0.32f) - ch / 2);
+	ImVec2 b(a.x + cw, a.y + ch);
+	float kw = (tw - P(GAP) * 2) / 2;
+
+	if (S.modal) {
+		dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h),
+				  IM_COL32(0, 0, 0, 150));
+		S.nspots = 0;
+	}
+	dl->AddRectFilled(a, b, IM_COL32(10, 12, 16, 245));
+	dl->AddRect(a, b, MOD_KEY_EDGE, 0, 0, P(1));
+	y = a.y + pad;
+	mod_text(dl, true, P(12), ImVec2(a.x + pad, y), tw, MOD_TEXT_DIM,
+		 "PARTY");
+	y += P(16) + P(10);
+	dl->AddText(f, P(15), ImVec2(a.x + pad, y), MOD_TEXT, S.invite_line,
+		    NULL, tw);
+	y += ts.y + P(16);
+	card_key(dl, K_YES, ImVec2(a.x + pad, y),
+		 ImVec2(a.x + pad + kw, y + P(KEY_H)), "Yes", true);
+	card_key(dl, K_NO, ImVec2(b.x - pad - kw, y),
+		 ImVec2(b.x - pad, y + P(KEY_H)), "No", false);
+}
+
+void draw(float w, float h)
 {
 	ImDrawList *dl = ImGui::GetForegroundDrawList();
-	struct mod_rect hits[NMEMBERS + 2];
+	struct mod_rect hits[NMEMBERS + 4];
 	float right, rh, y;
 	int rows[6], n = 0, nhits = 0;
 
@@ -327,6 +428,8 @@ void draw(float w, float)
 			    MOD_TEXT, t);
 		spot(K_CANCEL, 0, a, b);
 	}
+	if (S.invite)
+		draw_invite(dl, w, h);
 	for (int i = 0; i < S.nspots; ++i)
 		hits[nhits++] = mod_rect{ S.spots[i].a.x, S.spots[i].a.y,
 					  S.spots[i].b.x - S.spots[i].a.x,
@@ -336,9 +439,10 @@ void draw(float w, float)
 
 /* --- touch --------------------------------------------------------------- */
 
+/* The last spot drawn is on top: the invite card comes last. */
 const Spot *spot_at(float x, float y)
 {
-	for (int i = 0; i < S.nspots; ++i) {
+	for (int i = S.nspots - 1; i >= 0; --i) {
 		const Spot *s = &S.spots[i];
 
 		if (x >= s->a.x && x < s->b.x && y >= s->a.y && y < s->b.y)
@@ -349,6 +453,14 @@ const Spot *spot_at(float x, float y)
 
 void tap(const Spot *s)
 {
+	if (s->kind == K_YES || s->kind == K_NO) {
+		if (S.fake_invite)
+			S.fake_invite = false;
+		else
+			mods_party_invite_answer(s->kind == K_YES);
+		S.invite = false;
+		return;
+	}
 	if (s->kind == K_CANCEL) {
 		mods_party_pick_cancel();
 		return;
@@ -388,14 +500,23 @@ void pointer(int id, int phase, float x, float y)
 
 void on(int on)
 {
+	const char *v = getenv("XI_MODS_FAKE_INVITE");
+
 	if (!on)
 		S.held = -1;
+	S.fake_invite = on && v && v[0] && strcmp(v, "0") != 0;
 }
 
 void frame(void)
 {
-	if (xi_game_char())
+	if (!xi_game_char()) {
+		S.invite = false;
+	} else {
 		read_party();
+		read_invite();
+	}
+	S.modal = S.invite && !mods_sheet_held(NULL);
+	mods_modal(&MOD_PARTY, S.modal);
 }
 
 } // namespace

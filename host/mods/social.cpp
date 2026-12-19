@@ -11,10 +11,21 @@
  *
  * Friend List reads the game's list: online friends first, then away,
  * then the rest. Your online status is one tap. Tell, Send Message and
- * View Messages run the game's own; Messages opens the game's message list.
+ * View Messages run the game's own; the Messages tab opens Messages.
  *
- * XI_MODS_FAKE_SEARCH=1 and XI_MODS_FAKE_FRIENDS=1 fill the screens with
- * samples for testing the layout. Their actions do nothing.
+ * Messages has four tabs:
+ *  - Tells: the tells this session, by who they are with. Reply, Search,
+ *    Invite and Blacklist act on that person.
+ *  - Messages: the friends with PlayOnline messages. The messages
+ *    themselves stay in the game's viewer, which only it can fill.
+ *  - Linkshell: each linkshell's message, which the game prints to the
+ *    log on request.
+ *  - Blocked: the blacklist, read from the game, and the Mute List, which
+ *    comes back as search results.
+ *
+ * XI_MODS_FAKE_SEARCH=1, XI_MODS_FAKE_FRIENDS=1 and XI_MODS_FAKE_MESSAGES=1
+ * fill the screens with samples for testing the layout. Their actions do
+ * nothing.
  */
 #include <math.h>
 #include <stdio.h>
@@ -38,7 +49,7 @@ namespace
 {
 
 /* points */
-const float HEAD_H = 44, GAP = 6, CHIP_H = 32, KEY_H = 44, ROW_H = 50, PAD = 14,
+const float HEAD_H = 44, GAP = 6, CHIP_H = 44, KEY_H = 44, ROW_H = 50, PAD = 14,
 	    DRAG = 8, BACK_W = 88, CLOSE_W = 80;
 
 const ImU32 LINE = IM_COL32(42, 42, 42, 255),
@@ -79,6 +90,9 @@ enum Kind {
 	SP_TAB,
 	SP_STATUS,
 	SP_ADD,
+	SP_VIEW, /* Blocked's Blacklist or Mute List */
+	SP_YES,
+	SP_NO,
 };
 
 struct Spot {
@@ -173,6 +187,32 @@ const char *const ACT_NAMES[] = {
 	"Send Message", "Invite",  "View Messages",
 };
 
+/* Messages' tabs and actions. */
+enum MsgTab { MT_TELLS, MT_MAIL, MT_LS, MT_BLOCKED, MT_COUNT };
+
+const char *const MT_NAMES[MT_COUNT] = { "Tells", "Messages", "Linkshell",
+					 "Blocked" };
+
+enum MsgAct {
+	M_REPLY,
+	M_SEARCH,
+	M_INVITE,
+	M_BLACKLIST,
+	M_VIEW,
+	M_DISPLAY,
+	M_DELETE,
+	M_ADD,
+};
+
+const char *const M_NAMES[] = {
+	"Reply",	 "Search",  "Invite", "Blacklist",
+	"View Messages", "Display", "Delete", "Add",
+};
+
+/* The linkshells, and the commands that show their messages. */
+const char *const LS_NAMES[2] = { "Linkshell", "Linkshell 2" };
+const char *const LS_CMDS[2] = { "/lsmes", "/ls2mes" };
+
 /* --- state --------------------------------------------------------------- */
 
 struct Search {
@@ -195,11 +235,45 @@ struct Friends {
 	int status = -1;
 };
 
+enum { TELL_LINES = 30, THREADS = 32, BLOCKED = 300, MUTED = 64 };
+
+struct TellLine {
+	bool out; /* one you sent */
+	char text[200];
+};
+
+/* The tells with one person, oldest first in a ring. */
+struct Thread {
+	char name[17];
+	TellLine lines[TELL_LINES];
+	int head, count, unread;
+	uint64_t last;
+};
+
+struct Messages {
+	int tab = MT_TELLS;
+	Thread th[THREADS];
+	int nth, order[THREADS], sel = -1;
+	int mail_sel = -1; /* in the friend list */
+	int ls_sel = 0;
+	int view; /* Blocked: 0 the blacklist, 1 the Mute List */
+	mod_name black[BLOCKED];
+	int nblack, bsel = -1; /* none until the game has loaded it */
+	mod_search_row muted[MUTED];
+	int nmuted, msel = -1;
+	int mute_wait; /* frames left for the Mute List to come */
+	bool mute_busy, mute_hide;
+	bool ask; /* Remove from the Mute list? */
+};
+
 struct St {
 	int screen = -1;
-	bool fake[2];
+	/* the screens Back goes to inside this file, last on top */
+	int back[4], depth = 0;
+	bool fake[3];
 	Search s;
 	Friends f;
+	Messages m;
 	/* the list's scroll; drags in the list area move it */
 	float scroll = 0, scroll_max = 0;
 	ImVec2 list_a, list_b;
@@ -296,6 +370,31 @@ void fake_friends(void)
 		r->mail = i == 1;
 	}
 	f->status = f->status < 0 ? 0 : f->status;
+}
+
+void add_tell(const char *name, bool out, const char *text);
+
+void fake_messages(void)
+{
+	static const char *const BLACK[] = { "Lagoon", "Spammer" };
+	Messages *m = &S.m;
+
+	if (!m->nth) {
+		add_tell("Aerith", false, "Are you free for a run tonight?");
+		add_tell("Aerith", true, "Sure, after dinner.");
+		add_tell("Aerith", false,
+			 "Great, meet at the Chocobo stables.");
+		add_tell("Corvina", false, "Thanks for the help earlier!");
+	}
+	m->nblack = (int)SDL_arraysize(BLACK);
+	for (int i = 0; i < m->nblack; ++i)
+		snprintf(m->black[i].name, sizeof(m->black[i].name), "%s",
+			 BLACK[i]);
+	m->nmuted = 1;
+	memset(&m->muted[0], 0, sizeof(m->muted[0]));
+	snprintf(m->muted[0].name, sizeof(m->muted[0].name), "Noisybard");
+	if (!S.f.n)
+		fake_friends();
 }
 
 /* --- search -------------------------------------------------------------- */
@@ -488,6 +587,189 @@ void friends_frame(void)
 			++f->online;
 	if (f->sel >= f->n)
 		f->sel = f->n ? 0 : -1;
+}
+
+/* --- messages ------------------------------------------------------------ */
+
+bool is_name(const char *t)
+{
+	size_t n = strlen(t);
+
+	for (size_t i = 0; i < n; ++i)
+		if (!SDL_isalpha((unsigned char)t[i]))
+			return false;
+	return n >= 3 && n <= 15;
+}
+
+int find_thread(const char *name)
+{
+	for (int i = 0; i < S.m.nth; ++i)
+		if (!SDL_strcasecmp(S.m.th[i].name, name))
+			return i;
+	return -1;
+}
+
+/* The thread for name, made if new; a full list drops the oldest. */
+int thread_for(const char *name)
+{
+	Messages *m = &S.m;
+	int i = find_thread(name), old = 0;
+
+	if (i >= 0)
+		return i;
+	if (m->nth < THREADS) {
+		i = m->nth++;
+	} else {
+		for (int k = 1; k < m->nth; ++k)
+			if (m->th[k].last < m->th[old].last)
+				old = k;
+		i = old;
+		if (m->sel == i)
+			m->sel = -1;
+	}
+	memset(&m->th[i], 0, sizeof(m->th[i]));
+	snprintf(m->th[i].name, sizeof(m->th[i].name), "%s", name);
+	return i;
+}
+
+bool reading(int i)
+{
+	return S.screen == SOCIAL_MESSAGES && S.m.tab == MT_TELLS &&
+	       S.m.sel == i;
+}
+
+void add_tell(const char *name, bool out, const char *text)
+{
+	int i = thread_for(name);
+	Thread *t = &S.m.th[i];
+	TellLine *l = &t->lines[t->head];
+
+	l->out = out;
+	snprintf(l->text, sizeof(l->text), "%s", text);
+	t->head = (t->head + 1) % TELL_LINES;
+	t->count = SDL_min(t->count + 1, (int)TELL_LINES);
+	t->last = SDL_GetTicksNS();
+	if (!out && !reading(i))
+		++t->unread;
+}
+
+/* The n-th newest line of a thread, 0 the newest. */
+const TellLine *tell_at(const Thread *t, int n)
+{
+	return &t->lines[((t->head - 1 - n) % TELL_LINES + TELL_LINES) %
+			 TELL_LINES];
+}
+
+/* Newest first. */
+void order_threads(void)
+{
+	Messages *m = &S.m;
+
+	for (int i = 0; i < m->nth; ++i)
+		m->order[i] = i;
+	for (int i = 1; i < m->nth; ++i)
+		for (int k = i; k > 0 && m->th[m->order[k]].last >
+						 m->th[m->order[k - 1]].last;
+		     --k) {
+			int t = m->order[k];
+
+			m->order[k] = m->order[k - 1];
+			m->order[k - 1] = t;
+		}
+}
+
+/*
+ * The Mute List is the /mutelist command's answer, which the game puts in
+ * its search results window. That window stays hidden while it shows here.
+ */
+void load_muted(void)
+{
+	Messages *m = &S.m;
+
+	m->nmuted = 0;
+	m->msel = -1;
+	m->ask = false;
+	if (S.fake[SOCIAL_MESSAGES]) {
+		fake_messages();
+		return;
+	}
+	mods_search_close();
+	mods_search_hide(1);
+	m->mute_hide = true;
+	xi_chat_queue(1, "/mutelist");
+	m->mute_wait = 600;
+	m->mute_busy = false;
+}
+
+/* Only an answer: without permission the game prints a line instead. */
+void muted_frame(void)
+{
+	Messages *m = &S.m;
+	int total, cut;
+	bool busy;
+
+	if (!m->mute_wait)
+		return;
+	busy = mods_search_busy() != 0;
+	if (busy)
+		m->mute_busy = true;
+	if (m->mute_busy && !busy && mods_search_window()) {
+		m->nmuted = mods_search_results(m->muted, MUTED, &total, &cut);
+		m->msel = m->nmuted ? 0 : -1;
+		m->mute_wait = 0;
+		mods_search_close();
+	} else if (--m->mute_wait == 0) {
+		mods_search_close();
+	}
+}
+
+void unhide_results(void)
+{
+	if (!S.m.mute_hide)
+		return;
+	mods_search_close();
+	mods_search_hide(0);
+	S.m.mute_hide = false;
+	S.m.mute_wait = 0;
+}
+
+void messages_frame(void)
+{
+	Messages *m = &S.m;
+	bool fake = S.fake[SOCIAL_MESSAGES];
+	int n;
+
+	order_threads();
+	if (m->sel < 0 && m->nth)
+		m->sel = m->order[0];
+	if (m->tab == MT_TELLS && m->sel >= 0)
+		m->th[m->sel].unread = 0;
+	if (m->tab == MT_MAIL && !fake)
+		friends_frame();
+	if (m->tab != MT_BLOCKED || fake)
+		return;
+	if (m->view == 1) {
+		muted_frame();
+		return;
+	}
+	n = mods_blacklist(m->black, BLOCKED);
+	m->nblack = SDL_max(n, 0);
+	if (m->bsel >= m->nblack)
+		m->bsel = m->nblack ? 0 : -1;
+	if (m->bsel < 0 && m->nblack)
+		m->bsel = 0;
+}
+
+/* The friends with messages, in the list's order. */
+int mail_rows(int *out, int cap)
+{
+	const Friends *f = &S.f;
+	int n = 0;
+
+	for (int i = 0; i < f->n && n < cap; ++i)
+		if (f->list[i].mail)
+			out[n++] = i;
+	return n;
 }
 
 /* --- drawing ------------------------------------------------------------- */
@@ -721,7 +1003,7 @@ float draw_bound(ImDrawList *dl, int bound, const char *label, int value,
 		 float x, float y)
 {
 	static const char *const STEPS[4] = { "-10", "-1", "+1", "+10" };
-	float kw = P(48), h = P(36);
+	float kw = P(48), h = P(KEY_H);
 	char t[8];
 
 	caps(dl, ImVec2(x, y + (h - text_h(11)) / 2), P(36), DIM, label);
@@ -747,7 +1029,7 @@ float draw_picker(ImDrawList *dl, float x0, float x1, float y)
 	const Search *s = &S.s;
 	int c = s->open_chip;
 	const ChipDef *d;
-	float h = P(36), x = x0, cw = P(80);
+	float h = P(KEY_H), x = x0, cw = P(80);
 
 	if (c < 0)
 		return y;
@@ -938,26 +1220,21 @@ void draw_tab(ImDrawList *dl, int i, ImVec2 a, ImVec2 b, const char *t,
 	spot(SP_TAB, i, a, b);
 }
 
-void draw_status(ImDrawList *dl, float x1, float y, float h)
+/* Your online status, three keys across. Returns the y under them. */
+float draw_status(ImDrawList *dl, float x0, float x1, float y)
 {
 	static const char *const ST[3] = { "Online", "Away", "Invisible" };
-	float sw = P(84), x0 = x1 - 3 * sw;
+	float sw = (x1 - x0 - 2 * P(GAP)) / 3;
 
-	caps(dl, ImVec2(x0 - P(70), y + (h - text_h(11)) / 2), P(64), DIM,
-	     "You are");
+	caps(dl, ImVec2(x0, y), x1 - x0, DIM, "You are");
+	y += text_h(11) + P(6);
 	for (int i = 0; i < 3; ++i) {
-		ImVec2 a(x0 + sw * (float)i, y), b(a.x + sw, y + h);
-		bool on = i == S.f.status;
+		float x = x0 + (sw + P(GAP)) * (float)i;
 
-		if (on)
-			dl->AddRectFilled(a, b, WHITE);
-		else if (pressed(SP_STATUS, i))
-			dl->AddRectFilled(a, b, MOD_KEY_BG_DOWN);
-		caps(dl, ImVec2(a.x, y + (h - text_h(11)) / 2), sw,
-		     on ? BLACK : DIM, ST[i], true);
-		spot(SP_STATUS, i, a, b);
+		key(dl, SP_STATUS, i, ImVec2(x, y),
+		    ImVec2(x + sw, y + P(KEY_H)), ST[i], i == S.f.status);
 	}
-	dl->AddRect(ImVec2(x0, y), ImVec2(x1, y + h), FAINT, 0, 0, P(1));
+	return y + P(KEY_H);
 }
 
 void draw_friends_list(ImDrawList *dl, ImVec2 a, ImVec2 b)
@@ -1024,6 +1301,11 @@ void draw_friend_card(ImDrawList *dl, ImVec2 a, ImVec2 b)
 	char where[48];
 	bool grey[3];
 
+	if (f->status >= 0) {
+		y = draw_status(dl, x0, x1, y) + P(PAD);
+		dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), DIVIDER, P(1));
+		y += P(PAD);
+	}
 	if (f->sel < 0 || f->sel >= f->n)
 		return;
 	r = &f->list[f->sel];
@@ -1042,28 +1324,415 @@ void draw_friend_card(ImDrawList *dl, ImVec2 a, ImVec2 b)
 	card_keys(dl, x0, x1, y, ACTS, grey, 3);
 }
 
+int unread_tells(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < S.m.nth; ++i)
+		n += S.m.th[i].unread;
+	return n;
+}
+
 void draw_friends(ImDrawList *dl, ImVec2 a, ImVec2 b)
 {
 	float x = close_key(dl, a, b), hy = a.y + P(HEAD_H), split;
 	float tx = a.x + P(BACK_W) + P(GAP);
-	char on[16];
+	int unread = unread_tells();
+	char on[16], tells[16];
 
 	back_key(dl, a, ImVec2(a.x + P(BACK_W), hy));
 	snprintf(on, sizeof(on), "%d on", S.f.online);
-	draw_tab(dl, 0, ImVec2(tx, a.y), ImVec2(tx + P(140), hy), "Friends", on,
+	snprintf(tells, sizeof(tells), "%d", unread);
+	draw_tab(dl, 0, ImVec2(tx, a.y), ImVec2(tx + P(150), hy), "Friends", on,
 		 true);
-	draw_tab(dl, 1, ImVec2(tx + P(140), a.y), ImVec2(tx + P(250), hy),
-		 "Messages", NULL, false);
-	key(dl, SP_ADD, 0, ImVec2(x - P(70), a.y), ImVec2(x, hy), "Add", false,
+	draw_tab(dl, 1, ImVec2(tx + P(150), a.y), ImVec2(tx + P(300), hy),
+		 "Messages", unread ? tells : NULL, false);
+	key(dl, SP_ADD, 0, ImVec2(x - P(80), a.y), ImVec2(x, hy), "Add", false,
 	    S.fake[SOCIAL_FRIENDS]);
-	x -= P(70) + P(GAP) * 3;
-	if (S.f.status >= 0)
-		draw_status(dl, x, a.y + P(4), P(HEAD_H) - P(8));
 	body(dl, ImVec2(a.x, hy + P(8)), b, &split);
 	draw_friends_list(dl, ImVec2(a.x + P(1), hy + P(9)),
 			  ImVec2(split, b.y - P(1)));
 	draw_friend_card(dl, ImVec2(split + P(1), hy + P(9)),
 			 ImVec2(b.x - P(1), b.y - P(1)));
+}
+
+/* --- messages drawing ---------------------------------------------------- */
+
+/* "now", "5m", "2h": how long ago. */
+void ago(uint64_t when, char *out, size_t cap)
+{
+	uint64_t secs = (SDL_GetTicksNS() - when) / 1000000000u;
+
+	if (secs < 60)
+		snprintf(out, cap, "now");
+	else if (secs < 3600)
+		snprintf(out, cap, "%dm", (int)(secs / 60));
+	else
+		snprintf(out, cap, "%dh", (int)(secs / 3600));
+}
+
+/* A list row: a dot, a name, a line under it and a note on the right. */
+void name_row(ImDrawList *dl, int i, ImVec2 a, ImVec2 b, bool lit,
+	      ImU32 dot_col, const char *name, const char *line,
+	      const char *right)
+{
+	float cy = (a.y + b.y) / 2, tx = a.x + P(PAD) + P(18);
+	float rw = right ? text_w(true, 11, right) + P(PAD) : 0;
+	float w = b.x - tx - rw - P(PAD);
+
+	if (lit || pressed(SP_ROW, i))
+		dl->AddRectFilled(a, b, lit ? LIT : MOD_KEY_BG_DOWN);
+	if (dot_col)
+		dot(dl, ImVec2(a.x + P(PAD) + P(5), cy), dot_col);
+	if (line && line[0]) {
+		mod_text(dl, true, P(14), ImVec2(tx, cy - text_h(14) - P(1)), w,
+			 WHITE, name);
+		mod_text(dl, false, P(11), ImVec2(tx, cy + P(3)), w, DIM, line);
+	} else {
+		mod_text(dl, true, P(14), ImVec2(tx, cy - text_h(14) / 2), w,
+			 WHITE, name);
+	}
+	if (right)
+		caps(dl, ImVec2(b.x - rw, cy - text_h(11) / 2), rw, FAINT,
+		     right);
+	dl->AddLine(ImVec2(a.x, b.y - P(1)), ImVec2(b.x, b.y - P(1)), DIVIDER,
+		    P(1));
+	row_spot(i, a, b);
+}
+
+/* A scrolled list of n rows; row(i, a, b) draws one. */
+template <typename F>
+void rows(ImDrawList *dl, ImVec2 a, ImVec2 b, int n, F row)
+{
+	float y;
+
+	list_area(a, b, (float)n * P(ROW_H));
+	dl->PushClipRect(a, b, true);
+	y = a.y - S.scroll;
+	for (int k = 0; k < n; ++k, y += P(ROW_H))
+		if (y + P(ROW_H) >= a.y && y <= b.y)
+			row(k, ImVec2(a.x, y), ImVec2(b.x, y + P(ROW_H)));
+	dl->PopClipRect();
+	scrollbar(dl);
+}
+
+/* Keys across the pane's foot. first_main: the first is wider and lit. */
+void pane_keys(ImDrawList *dl, ImVec2 a, ImVec2 b, const int *acts, int n,
+	       bool first_main)
+{
+	float x0 = a.x + P(PAD), x1 = b.x - P(PAD), y = b.y - P(PAD) - P(KEY_H);
+	float w = x1 - x0 - (float)(n - 1) * P(GAP), first, rest;
+
+	first = first_main && n > 1 ? w * 0.34f : w / (float)n;
+	rest = n > 1 ? (w - first) / (float)(n - 1) : 0;
+	for (int i = 0; i < n; ++i) {
+		float kw = i ? rest : first;
+
+		key(dl, SP_ACT, acts[i], ImVec2(x0, y),
+		    ImVec2(x0 + kw, y + P(KEY_H)), M_NAMES[acts[i]],
+		    first_main && !i, S.fake[SOCIAL_MESSAGES]);
+		x0 += kw + P(GAP);
+	}
+}
+
+void draw_threads(ImDrawList *dl, ImVec2 a, ImVec2 b)
+{
+	Messages *m = &S.m;
+
+	rows(dl, a, b, m->nth, [&](int k, ImVec2 ra, ImVec2 rb) {
+		int i = m->order[k];
+		const Thread *t = &m->th[i];
+		const TellLine *l = t->count ? tell_at(t, 0) : NULL;
+		char when[8];
+
+		ago(t->last, when, sizeof(when));
+		name_row(dl, i, ra, rb, i == m->sel, t->unread ? BLUE : OFF,
+			 t->name, l ? l->text : "", when);
+	});
+}
+
+/* The thread's tells as bubbles, newest at the bottom. */
+void draw_bubbles(ImDrawList *dl, const Thread *t, ImVec2 a, ImVec2 b)
+{
+	ImFont *f = mod_font(0);
+	float size = P(13), wrap = (b.x - a.x) * 0.78f - P(16), y = b.y;
+
+	dl->PushClipRect(a, b, true);
+	for (int n = 0; n < t->count && y > a.y; ++n) {
+		const TellLine *l = tell_at(t, n);
+		ImVec2 ts = f->CalcTextSizeA(size, FLT_MAX, wrap, l->text);
+		float bw = ts.x + P(16), bh = ts.y + P(10);
+		float x = l->out ? b.x - bw : a.x;
+
+		y -= bh;
+		dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + bh),
+				  l->out ? IM_COL32(52, 58, 72, 255) : LIT,
+				  P(6));
+		dl->AddText(f, size, ImVec2(x + P(8), y + P(5)), INK, l->text,
+			    NULL, wrap);
+		y -= P(GAP);
+	}
+	dl->PopClipRect();
+}
+
+void draw_thread(ImDrawList *dl, ImVec2 a, ImVec2 b)
+{
+	static const int ACTS[4] = { M_REPLY, M_SEARCH, M_INVITE, M_BLACKLIST };
+	const Messages *m = &S.m;
+	const Thread *t;
+	float x0 = a.x + P(PAD), x1 = b.x - P(PAD), y = a.y + P(PAD);
+
+	if (m->sel < 0 || m->sel >= m->nth)
+		return;
+	t = &m->th[m->sel];
+	mod_text(dl, true, P(18), ImVec2(x0, y), x1 - x0, WHITE, t->name);
+	y += text_h(18) + P(10);
+	draw_bubbles(dl, t, ImVec2(x0, y),
+		     ImVec2(x1, b.y - P(PAD) - P(KEY_H) - P(10)));
+	pane_keys(dl, a, b, ACTS, 4, true);
+}
+
+void draw_mail(ImDrawList *dl, ImVec2 a, ImVec2 b, ImVec2 pa, ImVec2 pb)
+{
+	static const int ACTS[1] = { M_VIEW };
+	Messages *m = &S.m;
+	int idx[200], n = mail_rows(idx, (int)SDL_arraysize(idx));
+	float x0 = pa.x + P(PAD), y = pa.y + P(PAD);
+
+	if (m->mail_sel >= n)
+		m->mail_sel = -1;
+	rows(dl, a, b, n, [&](int k, ImVec2 ra, ImVec2 rb) {
+		const mod_friend *r = &S.f.list[idx[k]];
+		char where[48];
+
+		friend_where(r, where, sizeof(where));
+		name_row(dl, k, ra, rb, k == m->mail_sel,
+			 friend_colour(r->state), r->handle, where, NULL);
+	});
+	/* no friend picked: all of your messages */
+	mod_text(dl, true, P(18), ImVec2(x0, y), pb.x - x0 - P(PAD), WHITE,
+		 m->mail_sel >= 0 ? S.f.list[idx[m->mail_sel]].handle :
+				    "PlayOnline");
+	pane_keys(dl, pa, pb, ACTS, 1, false);
+}
+
+void draw_ls(ImDrawList *dl, ImVec2 a, ImVec2 b, ImVec2 pa, ImVec2 pb)
+{
+	static const int ACTS[1] = { M_DISPLAY };
+	Messages *m = &S.m;
+	float x0 = pa.x + P(PAD), x1 = pb.x - P(PAD), y = pa.y + P(PAD);
+
+	rows(dl, a, b, 2, [&](int k, ImVec2 ra, ImVec2 rb) {
+		name_row(dl, k, ra, rb, k == m->ls_sel, 0, LS_NAMES[k], NULL,
+			 NULL);
+	});
+	mod_text(dl, true, P(18), ImVec2(x0, y), x1 - x0, WHITE,
+		 LS_NAMES[m->ls_sel]);
+	y += text_h(18) + P(8);
+	/* the /lsmes command's help, "nothing" */
+	mod_text(dl, false, P(12), ImVec2(x0, y), x1 - x0, DIM,
+		 "Display current set message.");
+	pane_keys(dl, pa, pb, ACTS, 1, false);
+}
+
+void draw_ask(ImDrawList *dl, ImVec2 a, ImVec2 b, const char *q)
+{
+	float x0 = a.x + P(PAD), x1 = b.x - P(PAD);
+	float y = b.y - P(PAD) - P(KEY_H), kw = (x1 - x0 - P(GAP)) / 2;
+
+	mod_text(dl, false, P(14), ImVec2(x0, y - text_h(14) - P(10)), x1 - x0,
+		 WHITE, q);
+	key(dl, SP_YES, 0, ImVec2(x0, y), ImVec2(x0 + kw, y + P(KEY_H)), "Yes",
+	    true);
+	key(dl, SP_NO, 0, ImVec2(x1 - kw, y), ImVec2(x1, y + P(KEY_H)), "No");
+}
+
+void draw_blocked(ImDrawList *dl, ImVec2 a, ImVec2 b, ImVec2 pa, ImVec2 pb)
+{
+	static const char *const VIEWS[2] = { "Blacklist", "Mute List" };
+	static const int BL_ACTS[2] = { M_DELETE, M_ADD },
+			 MU_ACTS[1] = { M_DELETE };
+	Messages *m = &S.m;
+	float x0 = pa.x + P(PAD), x1 = pb.x - P(PAD), y = pa.y + P(PAD);
+	float vw = (b.x - a.x - 2 * P(PAD) - P(GAP)) / 2, vy = a.y + P(8);
+	const char *name = NULL;
+	int n = m->view ? m->nmuted : m->nblack;
+
+	for (int v = 0; v < 2; ++v) {
+		float vx = a.x + P(PAD) + (vw + P(GAP)) * (float)v;
+
+		key(dl, SP_VIEW, v, ImVec2(vx, vy),
+		    ImVec2(vx + vw, vy + P(KEY_H)), VIEWS[v], v == m->view);
+	}
+	vy += P(KEY_H) + P(8);
+	dl->AddLine(ImVec2(a.x, vy), ImVec2(b.x, vy), DIVIDER, P(1));
+	rows(dl, ImVec2(a.x, vy), b, n, [&](int k, ImVec2 ra, ImVec2 rb) {
+		const char *t = m->view ? m->muted[k].name : m->black[k].name;
+
+		name_row(dl, k, ra, rb, k == (m->view ? m->msel : m->bsel), 0,
+			 t, NULL, NULL);
+	});
+	if (m->view == 0 && m->bsel >= 0 && m->bsel < m->nblack)
+		name = m->black[m->bsel].name;
+	if (m->view == 1 && m->msel >= 0 && m->msel < m->nmuted)
+		name = m->muted[m->msel].name;
+	mod_text(dl, true, P(18), ImVec2(x0, y), x1 - x0, WHITE,
+		 name ? name : VIEWS[m->view]);
+	y += text_h(18) + P(8);
+	if (m->view == 1 && m->ask && name) {
+		draw_ask(dl, pa, pb, "Remove from the Mute list?");
+		return;
+	}
+	/* the game's help for its rows and commands */
+	if (name)
+		mod_text(dl, false, P(12), ImVec2(x0, y), x1 - x0, DIM,
+			 m->view ? "Remove from the Mute list." :
+				   "Delete from blacklist.");
+	else if (m->view == 0)
+		mod_text(dl, false, P(12), ImVec2(x0, y), x1 - x0, DIM,
+			 "Add a PC to your blacklist.");
+	if (m->view == 0)
+		pane_keys(dl, pa, pb, name ? BL_ACTS : BL_ACTS + 1,
+			  name ? 2 : 1, false);
+	else if (name)
+		pane_keys(dl, pa, pb, MU_ACTS, 1, false);
+}
+
+void draw_messages(ImDrawList *dl, ImVec2 a, ImVec2 b)
+{
+	Messages *m = &S.m;
+	float x = close_key(dl, a, b), hy = a.y + P(HEAD_H), split;
+	float tx = a.x + P(BACK_W) + P(GAP);
+	float tw = SDL_min((x - tx) / MT_COUNT, P(160));
+	int unread = unread_tells();
+	char tells[16];
+
+	back_key(dl, a, ImVec2(a.x + P(BACK_W), hy));
+	snprintf(tells, sizeof(tells), "%d", unread);
+	for (int t = 0; t < MT_COUNT; ++t)
+		draw_tab(dl, t, ImVec2(tx + tw * (float)t, a.y),
+			 ImVec2(tx + tw * (float)(t + 1), hy), MT_NAMES[t],
+			 t == MT_TELLS && unread ? tells : NULL, t == m->tab);
+	body(dl, ImVec2(a.x, hy + P(8)), b, &split);
+	ImVec2 la(a.x + P(1), hy + P(9)), lb(split, b.y - P(1));
+	ImVec2 pa(split + P(1), hy + P(9)), pb(b.x - P(1), b.y - P(1));
+
+	switch (m->tab) {
+	case MT_TELLS:
+		draw_threads(dl, la, lb);
+		draw_thread(dl, pa, pb);
+		break;
+	case MT_MAIL:
+		draw_mail(dl, la, lb, pa, pb);
+		break;
+	case MT_LS:
+		draw_ls(dl, la, lb, pa, pb);
+		break;
+	default:
+		draw_blocked(dl, la, lb, pa, pb);
+		break;
+	}
+}
+
+/* --- moving between screens --------------------------------------------- */
+
+void blocked_view(int v)
+{
+	Messages *m = &S.m;
+
+	if (v == m->view)
+		return;
+	m->view = v;
+	m->ask = false;
+	S.scroll = 0;
+	if (v == 1)
+		load_muted();
+	else
+		unhide_results();
+}
+
+void open_tab(int t)
+{
+	Messages *m = &S.m;
+
+	if (t == m->tab)
+		return;
+	if (m->tab == MT_BLOCKED)
+		unhide_results();
+	m->tab = t;
+	m->ask = false;
+	S.scroll = 0;
+	if (t == MT_BLOCKED && m->view == 1)
+		load_muted();
+}
+
+/* Sets a screen up; leave() undoes it. */
+void enter(int screen)
+{
+	S.screen = screen;
+	S.scroll = 0;
+	S.held = -1;
+	S.dragging = false;
+	S.fake[SOCIAL_SEARCH] = env_on("XI_MODS_FAKE_SEARCH");
+	S.fake[SOCIAL_FRIENDS] = env_on("XI_MODS_FAKE_FRIENDS");
+	S.fake[SOCIAL_MESSAGES] = env_on("XI_MODS_FAKE_MESSAGES");
+	if (screen == SOCIAL_SEARCH) {
+		S.s.open_chip = -1;
+		mods_search_hide(1);
+		if (S.fake[SOCIAL_SEARCH] && !S.s.nrows)
+			fake_results();
+	} else if (screen == SOCIAL_FRIENDS) {
+		S.f.sel = -1;
+		if (S.fake[SOCIAL_FRIENDS])
+			fake_friends();
+		friends_frame();
+		if (S.f.n)
+			S.f.sel = S.f.order[0];
+	} else if (screen == SOCIAL_MESSAGES) {
+		S.m.ask = false;
+		if (S.fake[SOCIAL_MESSAGES])
+			fake_messages();
+		else
+			friends_frame();
+		order_threads();
+		if (S.m.tab == MT_BLOCKED && S.m.view == 1)
+			load_muted();
+	}
+}
+
+void leave(void)
+{
+	if (S.screen == SOCIAL_SEARCH) {
+		/* the results window takes keys while hidden */
+		mods_search_close();
+		mods_search_hide(0);
+		S.s.typing = false;
+		S.s.pending = 0;
+	} else if (S.screen == SOCIAL_MESSAGES) {
+		unhide_results();
+	}
+	S.held = -1;
+}
+
+/* Another screen, with its Back coming here. tab: Messages' tab, or -1. */
+void go_to(int screen, int tab)
+{
+	if (S.depth < (int)SDL_arraysize(S.back))
+		S.back[S.depth++] = S.screen;
+	leave();
+	if (screen == SOCIAL_MESSAGES && tab >= 0)
+		S.m.tab = tab;
+	enter(screen);
+}
+
+/* Back inside this file: false when the hub's Back is next. */
+bool go_back(void)
+{
+	if (!S.depth)
+		return false;
+	leave();
+	enter(S.back[--S.depth]);
+	return true;
 }
 
 /* --- taps ---------------------------------------------------------------- */
@@ -1209,9 +1878,8 @@ int friends_tap(const Spot *p)
 
 	switch (p->kind) {
 	case SP_TAB:
-		if (p->i == 1 && !fake)
-			return mods_friend_messages(NULL) ? SOCIAL_CLOSE :
-							    SOCIAL_STAY;
+		if (p->i == 1)
+			go_to(SOCIAL_MESSAGES, MT_MAIL);
 		break;
 	case SP_STATUS:
 		if (fake)
@@ -1247,6 +1915,122 @@ int friends_tap(const Spot *p)
 	return SOCIAL_STAY;
 }
 
+int tell_act(int act)
+{
+	const Messages *m = &S.m;
+	const char *name;
+	char line[64];
+
+	if (m->sel < 0 || m->sel >= m->nth || S.fake[SOCIAL_MESSAGES])
+		return SOCIAL_STAY;
+	name = m->th[m->sel].name;
+	switch (act) {
+	case M_REPLY:
+		snprintf(line, sizeof(line), "/tell %s ", name);
+		return mods_chat_open(line) ? SOCIAL_CLOSE : SOCIAL_STAY;
+	case M_SEARCH:
+		snprintf(S.s.name, sizeof(S.s.name), "%s", name);
+		go_to(SOCIAL_SEARCH, -1);
+		run_search();
+		return SOCIAL_STAY;
+	case M_INVITE:
+		snprintf(line, sizeof(line), "/pcmd add %s", name);
+		xi_chat_queue(1, line);
+		return SOCIAL_STAY;
+	case M_BLACKLIST:
+		/* the game may ask first: let its window show */
+		snprintf(line, sizeof(line), "/blacklist add %s", name);
+		xi_chat_queue(1, line);
+		return SOCIAL_CLOSE;
+	default:
+		return SOCIAL_STAY;
+	}
+}
+
+int blocked_act(int act)
+{
+	Messages *m = &S.m;
+	char line[64];
+
+	if (S.fake[SOCIAL_MESSAGES])
+		return SOCIAL_STAY;
+	if (act == M_ADD && m->view == 0)
+		return mods_chat_open("/blacklist add ") ? SOCIAL_CLOSE :
+							   SOCIAL_STAY;
+	if (act != M_DELETE)
+		return SOCIAL_STAY;
+	if (m->view == 0 && m->bsel >= 0 && m->bsel < m->nblack) {
+		snprintf(line, sizeof(line), "/blacklist delete %s",
+			 m->black[m->bsel].name);
+		xi_chat_queue(1, line);
+		return SOCIAL_CLOSE;
+	}
+	if (m->view == 1 && m->msel >= 0 && m->msel < m->nmuted)
+		m->ask = true;
+	return SOCIAL_STAY;
+}
+
+int messages_tap(const Spot *p)
+{
+	Messages *m = &S.m;
+	int idx[200], n;
+	char line[16];
+
+	switch (p->kind) {
+	case SP_TAB:
+		if (p->i >= 0 && p->i < MT_COUNT)
+			open_tab(p->i);
+		break;
+	case SP_VIEW:
+		blocked_view(p->i);
+		break;
+	case SP_ROW:
+		m->ask = false;
+		if (m->tab == MT_TELLS && p->i >= 0 && p->i < m->nth)
+			m->sel = p->i;
+		else if (m->tab == MT_MAIL)
+			m->mail_sel = p->i;
+		else if (m->tab == MT_LS && p->i >= 0 && p->i < 2)
+			m->ls_sel = p->i;
+		else if (m->tab == MT_BLOCKED && m->view == 0)
+			m->bsel = p->i;
+		else if (m->tab == MT_BLOCKED)
+			m->msel = p->i;
+		break;
+	case SP_YES:
+		if (m->ask && m->msel >= 0 && m->msel < m->nmuted &&
+		    mods_assist(m->muted[m->msel].name, MOD_ASSIST_UNMUTE))
+			load_muted();
+		m->ask = false;
+		break;
+	case SP_NO:
+		m->ask = false;
+		break;
+	case SP_ACT:
+		if (m->tab == MT_TELLS)
+			return tell_act(p->i);
+		if (m->tab == MT_BLOCKED)
+			return blocked_act(p->i);
+		if (S.fake[SOCIAL_MESSAGES])
+			break;
+		if (m->tab == MT_LS) {
+			snprintf(line, sizeof(line), "%s", LS_CMDS[m->ls_sel]);
+			xi_chat_queue(1, line);
+			return SOCIAL_CLOSE;
+		}
+		n = mail_rows(idx, (int)SDL_arraysize(idx));
+		return mods_friend_messages(
+			       m->mail_sel >= 0 && m->mail_sel < n ?
+				       &S.f.list[idx[m->mail_sel]] :
+				       NULL) ?
+			       SOCIAL_CLOSE :
+			       SOCIAL_STAY;
+	default:
+		break;
+	}
+	return SOCIAL_STAY;
+}
+
 const Spot *spot_at(float x, float y)
 {
 	for (int i = S.nspots - 1; i >= 0; --i) {
@@ -1272,43 +2056,21 @@ bool social_ready(int screen)
 		return mods_search_ready() || env_on("XI_MODS_FAKE_SEARCH");
 	if (screen == SOCIAL_FRIENDS)
 		return mods_friends_ready() || env_on("XI_MODS_FAKE_FRIENDS");
-	return false;
+	/* tells need nothing of the build */
+	return screen == SOCIAL_MESSAGES;
 }
 
 void social_open(int screen)
 {
-	S.screen = screen;
-	S.scroll = 0;
-	S.held = -1;
-	S.dragging = false;
-	S.fake[SOCIAL_SEARCH] = env_on("XI_MODS_FAKE_SEARCH");
-	S.fake[SOCIAL_FRIENDS] = env_on("XI_MODS_FAKE_FRIENDS");
-	if (screen == SOCIAL_SEARCH) {
-		S.s.open_chip = -1;
-		mods_search_hide(1);
-		if (S.fake[SOCIAL_SEARCH] && !S.s.nrows)
-			fake_results();
-	} else if (screen == SOCIAL_FRIENDS) {
-		S.f.sel = -1;
-		if (S.fake[SOCIAL_FRIENDS])
-			fake_friends();
-		friends_frame();
-		if (S.f.n)
-			S.f.sel = S.f.order[0];
-	}
+	S.depth = 0;
+	enter(screen);
 }
 
 void social_close(void)
 {
-	if (S.screen == SOCIAL_SEARCH) {
-		/* the results window takes keys while hidden */
-		mods_search_close();
-		mods_search_hide(0);
-		S.s.typing = false;
-		S.s.pending = 0;
-	}
+	leave();
 	S.screen = -1;
-	S.held = -1;
+	S.depth = 0;
 }
 
 void social_frame(void)
@@ -1317,6 +2079,51 @@ void social_frame(void)
 		search_frame();
 	else if (S.screen == SOCIAL_FRIENDS)
 		friends_frame();
+	else if (S.screen == SOCIAL_MESSAGES)
+		messages_frame();
+}
+
+/* "Name>> text" to you, ">>Name : text" from you. */
+void social_chat(int mode, const char *text)
+{
+	char line[320], name[17];
+	const char *e, *msg;
+	size_t n;
+
+	if (mode != 4 && mode != 12)
+		return;
+	res_utf8(text, (size_t)-1, line, sizeof(line), 0);
+	if (mode == 4) {
+		if (strncmp(line, ">>", 2) || !(e = strstr(line, " : ")))
+			return;
+		n = (size_t)(e - line - 2);
+		msg = e + 3;
+		e = line + 2;
+	} else {
+		if (!(msg = strstr(line, ">>")))
+			return;
+		n = (size_t)(msg - line);
+		e = line;
+		msg += 2;
+	}
+	n = SDL_min(n, sizeof(name) - 1);
+	memcpy(name, e, n);
+	name[n] = 0;
+	while (n && name[n - 1] == ' ')
+		name[--n] = 0;
+	while (*msg == ' ')
+		++msg;
+	if (is_name(name))
+		add_tell(name, mode == 4, msg);
+}
+
+void social_open_tells(const char *name)
+{
+	int i = find_thread(name);
+
+	S.m.tab = MT_TELLS;
+	if (i >= 0)
+		S.m.sel = i;
 }
 
 void social_draw(ImDrawList *dl, ImVec2 a, ImVec2 b, float pt)
@@ -1328,6 +2135,8 @@ void social_draw(ImDrawList *dl, ImVec2 a, ImVec2 b, float pt)
 		draw_search(dl, a, b);
 	else if (S.screen == SOCIAL_FRIENDS)
 		draw_friends(dl, a, b);
+	else if (S.screen == SOCIAL_MESSAGES)
+		draw_messages(dl, a, b);
 }
 
 int social_pointer(int id, int phase, float x, float y)
@@ -1369,10 +2178,14 @@ int social_pointer(int id, int phase, float x, float y)
 	if (!over || over->kind != p.kind || over->i != p.i)
 		return SOCIAL_STAY;
 	if (p.kind == SP_BACK)
-		return SOCIAL_BACK;
+		return go_back() ? SOCIAL_STAY : SOCIAL_BACK;
 	if (p.kind == SP_CLOSE)
 		return SOCIAL_CLOSE;
-	return S.screen == SOCIAL_SEARCH ? search_tap(&p) : friends_tap(&p);
+	if (S.screen == SOCIAL_SEARCH)
+		return search_tap(&p);
+	if (S.screen == SOCIAL_FRIENDS)
+		return friends_tap(&p);
+	return messages_tap(&p);
 }
 
 int social_escape(void)
@@ -1381,5 +2194,9 @@ int social_escape(void)
 		S.s.open_chip = -1;
 		return 1;
 	}
-	return 0;
+	if (S.screen == SOCIAL_MESSAGES && S.m.ask) {
+		S.m.ask = false;
+		return 1;
+	}
+	return go_back();
 }

@@ -78,6 +78,11 @@
 #define FRIENDS 1
 #endif
 
+#if defined(FFXI_MODS_INVITE_HOLDER) && defined(FFXI_MODS_INVITE_INPUT) && \
+	defined(FFXI_MODS_MENU_IS_OPEN)
+#define INVITE 1
+#endif
+
 #if FFXI_MODERN && defined(FFXI_MODS_TGT_PICK_COLOR) && \
 	defined(FFXI_WRAP_MENU_WINDOW_DRAW) && defined(FFXI_MENU_WINDOW_TICK)
 #define TARGET_ARROWS 1
@@ -204,8 +209,8 @@ static void wrap_macro_update(Guest *g)
 }
 #endif
 
-/* entries of hide_test()'s list, and the search results after it */
-enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8 };
+/* entries of hide_test()'s list, then the ones hidden by other rules */
+enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8, WIN_INVITE = 9 };
 
 static int g_search_hide;
 
@@ -229,9 +234,18 @@ static int hidden_window(const char *name)
 	for (unsigned int i = 0; i < WIN_RESULTS; ++i)
 		if (mods_blocks(wins[i].block) && !strcmp(name, wins[i].name))
 			return (int)i;
-	/* the Search screen draws the results in their place */
-	if (g_search_hide && !strcmp(name, "scresult"))
+	/*
+	 * The Search screen draws the results in their place. Opening them
+	 * also shows the help line at the top (2026-12-03 0x1020d6a0).
+	 */
+	if (g_search_hide &&
+	    (!strcmp(name, "scresult") || !strcmp(name, "helpwind")))
 		return WIN_RESULTS;
+#if defined(INVITE)
+	/* the party mod asks in its own card; this window still takes keys */
+	if (mods_blocks(MOD_BLOCK_PARTY_LIST) && !strcmp(name, "prtyjoin"))
+		return WIN_INVITE;
+#endif
 	return -1;
 }
 
@@ -1452,6 +1466,179 @@ int mods_take_friends(void)
 	g_friends_open = 0;
 	return r;
 #else
+	return 0;
+#endif
+}
+
+/* --- messaging ----------------------------------------------------------- */
+
+int mods_game_string(int cat, int idx, char *out, int cap)
+{
+#if defined(FFXI_MODS_GET_STRING)
+	uint32_t args[2] = { (uint32_t)cat, (uint32_t)idx }, s;
+	int n = 0;
+
+	if (cap <= 0)
+		return 0;
+	s = guest_call(FFXI_MODS_GET_STRING, 2, args);
+	for (; s && n + 1 < cap && xi_mapped(s + (uint32_t)n, 1); ++n) {
+		out[n] = (char)rd8(s + (uint32_t)n);
+		if (!out[n])
+			break;
+	}
+	out[n] = 0;
+	return n > 0;
+#else
+	(void)cat;
+	(void)idx;
+	if (cap > 0)
+		out[0] = 0;
+	return 0;
+#endif
+}
+
+#if defined(INVITE)
+/* prtyjoin's handler keeps the inviter's name (2026-12-03 0x10205160) */
+enum { INVITE_NAME = 0x14 };
+
+static uint32_t invite_handler(void)
+{
+	static uint32_t name;
+	uint32_t h = rd32(FFXI_MODS_INVITE_HOLDER);
+
+	if (!name)
+		name = gheap_strdup("menu    prtyjoin");
+	if (!h || !name ||
+	    !(guest_thiscall(FFXI_MODS_MENU_IS_OPEN, 0, 1, &name) & 0xff))
+		return 0;
+	return h;
+}
+#endif
+
+int mods_party_invite(char *name, int name_cap, char *text, int text_cap)
+{
+#if defined(INVITE)
+	uint32_t h = invite_handler();
+	int idx = 1;
+
+	name[0] = 0;
+	text[0] = 0;
+	if (!h || name_cap < 17)
+		return 0;
+	for (int c = 0; c < 16; ++c)
+		name[c] = (char)rd8(h + INVITE_NAME + (uint32_t)c);
+	name[16] = 0;
+#if defined(FFXI_MODS_INVITE_KIND)
+	/* the window's line picks one of two strings (0x10207a60) */
+	idx = rd8(FFXI_MODS_INVITE_KIND) ? 0 : 1;
+#endif
+	mods_game_string(0xa, idx, text, text_cap);
+	return 1;
+#else
+	(void)name_cap;
+	(void)text_cap;
+	name[0] = 0;
+	text[0] = 0;
+	return 0;
+#endif
+}
+
+/* Row 1 accepts, row 2 declines; either closes the window. */
+int mods_party_invite_answer(int yes)
+{
+#if defined(INVITE)
+	uint32_t h = invite_handler(), args[2] = { 5, yes ? 1u : 2u };
+
+	if (!h)
+		return 0;
+	guest_thiscall(FFXI_MODS_INVITE_INPUT, h, 2, args);
+	return 1;
+#else
+	(void)yes;
+	return 0;
+#endif
+}
+
+/*
+ * The blacklist, in zone_info (2026-12-03 0x100e0d60, 0x100e0de0): a
+ * state byte (1 loaded), then a chain of 0x1c-byte entries from a head
+ * index. An entry holds the next index and, after an id, the name.
+ */
+enum {
+	BL_STATE = 0x1a698,
+	BL_HEAD = 0x1a6a0,
+	BL_ENTRIES = 0x1a6a4,
+	BE_SIZE = 0x1c,
+	BE_NEXT = 0x0,
+	BE_USED = 0x4, /* 0xffff: none */
+	BE_NAME = 0xc,
+	BL_MAX = 300, /* the game's window has this many rows */
+};
+
+int mods_blacklist(struct mod_name *out, int cap)
+{
+#if defined(FFXI_MODS_ZONE_INFO)
+	uint32_t z = rd32(FFXI_MODS_ZONE_INFO), e;
+	uint16_t idx;
+	int n = 0, st;
+
+	if (!z || !xi_mapped(z + BL_STATE, BL_ENTRIES - BL_STATE))
+		return -1;
+	st = rd8(z + BL_STATE);
+	if (st != 1 && st != 2) {
+#if defined(FFXI_MODS_BLACKLIST_LOAD)
+		/* it asks once a minute at most */
+		guest_call(FFXI_MODS_BLACKLIST_LOAD, 0, NULL);
+#endif
+		return -1;
+	}
+	idx = rd16(z + BL_HEAD);
+	for (int k = 0; idx != 0xffff && k < BL_MAX && n < cap; ++k) {
+		e = z + BL_ENTRIES + (uint32_t)idx * BE_SIZE;
+		if (!xi_mapped(e, BE_SIZE) || rd16(e + BE_USED) == 0xffff)
+			break;
+		for (int c = 0; c < 16; ++c)
+			out[n].name[c] = (char)rd8(e + BE_NAME + (uint32_t)c);
+		out[n].name[16] = 0;
+		if (out[n].name[0])
+			++n;
+		idx = rd16(e + BE_NEXT);
+	}
+	return n;
+#else
+	(void)out;
+	(void)cap;
+	return -1;
+#endif
+}
+
+/*
+ * Warn, Thumbs Up, Mute and Unmute send a name with the action. The game
+ * passes " " as the note (2026-12-03 0x1013a440, 0x1020e470).
+ */
+int mods_assist(const char *name, int act)
+{
+#if defined(FFXI_MODS_ASSIST_ACT)
+	static uint32_t note;
+	uint32_t args[4], s;
+
+	if (act < MOD_ASSIST_THUMBS_UP || act > MOD_ASSIST_UNMUTE || !name[0])
+		return 0;
+	if (!note)
+		note = gheap_strdup(" ");
+	s = gheap_strdup(name);
+	if (!note || !s)
+		return 0;
+	args[0] = s;
+	args[1] = (uint32_t)act;
+	args[2] = 0;
+	args[3] = note;
+	s = guest_call(FFXI_MODS_ASSIST_ACT, 4, args) & 0xff;
+	gheap_free(args[0]);
+	return (int)s;
+#else
+	(void)name;
+	(void)act;
 	return 0;
 #endif
 }

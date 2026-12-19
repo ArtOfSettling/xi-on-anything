@@ -13,10 +13,16 @@
  * card with reply phrases, so a reply needs no keyboard. The Aa key opens
  * the game's own input line, started with the channel's command.
  *
+ * Holding a line in Full opens the game's menu for its sender: Tell,
+ * Request, Copy to Clipboard, Search and Target, and on Assist channel
+ * lines Warn Player, Thumbs Up and Mute Player, which ask first.
+ *
  * Lines come from the game's chat_add (host/addons/hooks.c), in game text.
+ * XI_MODS_FAKE_CHAT=1 adds a sample line of each kind the menu reads.
  */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
@@ -148,16 +154,59 @@ enum {
 	PEEK_LINES = 3,
 };
 
-const float PEEK_NS = 10e9f, TELL_NS = 15e9f;
+const float PEEK_NS = 10e9f, TELL_NS = 15e9f, HOLD_NS = 0.5e9f;
 
 /* in points */
 const float MARGIN = 12, PEEK_W = 360, PEEK_BOTTOM = 196, FONT = 15, TAB_H = 36,
-	    BAR_H = 44, KEY_W = 44, CHIP_GAP = 6, SWIPE = 24;
+	    BAR_H = 44, KEY_W = 44, CHIP_GAP = 6, SWIPE = 24, MENU_W = 240,
+	    MENU_ROW = 44, STILL = 10;
 
 struct Line {
 	Chan chan;
+	int mode;
+	uint32_t seq;
 	uint64_t when;
 	char text[LINE_MAX];
+};
+
+/* The line menu's rows: the game's charlnk menu, without Cancel Request. */
+enum LineAct {
+	LA_TELL,
+	LA_REQUEST,
+	LA_COPY,
+	LA_SEARCH,
+	LA_TARGET,
+	LA_WARN, /* these three only on Assist channel lines */
+	LA_THUMBS,
+	LA_MUTE,
+	LA_COUNT,
+};
+
+const char *const LA_NAME[LA_COUNT] = {
+	"Tell",	  "Request",	 "Copy to Clipboard", "Search",
+	"Target", "Warn Player", "Thumbs Up",	      "Mute Player",
+};
+
+/* Their questions, from the game's help strings 1047-1049. */
+const char *const LA_ASK[LA_COUNT] = {
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	"Issue a warning?",
+	"Give a thumbs up?",
+	"Add to the Mute list?",
+};
+
+const int LA_ASSIST[LA_COUNT] = {
+	0, 0, 0, 0, 0, MOD_ASSIST_WARN, MOD_ASSIST_THUMBS_UP, MOD_ASSIST_MUTE,
+};
+
+/* A line the log shows, for finding the one held. */
+struct Shown {
+	uint32_t seq;
+	float y0, y1;
 };
 
 /* A spot to press, in the addons' pixels. */
@@ -172,6 +221,9 @@ enum Kind {
 	K_HIDDEN,
 	K_LOG,
 	K_SHEET,
+	K_MENU, /* the line menu's row i */
+	K_ASK_YES,
+	K_ASK_NO,
 };
 
 struct Spot {
@@ -183,6 +235,7 @@ struct Spot {
 struct St {
 	Line lines[NLINES];
 	int head = 0, count = 0; /* a ring: head is the next to write */
+	uint32_t seq = 0;
 	int unread[T_COUNT] = {};
 	State state = PEEK;
 	bool sheet = false; /* Full holds the shared sheet */
@@ -201,7 +254,20 @@ struct St {
 	float x0 = 0, y0 = 0;
 	float pt = 1;
 	ImVec2 log_a, log_b;
+	/* a hold on the log: when it went down, and whether it moved */
+	uint64_t down_ns = 0;
+	bool moved = false;
+	Shown shown[64];
+	int nshown = 0;
+	/* the line menu: its sender, line and place; ask: the row asking */
+	bool menu = false, assist = false;
+	int ask = -1;
+	uint32_t menu_seq = 0;
+	char name[17] = "";
+	char menu_text[LINE_MAX] = "";
+	float menu_x = 0, menu_y = 0; /* where the line was held */
 	char cfg[1100] = "";
+	bool fake = false; /* XI_MODS_FAKE_CHAT: sample lines still to add */
 } S;
 
 /* --- lines --------------------------------------------------------------- */
@@ -235,6 +301,8 @@ void chat(int mode, const char *text)
 	if (!l->text[0])
 		return;
 	l->chan = c;
+	l->mode = mode;
+	l->seq = ++S.seq;
 	l->when = SDL_GetTicksNS();
 	S.head = (S.head + 1) % NLINES;
 	if (S.count < NLINES)
@@ -256,6 +324,134 @@ void chat(int mode, const char *text)
 const Line *line_at(int n)
 {
 	return &S.lines[((S.head - 1 - n) % NLINES + NLINES) % NLINES];
+}
+
+/* The held line, by the number it came in with. */
+const Line *line_by_seq(uint32_t seq)
+{
+	for (int n = 0; n < S.count; ++n)
+		if (line_at(n)->seq == seq)
+			return line_at(n);
+	return NULL;
+}
+
+bool assist_mode(int mode)
+{
+	return mode >= 219 && mode <= 222;
+}
+
+/* The text between open and close, from the first open. */
+void between(const char *t, char open, char close, char *out, size_t cap)
+{
+	const char *a = strchr(t, open), *b = a ? strchr(a + 1, close) : NULL;
+	size_t n;
+
+	out[0] = 0;
+	if (!b)
+		return;
+	n = SDL_min((size_t)(b - a - 1), cap - 1);
+	memcpy(out, a + 1, n);
+	out[n] = 0;
+}
+
+/* The text before stop, after any marks in front of the name. */
+void before(const char *t, const char *stop, char *out, size_t cap)
+{
+	const char *e = strstr(t, stop);
+	size_t n;
+
+	out[0] = 0;
+	while (*t && !SDL_isalpha((unsigned char)*t))
+		++t;
+	if (!e || e < t)
+		return;
+	n = SDL_min((size_t)(e - t), cap - 1);
+	memcpy(out, t, n);
+	out[n] = 0;
+}
+
+/*
+ * Who sent a line, from the game's line formats (2026-12-03 0x10078350
+ * and on): "Name : text", "Name>> text", ">>Name : text" (a tell you
+ * sent), "(Name) text", "<Name> text", "{Name} text", "Name(J) : text".
+ * Empty when it is not a player's line.
+ */
+void line_name(const Line *l, char *out, size_t cap)
+{
+	const char *t = l->text;
+	size_t n;
+
+	out[0] = 0;
+	if (assist_mode(l->mode))
+		before(t, "(", out, cap);
+	else if (l->chan == CH_TELL && !strncmp(t, ">>", 2))
+		before(t + 2, " :", out, cap);
+	else if (l->chan == CH_TELL)
+		tell_name(t, out, cap);
+	else if (l->chan == CH_PARTY)
+		between(t, '(', ')', out, cap);
+	else if (l->chan == CH_LS1 || l->chan == CH_LS2)
+		between(t, '<', '>', out, cap);
+	else if (l->chan == CH_UNITY)
+		between(t, '{', '}', out, cap);
+	else if (l->chan == CH_SAY || l->chan == CH_SHOUT)
+		before(t, " :", out, cap);
+	n = strlen(out);
+	/* a character's name is 3-15 letters */
+	for (size_t i = 0; i < n; ++i)
+		if (!SDL_isalpha((unsigned char)out[i]))
+			n = 0;
+	if (n < 3 || n > 15)
+		out[0] = 0;
+}
+
+/* Empty before the party list is up. */
+void own(char out[19])
+{
+	uint32_t p = xi_game_party_member(0);
+
+	out[0] = 0;
+	if (!p)
+		return;
+	xi_game_rd(p + 0x06, out, 18); /* partymember_t's name */
+	out[18] = 0;
+}
+
+bool own_name(const char *name)
+{
+	char me[19];
+
+	own(me);
+	return me[0] && !SDL_strcasecmp(me, name);
+}
+
+/*
+ * XI_MODS_FAKE_CHAT=1: a line of each kind the line menu reads, in the
+ * game's formats, once the party list is up.
+ */
+void fake_chat(void)
+{
+	static const struct {
+		int mode;
+		const char *text;
+	} LINES[] = {
+		{ 9, "Corvina : Anyone selling Fire Crystals?" },
+		{ 13, "(Aerith) Ready when you are." },
+		{ 14, "<Belgarion> Dynamis tonight, meet in Jeuno." },
+		{ 12, "Aerith>> Meet at the Chocobo stables." },
+		{ 4, ">>Aerith : On my way." },
+		{ 220, "Dhalmel(J) : How do I start a Trust?" },
+	};
+	char me[19], line[64];
+
+	own(me);
+	if (!me[0])
+		return;
+	for (const auto &l : LINES)
+		chat(l.mode, l.text);
+	snprintf(line, sizeof(line), "%s : Hello!", me);
+	chat(1, line);
+	S.fake = false;
 }
 
 /* --- doing things -------------------------------------------------------- */
@@ -287,8 +483,16 @@ void save_cfg(void)
 	fclose(f);
 }
 
+void close_menu(void)
+{
+	S.menu = false;
+	S.ask = -1;
+}
+
 void set_state(State st)
 {
+	if (st != FULL)
+		close_menu();
 	S.state = st;
 	S.scroll = 0;
 	if (st == FULL)
@@ -341,6 +545,69 @@ void open_input(void)
 	S.typing_wait = 30;
 }
 
+/* A hold on the log at (x, y): the menu for that line's sender. */
+void open_menu(float x, float y)
+{
+	const Line *l = NULL;
+
+	for (int i = 0; i < S.nshown; ++i)
+		if (y >= S.shown[i].y0 && y < S.shown[i].y1)
+			l = line_by_seq(S.shown[i].seq);
+	if (!l)
+		return;
+	line_name(l, S.name, sizeof(S.name));
+	if (!S.name[0] || own_name(S.name))
+		return;
+	S.menu = true;
+	S.ask = -1;
+	S.menu_seq = l->seq;
+	S.assist = assist_mode(l->mode);
+	S.menu_x = x;
+	S.menu_y = y;
+	snprintf(S.menu_text, sizeof(S.menu_text), "%s", l->text);
+}
+
+/* The rows run what the game's own rows run (2026-12-03 0x1013a080). */
+void run_menu(int act)
+{
+	char line[64];
+
+	switch (act) {
+	case LA_TELL:
+		snprintf(line, sizeof(line), "/tell %s ", S.name);
+		if (!mods_chat_open(line)) {
+			snprintf(S.tell_to, sizeof(S.tell_to), "%s", S.name);
+			S.say = S_TELL;
+			open_input();
+		}
+		break;
+	case LA_REQUEST:
+		snprintf(line, sizeof(line), "/partyrequestcmd add %s", S.name);
+		xi_chat_queue(1, line);
+		break;
+	case LA_COPY:
+		SDL_SetClipboardText(S.menu_text);
+		break;
+	case LA_SEARCH:
+		/* the results are the game's window: let it show */
+		snprintf(line, sizeof(line), "/search %s", S.name);
+		xi_chat_queue(1, line);
+		set_state(PEEK);
+		break;
+	case LA_TARGET:
+		snprintf(line, sizeof(line), "/target %s", S.name);
+		xi_chat_queue(1, line);
+		break;
+	default:
+		if (act >= LA_WARN && act < LA_COUNT && S.assist) {
+			S.ask = act;
+			return;
+		}
+		break;
+	}
+	close_menu();
+}
+
 /* --- drawing ------------------------------------------------------------- */
 
 float P(float points)
@@ -387,9 +654,12 @@ ImU32 fade(ImU32 col, float alpha)
 	return (col & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
 }
 
-/* Lines, newest at the bottom, from y_bottom up; returns the top used. */
+/*
+ * Lines, newest at the bottom, from y_bottom up; returns the top used.
+ * record: keep where each line went, for a hold on it.
+ */
 float draw_lines(ImDrawList *dl, ImVec2 a, ImVec2 b, int tab, int max,
-		 float skip, uint64_t now, bool fading)
+		 float skip, uint64_t now, bool fading, bool record = false)
 {
 	ImFont *f = mod_font(0);
 	float size = P(FONT), wrap = b.x - a.x, y = b.y + skip;
@@ -413,6 +683,13 @@ float draw_lines(ImDrawList *dl, ImVec2 a, ImVec2 b, int tab, int max,
 		++shown;
 		if (y > b.y)
 			continue;
+		if (record && S.nshown < (int)SDL_arraysize(S.shown))
+			S.shown[S.nshown++] =
+				Shown{ l->seq, y, y + ts.y + P(2) };
+		if (record && S.menu && l->seq == S.menu_seq)
+			dl->AddRectFilled(ImVec2(a.x - P(4), y),
+					  ImVec2(b.x + P(4), y + ts.y + P(2)),
+					  IM_COL32(255, 255, 255, 40));
 		/* a shadow, so lines read over any scene */
 		dl->AddText(f, size, ImVec2(a.x + P(1), y + P(1)),
 			    fade(IM_COL32(0, 0, 0, 200), alpha), l->text, NULL,
@@ -488,6 +765,56 @@ void draw_peek(ImDrawList *dl, float h, uint64_t now)
 	spot(K_PEEK, 0, ImVec2(a.x, SDL_min(top, b.y - P(40))), b);
 }
 
+/* The line menu, by the line held, inside (sa, sb). */
+void draw_menu(ImDrawList *dl, ImVec2 sa, ImVec2 sb)
+{
+	const ImU32 RED = IM_COL32(255, 143, 143, 255);
+	float w = P(MENU_W), head = P(40), rh = P(MENU_ROW), h, x, y;
+	int rows[LA_COUNT], n = 0;
+
+	for (int i = 0; i < LA_COUNT; ++i)
+		if (i < LA_WARN || S.assist)
+			rows[n++] = i;
+	h = S.ask >= 0 ? head + P(36) + rh + P(10) : head + (float)n * rh;
+	x = SDL_clamp(S.menu_x - w / 2, sa.x + P(8), sb.x - w - P(8));
+	y = SDL_clamp(S.menu_y - h / 2, sa.y + P(8), sb.y - h - P(8));
+	ImVec2 a(x, y), b(x + w, y + h);
+
+	dl->AddRectFilled(a, b, IM_COL32(14, 16, 20, 245));
+	dl->AddRect(a, b, MOD_KEY_EDGE, 0, 0, P(1));
+	mod_text(dl, true, P(15), ImVec2(a.x + P(12), a.y + P(11)), w - P(24),
+		 MOD_TEXT, S.name);
+	y = a.y + head;
+	dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), MOD_KEY_EDGE, P(1));
+	if (S.ask >= 0) {
+		float kw = (w - P(30)) / 2;
+
+		mod_text(dl, false, P(14), ImVec2(a.x + P(12), y + P(10)),
+			 w - P(24), MOD_TEXT, LA_ASK[S.ask]);
+		y += P(36);
+		key(dl, K_ASK_YES, 0, ImVec2(a.x + P(10), y),
+		    ImVec2(a.x + P(10) + kw, y + rh), "Yes", false);
+		key(dl, K_ASK_NO, 0, ImVec2(b.x - P(10) - kw, y),
+		    ImVec2(b.x - P(10), y + rh), "No", false);
+		return;
+	}
+	for (int k = 0; k < n; ++k, y += rh) {
+		int i = rows[k];
+		ImVec2 ra(a.x, y), rb(b.x, y + rh);
+		bool warn = i == LA_WARN || i == LA_MUTE;
+
+		if (pressed(K_MENU, i))
+			dl->AddRectFilled(ra, rb, MOD_KEY_BG_DOWN);
+		mod_text(dl, false, P(14),
+			 ImVec2(a.x + P(14), y + (rh - P(17)) / 2), w - P(28),
+			 warn ? RED : MOD_TEXT, LA_NAME[i]);
+		if (k + 1 < n)
+			dl->AddLine(ImVec2(a.x, rb.y), ImVec2(b.x, rb.y),
+				    IM_COL32(255, 255, 255, 24), P(1));
+		spot(K_MENU, i, ra, rb);
+	}
+}
+
 void draw_full(ImDrawList *dl, float w, float h, uint64_t now)
 {
 	ImFont *bf = mod_font(1);
@@ -548,13 +875,17 @@ void draw_full(ImDrawList *dl, float w, float h, uint64_t now)
 	S.log_a = ImVec2(a.x + P(10), a.y + P(TAB_H) + P(6));
 	S.log_b = ImVec2(b.x - P(10), by - P(4));
 	dl->PushClipRect(S.log_a, S.log_b, true);
+	S.nshown = 0;
 	float top = draw_lines(dl, S.log_a, S.log_b, S.tab, NLINES, S.scroll,
-			       now, false);
+			       now, false, true);
 	dl->PopClipRect();
 	/* no scrolling past the oldest line */
 	if (top > S.log_a.y && S.scroll > 0)
 		S.scroll = SDL_max(0.0f, S.scroll - (top - S.log_a.y));
 	spot(K_LOG, 0, S.log_a, S.log_b);
+	/* over the log only: the keys around it would take its presses */
+	if (S.menu)
+		draw_menu(dl, S.log_a, S.log_b);
 }
 
 /*
@@ -654,9 +985,28 @@ void tap(const Spot *s)
 	case K_HIDDEN:
 		set_state(FULL);
 		break;
+	case K_MENU:
+		run_menu(s->i);
+		break;
+	case K_ASK_YES:
+		if (S.ask >= 0)
+			mods_assist(S.name, LA_ASSIST[S.ask]);
+		close_menu();
+		break;
+	case K_ASK_NO:
+		close_menu();
+		break;
 	default:
 		break;
 	}
+}
+
+/* The held pointer went down on the log. */
+bool on_log(void)
+{
+	return (S.press.kind == K_LOG || S.press.kind == K_SHEET) &&
+	       S.x0 >= S.log_a.x && S.x0 < S.log_b.x && S.y0 >= S.log_a.y &&
+	       S.y0 < S.log_b.y;
 }
 
 void pointer(int id, int phase, float x, float y)
@@ -669,12 +1019,25 @@ void pointer(int id, int phase, float x, float y)
 		S.held = id, S.x0 = x, S.y0 = y;
 		S.press = s ? *s : Spot{};
 		S.scroll0 = S.scroll;
+		S.down_ns = SDL_GetTicksNS();
+		S.moved = false;
+		/* a press off the open menu only closes it */
+		if (S.menu &&
+		    (!s || (s->kind != K_MENU && s->kind != K_ASK_YES &&
+			    s->kind != K_ASK_NO))) {
+			close_menu();
+			S.press = Spot{};
+		}
 		return;
 	}
 	if (id != S.held)
 		return;
 	float dx = x - S.x0, dy = y - S.y0;
 	if (phase == MOD_MOVE) {
+		if (fabsf(dx) >= P(STILL) || fabsf(dy) >= P(STILL))
+			S.moved = true;
+		if (S.menu)
+			return;
 		if (S.press.kind == K_LOG ||
 		    (S.press.kind == K_SHEET && S.y0 >= S.log_a.y))
 			S.scroll = SDL_max(0.0f, S.scroll0 + dy);
@@ -683,7 +1046,7 @@ void pointer(int id, int phase, float x, float y)
 	Spot p = S.press;
 	S.held = -1;
 	S.press = Spot{};
-	if (phase == MOD_CANCEL)
+	if (phase == MOD_CANCEL || p.kind == K_NONE)
 		return;
 	bool swipe = fabsf(dy) >= P(SWIPE) && fabsf(dy) > fabsf(dx);
 	/* the tab row is the sheet's handle; elsewhere a drag scrolls */
@@ -709,6 +1072,9 @@ void pointer(int id, int phase, float x, float y)
 
 void on(int on)
 {
+	const char *v = getenv("XI_MODS_FAKE_CHAT");
+
+	S.fake = on && v && v[0] && strcmp(v, "0") != 0;
 	if (on)
 		load_cfg();
 	else
@@ -725,6 +1091,16 @@ void frame(void)
 		mods_sheet_claim(&MOD_CHAT);
 	} else if (S.state == FULL && !mods_sheet_held(&MOD_CHAT)) {
 		set_state(PEEK);
+	}
+	if (S.fake)
+		fake_chat();
+	if (S.menu && (S.state != FULL || xi_chat_typing()))
+		close_menu();
+	/* a still hold on a line opens its menu; the release then does nothing */
+	if (S.held >= 0 && on_log() && !S.moved && !S.menu &&
+	    SDL_GetTicksNS() - S.down_ns >= (uint64_t)HOLD_NS) {
+		open_menu(S.x0, S.y0);
+		S.press = Spot{};
 	}
 	if (!S.typing_wait)
 		return;

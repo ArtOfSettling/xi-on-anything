@@ -62,8 +62,10 @@ void mods_set_on(int i, int on)
 	g_on[i] = !!on;
 	if (MODS[i]->on)
 		MODS[i]->on(g_on[i]);
-	if (!on)
+	if (!on) {
 		mods_sheet_release(MODS[i]);
+		mods_modal(MODS[i], 0);
+	}
 	if (!on && g_lock) {
 		SDL_LockMutex(g_lock);
 		g_nhits[i] = 0;
@@ -124,6 +126,8 @@ static void key_event(int scancode, int down)
 static const struct mod *g_sheet;
 /* g_sheet_up mirrors g_sheet for Escape, which comes on the event thread */
 static SDL_AtomicInt g_sheet_up, g_escape;
+/* 1 + the index of the mod whose prompt is up, 0 when none */
+static SDL_AtomicInt g_modal;
 
 void mods_frame(void)
 {
@@ -193,6 +197,9 @@ void mods_sheet_release(const struct mod *m)
 
 int mods_escape(void)
 {
+	/* a prompt waits for its own keys: Escape does nothing under it */
+	if (SDL_GetAtomicInt(&g_modal))
+		return 1;
 	if (!SDL_GetAtomicInt(&g_sheet_up))
 		return 0;
 	SDL_SetAtomicInt(&g_escape, 1);
@@ -255,9 +262,13 @@ int mods_wants_draw(void)
 
 void mods_draw(float w, float h)
 {
+	int top = SDL_GetAtomicInt(&g_modal) - 1;
+
 	for (int i = 0; i < NMODS; ++i)
-		if (g_on[i] && MODS[i]->draw)
+		if (i != top && g_on[i] && MODS[i]->draw)
 			MODS[i]->draw(w, h);
+	if (top >= 0 && g_on[top] && MODS[top]->draw)
+		MODS[top]->draw(w, h);
 }
 
 static int index_of(const struct mod *m)
@@ -266,6 +277,18 @@ static int index_of(const struct mod *m)
 		if (MODS[i] == m)
 			return i;
 	return -1;
+}
+
+void mods_modal(const struct mod *m, int up)
+{
+	int i = index_of(m);
+
+	if (i < 0)
+		return;
+	if (up)
+		SDL_SetAtomicInt(&g_modal, i + 1);
+	else
+		SDL_CompareAndSwapAtomicInt(&g_modal, i + 1, 0);
 }
 
 void mods_set_hits(const struct mod *m, const struct mod_rect *r, int n)
@@ -290,6 +313,10 @@ static int inside(const struct mod_rect *r, float x, float y)
 /* Later mods draw on top, so they take the tap first. */
 static int hit(float x, float y)
 {
+	const int top = SDL_GetAtomicInt(&g_modal) - 1;
+
+	if (top >= 0 && g_on[top])
+		return top;
 	for (int i = NMODS - 1; i >= 0; --i) {
 		if (!g_on[i])
 			continue;
