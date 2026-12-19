@@ -30,6 +30,7 @@
 
 #include "imgui.h"
 
+#include "settings.hpp"
 #include "../svc/game.h"
 #include "host.h"
 #include "menulist.hpp"
@@ -201,7 +202,7 @@ const Entry COMM_ROWS[] = {
 	{ "Emote List", "Display the Emote List.", 2 },
 };
 
-enum { CONFIG_ADVANCED = 14 };
+enum { ROW_ADVANCED = 14 };
 
 const Entry CONFIG_ROWS[] = {
 	{ "Gameplay", "Adjust in-game settings exclusive to FINAL FANTASY XI.",
@@ -230,7 +231,7 @@ const Entry CONFIG_ROWS[] = {
 	/* host/modern.c's, after the game's last: only when it is there */
 	{ "Advanced",
 	  "Display, graphics, shadows, lighting, atmosphere, water, the interface and addons.",
-	  CONFIG_ADVANCED },
+	  ROW_ADVANCED },
 };
 
 struct SubDef {
@@ -256,8 +257,9 @@ enum {
 	MAX_ROWS = 16,
 	/* Recent's arg for a sub-menu row: RECENT_ROW + sub * 32 + i */
 	RECENT_ROW = 100,
-	/* the levels past the lists: social.cpp's screens */
+	/* the levels past the lists: social.cpp's screens, then Config */
 	LEVEL_SOCIAL = MOD_SUB_COUNT,
+	LEVEL_CONFIG = LEVEL_SOCIAL + 8,
 };
 
 /* points */
@@ -323,7 +325,9 @@ struct St {
 /* The social.cpp screen shown, or -1. */
 int social(void)
 {
-	return S.level >= LEVEL_SOCIAL ? S.level - LEVEL_SOCIAL : -1;
+	return S.level >= LEVEL_SOCIAL && S.level < LEVEL_CONFIG ?
+		       S.level - LEVEL_SOCIAL :
+		       -1;
 }
 
 /* The rows a list shows: Config's Advanced only where it exists. */
@@ -477,15 +481,30 @@ void open_sheet(void)
 	refresh();
 }
 
-void leave_social(void)
+/* Recent keeps the Config page the player was last on. */
+void config_recent(int page)
 {
-	if (social() >= 0)
+	char text[48];
+
+	snprintf(text, sizeof(text), "%s / %s", TILES[T_CONFIG].name,
+		 CONFIG_ROWS[page].label);
+	mods_recent_add(MOD_RECENT_TILE,
+			RECENT_ROW + MOD_SUB_CONFIG * 32 + page, text);
+}
+
+void leave_screen(void)
+{
+	if (social() >= 0) {
 		social_close();
+	} else if (S.level == LEVEL_CONFIG) {
+		config_recent(config_page());
+		config_close();
+	}
 }
 
 void close_sheet(void)
 {
-	leave_social();
+	leave_screen();
 	S.open = false;
 	S.level = -1;
 	S.list = false;
@@ -495,7 +514,7 @@ void close_sheet(void)
 
 void open_list(int sub)
 {
-	leave_social();
+	leave_screen();
 	if (S.level < 0 || S.level >= LEVEL_SOCIAL)
 		menu_list_reset(&S.menu);
 	else
@@ -508,7 +527,7 @@ void go_back(void)
 {
 	int to = social() >= 0 ? S.parent : -1;
 
-	leave_social();
+	leave_screen();
 	if (to >= 0) {
 		open_list(to);
 	} else {
@@ -519,10 +538,27 @@ void go_back(void)
 
 void open_social(int screen, int parent)
 {
-	leave_social();
+	leave_screen();
 	S.level = LEVEL_SOCIAL + screen;
 	S.parent = parent;
 	social_open(screen);
+}
+
+/* Config's pages drawn by settings.cpp, by CONFIG_ROWS index. */
+void open_config(int page)
+{
+	leave_screen();
+	S.level = LEVEL_CONFIG;
+	S.parent = -1;
+	config_open(page);
+}
+
+/* A Config row that is the game's or the host's page. */
+void run_config_game(int page)
+{
+	close_sheet();
+	if (!mods_sub_menu_row(MOD_SUB_CONFIG, CONFIG_ROWS[page].row))
+		mods_game_main_menu();
 }
 
 /* Search and Friend List: our screens, in the sheet. */
@@ -808,6 +844,18 @@ void draw_list(ImDrawList *dl, ImVec2 a, ImVec2 b)
 	menu_list_draw(&S.menu, dl, a, b, S.pt, &v);
 }
 
+void draw_config(ImDrawList *dl, ImVec2 a, ImVec2 b)
+{
+	static const char *names[CONFIG_PAGES], *helps[CONFIG_PAGES];
+	int n = SDL_min(sub_rows(MOD_SUB_CONFIG), (int)CONFIG_PAGES);
+
+	for (int i = 0; i < n; ++i) {
+		names[i] = CONFIG_ROWS[i].label;
+		helps[i] = CONFIG_ROWS[i].help;
+	}
+	config_draw(dl, a, b, S.pt, names, helps, n);
+}
+
 void draw_sheet(ImDrawList *dl, float w, float h)
 {
 	float cw = SDL_min(w - 2 * P(SIDE), P(900));
@@ -820,6 +868,8 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 	spot(K_SHEET, 0, a, b);
 	if (social() >= 0)
 		social_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_CONFIG)
+		draw_config(dl, a, b);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -906,6 +956,10 @@ void tap(const Spot *s)
 		if (t == T_SEARCH && run_social(SOCIAL_SEARCH, -1))
 			break;
 		sub = TILES[t].sub;
+		if (sub == MOD_SUB_CONFIG && config_ready()) {
+			open_config(CONFIG_GAMEPLAY);
+			break;
+		}
 		if (sub >= 0 && mods_sub_menu_driven(sub)) {
 			open_list(sub);
 			break;
@@ -932,6 +986,13 @@ void tap(const Spot *s)
 		    r->arg == RECENT_ROW + MOD_SUB_COMM * 32 &&
 		    run_social(SOCIAL_FRIENDS, friends_parent()))
 			break;
+		if (r->kind == MOD_RECENT_TILE && config_ready() &&
+		    r->arg >= RECENT_ROW + MOD_SUB_CONFIG * 32 &&
+		    r->arg < RECENT_ROW + MOD_SUB_CONFIG * 32 +
+				     sub_rows(MOD_SUB_CONFIG)) {
+			open_config(r->arg - RECENT_ROW - MOD_SUB_CONFIG * 32);
+			break;
+		}
 		close_sheet();
 		run_recent(r);
 		break;
@@ -953,6 +1014,10 @@ void list_tap(int kind, int i)
 	case MENU_TAP_SIDE:
 		if (i < 0 || i >= MOD_SUB_COUNT || i == S.level)
 			break;
+		if (i == MOD_SUB_CONFIG && config_ready()) {
+			open_config(CONFIG_GAMEPLAY);
+			break;
+		}
 		if (mods_sub_menu_driven(i)) {
 			open_list(i);
 			break;
@@ -970,6 +1035,10 @@ void list_tap(int kind, int i)
 		    SUBS[sub].rows[i].row == COMM_FRIENDS &&
 		    run_social(SOCIAL_FRIENDS, MOD_SUB_COMM))
 			break;
+		if (sub == MOD_SUB_CONFIG && config_ready()) {
+			open_config(i);
+			break;
+		}
 		close_sheet();
 		run_row(sub, i);
 		break;
@@ -994,6 +1063,8 @@ void pointer(int id, int phase, float x, float y)
 		S.press = s && !S.list ? *s : Spot{};
 		if (S.list && social() >= 0)
 			social_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_CONFIG)
+			config_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1010,6 +1081,20 @@ void pointer(int id, int phase, float x, float y)
 			go_back();
 		else if (t == SOCIAL_CLOSE)
 			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_CONFIG) {
+		t = config_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == CONFIG_BACK)
+			go_back();
+		else if (t == CONFIG_CLOSE)
+			close_sheet();
+		else if (t == CONFIG_GAME)
+			run_config_game(config_page());
 		return;
 	}
 	if (S.list) {
@@ -1039,7 +1124,7 @@ void pointer(int id, int phase, float x, float y)
 void on(int on)
 {
 	if (!on) {
-		leave_social();
+		leave_screen();
 		S.open = false;
 		S.level = -1;
 		S.held = -1;
@@ -1050,6 +1135,8 @@ void on(int on)
 
 void frame(void)
 {
+	char name[17], line[32];
+
 	if (mods_take_open(MOD_BLOCK_MAIN_MENU)) {
 		/* the menu key again closes it, as it closes the game's menu */
 		if (S.open)
@@ -1059,6 +1146,14 @@ void frame(void)
 	}
 	if (mods_take_friends() && mods_main_menu_ok())
 		run_social(SOCIAL_FRIENDS, friends_parent());
+	if (mods_take_search(name, sizeof(name))) {
+		if (mods_main_menu_ok() && run_social(SOCIAL_SEARCH, -1)) {
+			social_search_name(name);
+		} else {
+			snprintf(line, sizeof(line), "/search %s", name);
+			xi_chat_queue(1, line);
+		}
+	}
 	/*
 	 * Escape lets go of the sheet with no one else holding it. In a list
 	 * or a screen it goes back one level instead of closing.
@@ -1071,7 +1166,7 @@ void frame(void)
 			S.list = false;
 			mods_sheet_claim(&MOD_HUB);
 		} else {
-			leave_social();
+			leave_screen();
 			S.open = false;
 			S.level = -1;
 		}
@@ -1088,6 +1183,12 @@ void frame(void)
 		refresh();
 	if (S.open && social() >= 0)
 		social_frame();
+	if (S.open && S.level == LEVEL_CONFIG) {
+		if (config_ready())
+			config_frame();
+		else
+			go_back();
+	}
 }
 
 /* "Name>> text" for a tell to you. */

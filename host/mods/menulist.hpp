@@ -5,7 +5,7 @@
  *  - A header: Back, the crumb ("Menu / Config"), Close.
  *  - On the left, the level above, with the current entry lit.
  *  - On the right, rows of 54 pt: the label, the game's help line under it,
- *    and a row end.
+ *    and a row end. Heads are shorter rows that name the rows under them.
  *
  * Both columns scroll by drag. The owner keeps a MenuList, fills a
  * MenuListView each frame, draws it inside its sheet, and hands it the
@@ -16,11 +16,22 @@
 
 #include "imgui.h"
 
+/*
+ * A row end and the parts a tap on it reports (MenuList.part): -1 for the
+ * rest of the row.
+ */
 enum MenuRowEnd {
 	MENU_END_NAV, /* a chevron: opens a screen */
 	MENU_END_MOD, /* "Opens mod": one of our mods opens */
 	MENU_END_SWITCH, /* on or off: value */
-	MENU_END_SEGMENTS, /* one of segs: value */
+	MENU_END_SEGMENTS, /* one of segs: value. Part: the segment */
+	MENU_END_HEAD, /* a heading: tag on the right, segs over CELLS rows */
+	MENU_END_RANGE, /* - bar +: value in lo..hi. Parts: 0 less, 1 more */
+	MENU_END_TAG, /* tag in words; value 1 adds a chevron */
+	MENU_END_COLOR, /* a swatch of ink */
+	MENU_END_CELLS, /* nsegs cells, bit k of value lit. Part: the cell */
+	/* R, G, B of value (0xRRGGBB) and OK. Parts: 0-2 less, 3-5 more, 6 */
+	MENU_END_RGB,
 };
 
 struct MenuRow {
@@ -30,6 +41,12 @@ struct MenuRow {
 	int value;
 	const char *const *segs;
 	int nsegs;
+	int lo = 0, hi = 0;
+	const char *tag =
+		nullptr; /* RANGE: the value in words, if not a number */
+	ImU32 ink = 0; /* COLOR's swatch and label, TAG's words; 0: the usual */
+	unsigned sound = 0; /* bits of segs drawn with a note: a sound plays */
+	unsigned grey_segs = 0; /* bits of segs drawn dim that take no taps */
 };
 
 struct MenuListView {
@@ -39,6 +56,8 @@ struct MenuListView {
 	int nside, side_lit;
 	const MenuRow *rows;
 	int nrows;
+	const char *note = nullptr; /* a line over the rows */
+	const char *count = nullptr; /* by the title, in place of "N rows" */
 };
 
 enum MenuTap {
@@ -51,7 +70,7 @@ enum MenuTap {
 
 struct MenuSpot {
 	int kind; /* enum MenuTap */
-	int i;
+	int i, part;
 	ImVec2 a, b;
 };
 
@@ -64,9 +83,10 @@ struct MenuList {
 	bool dragging = false;
 	float y0 = 0, scroll0 = 0;
 	MenuSpot press = {};
-	MenuSpot spots[64] = {};
+	MenuSpot spots[160] = {};
 	int nspots = 0;
 	float pt = 1;
+	int part = -1; /* the part of the row the last tap was on */
 };
 
 /* Draws v in the rectangle a-b. pt: the addons' pixels per point. */

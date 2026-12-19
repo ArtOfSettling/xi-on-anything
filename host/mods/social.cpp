@@ -2117,6 +2117,12 @@ void social_chat(int mode, const char *text)
 		add_tell(name, mode == 4, msg);
 }
 
+void social_search_name(const char *name)
+{
+	snprintf(S.s.name, sizeof(S.s.name), "%s", name);
+	run_search();
+}
+
 void social_open_tells(const char *name)
 {
 	int i = find_thread(name);

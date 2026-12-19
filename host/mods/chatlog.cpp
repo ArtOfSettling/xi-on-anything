@@ -589,9 +589,11 @@ void run_menu(int act)
 		SDL_SetClipboardText(S.menu_text);
 		break;
 	case LA_SEARCH:
-		/* the results are the game's window: let it show */
-		snprintf(line, sizeof(line), "/search %s", S.name);
-		xi_chat_queue(1, line);
+		/* the main menu's Search, else the game's results window */
+		if (!mods_ask_search(S.name)) {
+			snprintf(line, sizeof(line), "/search %s", S.name);
+			xi_chat_queue(1, line);
+		}
 		set_state(PEEK);
 		break;
 	case LA_TARGET:

@@ -2979,7 +2979,14 @@
         "mods_invite_input": "0x10207ae0",
         "mods_invite_kind": "0x1066555f",
         "mods_blacklist_load": "0x100e0b90",
-        "mods_assist_act": "0x100e3740"
+        "mods_assist_act": "0x100e3740",
+        "mods_player_flag": "0x100e4920",
+        "mods_style_lock": "0x101a96f0",
+        "mods_style_lock_wait": "0x101a93c0",
+        "mods_style_lock_busy": "0x10097e40",
+        "mods_auto_disconnect": "0x1019dbd0",
+        "mods_config_reset": "0x10194f30",
+        "mods_keyboard_holder": "0x10457bd8"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

@@ -57,6 +57,7 @@
  * windows that return to the menu) and stays the game's.
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "blocks.h"
@@ -236,10 +237,12 @@ static int hidden_window(const char *name)
 			return (int)i;
 	/*
 	 * The Search screen draws the results in their place. Opening them
-	 * also shows the help line at the top (2026-12-03 0x1020d6a0).
+	 * also titles the screen and its help line at the top (2026-12-03
+	 * 0x1020d6a0, 0x1020c0e0).
 	 */
 	if (g_search_hide &&
-	    (!strcmp(name, "scresult") || !strcmp(name, "helpwind")))
+	    (!strcmp(name, "scresult") || !strcmp(name, "titlewin") ||
+	     !strcmp(name, "helpwind")))
 		return WIN_RESULTS;
 #if defined(INVITE)
 	/* the party mod asks in its own card; this window still takes keys */
@@ -1640,5 +1643,140 @@ int mods_assist(const char *name, int act)
 	(void)name;
 	(void)act;
 	return 0;
+#endif
+}
+
+/* --- config -------------------------------------------------------------- */
+
+#if defined(FFXI_MODERN_CONFIG_GET) && defined(FFXI_MODERN_CONFIG_SET)
+#define CONFIG
+#endif
+
+int mods_config_get(int id)
+{
+#if defined(CONFIG)
+	uint32_t a = (uint32_t)id;
+
+	return (int32_t)guest_call(FFXI_MODERN_CONFIG_GET, 1, &a);
+#else
+	(void)id;
+	return -1;
+#endif
+}
+
+void mods_config_set(int id, int v)
+{
+#if defined(CONFIG)
+	guest_call(FFXI_MODERN_CONFIG_SET, 2,
+		   (uint32_t[]){ (uint32_t)id, (uint32_t)v });
+#else
+	(void)id;
+	(void)v;
+#endif
+}
+
+/* Before the world the values are defaults; host/modern.c waits the same. */
+int mods_config_ready(void)
+{
+#if defined(CONFIG)
+	int v = mods_config_get(60);
+
+	return v >= 25 && v <= 51;
+#else
+	return 0;
+#endif
+}
+
+/* n: 1 the font colours, 2 the log windows' messages. */
+void mods_config_reset(int n)
+{
+#if defined(FFXI_MODS_CONFIG_RESET)
+	uint32_t a = (uint32_t)n;
+
+	guest_call(FFXI_MODS_CONFIG_RESET, 1, &a);
+#else
+	(void)n;
+#endif
+}
+
+/* Character Information: player flag 0, not a Config id. */
+int mods_char_info(void)
+{
+#if defined(FFXI_MODS_PLAYER_FLAG) && defined(FFXI_MODS_POL_AWAY_NOTE)
+	uint32_t a = 0;
+
+	return (int)(guest_call(FFXI_MODS_PLAYER_FLAG, 1, &a) & 0xff);
+#else
+	return -1;
+#endif
+}
+
+/* Sends it to the server, which sets the flag when it answers. */
+void mods_char_info_set(int hide)
+{
+#if defined(FFXI_MODS_PLAYER_FLAG) && defined(FFXI_MODS_POL_AWAY_NOTE)
+	uint32_t sent = guest_call(FFXI_MODS_POL_AWAY_NOTE, 2,
+				   (uint32_t[]){ 0, (uint32_t)(hide != 0) });
+
+	/* the flag changes only when the server answers */
+	fprintf(stderr, "[mods] character information %s: %s\n",
+		hide ? "hide" : "show", sent & 0xff ? "sent" : "not sent");
+#else
+	(void)hide;
+#endif
+}
+
+#if defined(CONFIG) && defined(FFXI_MODS_STYLE_LOCK) && \
+	defined(FFXI_MODS_STYLE_LOCK_WAIT) &&           \
+	defined(FFXI_MODS_STYLE_LOCK_BUSY)
+#define STYLE_LOCK
+#endif
+
+/* The page greys Style lock during an event and for 9 s after a change. */
+int mods_style_lock_ok(void)
+{
+#if defined(STYLE_LOCK)
+	return !(guest_call(FFXI_MODS_STYLE_LOCK_BUSY, 0, NULL) & 0xff) &&
+	       (guest_call(FFXI_MODS_STYLE_LOCK_WAIT, 0, NULL) & 0xff);
+#else
+	return 0;
+#endif
+}
+
+/* As its page does (2026-12-03 0x1019d0cc): the server answers with 191. */
+void mods_style_lock(int fix)
+{
+#if defined(STYLE_LOCK)
+	int old = mods_config_get(191);
+	uint32_t mode = fix ? (old != 1 ? 4u : 1u) : 0u;
+
+	mods_config_set(191, fix != 0);
+	guest_call(FFXI_MODS_STYLE_LOCK, 3, (uint32_t[]){ mode, 0, 0 });
+#else
+	(void)fix;
+#endif
+}
+
+/* Also arms the idle timer, which config id 65 alone does not. 0: off. */
+void mods_auto_disconnect(int seconds)
+{
+#if defined(FFXI_MODS_AUTO_DISCONNECT)
+	uint32_t a = (uint32_t)seconds;
+
+	guest_call(FFXI_MODS_AUTO_DISCONNECT, 1, &a);
+#else
+	(void)seconds;
+#endif
+}
+
+/* Misc. 4 greys the compact software keyboard while this is set. */
+int mods_compact_keyboard_ok(void)
+{
+#if defined(FFXI_MODS_KEYBOARD_HOLDER)
+	uint32_t h = rd32(FFXI_MODS_KEYBOARD_HOLDER);
+
+	return !h || !xi_mapped(h + 8, 4) || !rd32(h + 8);
+#else
+	return 1;
 #endif
 }

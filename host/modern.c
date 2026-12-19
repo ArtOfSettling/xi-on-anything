@@ -5543,6 +5543,31 @@ static void game_shadows_follow(void)
 	}
 }
 
+int modern_shadows(void)
+{
+	if (!FFXI_MODERN)
+		return -1;
+	if (g_own_shadows >= 0)
+		return g_own_shadows;
+	return (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ 58 });
+}
+
+/* While held, the value waits here for game_shadows_follow to put back. */
+void modern_set_shadows(int v)
+{
+	if (!FFXI_MODERN || v < 0 || v > 2)
+		return;
+	if (g_own_shadows >= 0) {
+		if (v != g_own_shadows) {
+			g_own_shadows = v;
+			g_host_touched = 1;
+			save();
+		}
+		return;
+	}
+	guest_call(CONFIG_SET, 2, (uint32_t[]){ 58, (uint32_t)v });
+}
+
 /*
  * The volumes shared with the launcher. The game keeps them per character in
  * cnf.dat and loads that file at login and at each zone change, without going

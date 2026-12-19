@@ -259,6 +259,31 @@ enum ModAssist {
 };
 int mods_assist(const char *name, int act);
 
+/*
+ * The game's Config settings by id, game thread. A set calls the id's
+ * listeners at once, as its page does. Out of the id's range the game
+ * stores the default, so callers clamp. mods_config_ready: the values are
+ * the character's, not the defaults from before the world.
+ */
+int mods_config_ready(void);
+int mods_config_get(int id);
+void mods_config_set(int id, int v);
+void mods_config_reset(int n);
+/* The settings that are not plain ids. -1 or 0 where the build lacks them. */
+int mods_char_info(void);
+void mods_char_info_set(int hide);
+int mods_style_lock_ok(void);
+void mods_style_lock(int fix);
+void mods_auto_disconnect(int seconds);
+int mods_compact_keyboard_ok(void);
+
+/*
+ * The chat mod's line menu asks the main menu mod to search for a name.
+ * Returns 0 when the main menu mod is off. Game thread.
+ */
+int mods_ask_search(const char *name);
+int mods_take_search(char *name, int cap);
+
 /* Game thread: a chat log line (blocks.c), for every mod on. */
 void mods_chat_line(int mode, const char *text);
 

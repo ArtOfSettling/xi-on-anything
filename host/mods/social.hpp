@@ -38,5 +38,7 @@ int social_escape(void);
 void social_chat(int mode, const char *text);
 /* After social_open(SOCIAL_MESSAGES): its Tells, at name's tells. */
 void social_open_tells(const char *name);
+/* After social_open(SOCIAL_SEARCH): searches for name. */
+void social_search_name(const char *name);
 
 #endif

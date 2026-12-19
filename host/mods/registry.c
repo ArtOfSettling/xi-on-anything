@@ -123,6 +123,7 @@ static void key_event(int scancode, int down)
 	SDL_PushEvent(&k);
 }
 
+static int index_of(const struct mod *m);
 static const struct mod *g_sheet;
 /* g_sheet_up mirrors g_sheet for Escape, which comes on the event thread */
 static SDL_AtomicInt g_sheet_up, g_escape;
@@ -176,6 +177,27 @@ int mods_take_open(int block)
 
 	g_open &= ~(1u << block);
 	return r;
+}
+
+static char g_search[17];
+
+int mods_ask_search(const char *name)
+{
+	int i = index_of(&MOD_HUB);
+
+	if (i < 0 || !g_on[i])
+		return 0;
+	snprintf(g_search, sizeof(g_search), "%s", name);
+	return 1;
+}
+
+int mods_take_search(char *name, int cap)
+{
+	if (!g_search[0])
+		return 0;
+	snprintf(name, (size_t)cap, "%s", g_search);
+	g_search[0] = 0;
+	return 1;
 }
 
 void mods_sheet_claim(const struct mod *m)
