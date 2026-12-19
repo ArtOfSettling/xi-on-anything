@@ -185,6 +185,7 @@ struct St {
 	int head = 0, count = 0; /* a ring: head is the next to write */
 	int unread[T_COUNT] = {};
 	State state = PEEK;
+	bool sheet = false; /* Full holds the shared sheet */
 	int tab = T_ALL;
 	int say = S_SAY;
 	char tell_to[32] = ""; /* the last who sent us a tell */
@@ -292,6 +293,11 @@ void set_state(State st)
 	S.scroll = 0;
 	if (st == FULL)
 		S.unread[S.tab] = 0;
+	S.sheet = st == FULL;
+	if (S.sheet)
+		mods_sheet_claim(&MOD_CHAT);
+	else
+		mods_sheet_release(&MOD_CHAT);
 	save_cfg();
 }
 
@@ -713,6 +719,13 @@ void frame(void)
 {
 	char cmd[64];
 
+	/* Full is a sheet: another sheet or Escape puts it back to Peek */
+	if (S.state == FULL && !S.sheet) {
+		S.sheet = true;
+		mods_sheet_claim(&MOD_CHAT);
+	} else if (S.state == FULL && !mods_sheet_held(&MOD_CHAT)) {
+		set_state(PEEK);
+	}
 	if (!S.typing_wait)
 		return;
 	if (xi_chat_typing()) {

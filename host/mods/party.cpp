@@ -1,8 +1,8 @@
 /*
  * Party: a touch replacement for the game's party and alliance lists.
  *
- *  - Your party is a rail of rows on the right, you at the bottom as in
- *    the game: name, TP, HP and MP bars, and every buff and debuff as an
+ *  - Your party is a rail of rows in the top right corner, you first:
+ *    name, TP, HP and MP bars, and every buff and debuff as an
  *    icon. Your own icons show the time left when it is short.
  *  - The other twelve of an alliance are a grid of small cells, name and
  *    HP only: the game has no more for them.
@@ -67,8 +67,7 @@ struct Member {
 
 /* in points */
 const float RAIL_W = 216, ROW_H = 49, ROW_H_PICK = 58, GAP = 3, ICON = 14,
-	    CELL_W = 42, CELL_H = 20, MARGIN = 12, ACTION_KEY = 64,
-	    ACTION_ROW = 44, KEY_GAP = 8;
+	    CELL_W = 42, CELL_H = 20, MARGIN = 12;
 
 enum Kind { K_NONE, K_ROW, K_CANCEL };
 
@@ -266,12 +265,11 @@ void draw_cell(ImDrawList *dl, int row, ImVec2 a, ImVec2 b)
 	spot(K_ROW, row, a, b);
 }
 
-void draw(float w, float h)
+void draw(float w, float)
 {
 	ImDrawList *dl = ImGui::GetForegroundDrawList();
 	struct mod_rect hits[NMEMBERS + 2];
-	bool actions = mods_blocks(MOD_BLOCK_MACROS) != 0;
-	float right, bottom, rh, y;
+	float right, rh, y;
 	int rows[6], n = 0, nhits = 0;
 
 	S.nspots = 0;
@@ -280,20 +278,19 @@ void draw(float w, float h)
 		mods_set_hits(&MOD_PARTY, NULL, 0);
 		return;
 	}
-	right = w - P(MARGIN) - (actions ? P(ACTION_KEY + KEY_GAP) : 0);
-	bottom = h - P(MARGIN) - (actions ? P(ACTION_ROW + KEY_GAP) : 0);
+	right = w - P(MARGIN);
 	rh = P(S.pick ? ROW_H_PICK : ROW_H);
 
-	/* party 1, you at the bottom */
+	/* party 1, you first */
 	for (int i = 0; i < 6; ++i)
 		if (S.m[i].active)
 			rows[n++] = i;
-	y = bottom;
+	y = P(MARGIN);
 	for (int k = 0; k < n; ++k) {
-		ImVec2 a(right - P(RAIL_W), y - rh), b(right, y);
+		ImVec2 a(right - P(RAIL_W), y), b(right, y + rh);
 
 		draw_row(dl, rows[k], a, b);
-		y -= rh + P(GAP);
+		y += rh + P(GAP);
 	}
 
 	/* the alliance: one line of six cells per party */
@@ -304,7 +301,6 @@ void draw(float w, float h)
 			any = any || S.m[i].active;
 		if (!any)
 			continue;
-		y -= P(CELL_H);
 		for (int c = 0, i = party * 6; c < 6; ++c, ++i) {
 			float x = right - P(RAIL_W) + c * P(RAIL_W / 6);
 
@@ -313,11 +309,11 @@ void draw(float w, float h)
 					  ImVec2(x + P(RAIL_W / 6) - P(2),
 						 y + P(CELL_H)));
 		}
-		y -= P(GAP);
+		y += P(CELL_H) + P(GAP);
 	}
 
 	if (S.pick) {
-		ImVec2 a(right - P(RAIL_W), y - P(36)), b(right, y - P(4));
+		ImVec2 a(right - P(RAIL_W), y + P(4)), b(right, y + P(36));
 		ImFont *f = mod_font(1);
 		const char *t = "Cancel";
 		ImVec2 ts = f->CalcTextSizeA(P(13), FLT_MAX, 0, t);
