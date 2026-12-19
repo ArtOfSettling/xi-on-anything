@@ -1,6 +1,6 @@
 /*
- * Input for the addon host. Every SDL event reaches user32_event_hook first
- * (user32.c).
+ * The input service (keys.h). Every SDL event reaches user32_event_hook
+ * first (user32.c).
  *
  * FFXI reads the keyboard and mouse through DirectInput, not window messages.
  * So whatever the overlay or an addon takes must be kept from both. Returning 1
@@ -8,22 +8,27 @@
  * always go through, so a key held before the overlay took the keyboard does
  * not stick, and the game's cursor follows the mouse.
  *
- * Order: ImGui (when it wants the mouse or keyboard), then binds, then the
- * addons' key and mouse events (Ashita's key/mouse, Windower's keyboard/mouse).
+ * Order: the layer (the addon host's overlay, when it wants the mouse or
+ * keyboard), then binds, then key and mouse events on the bus (Ashita's
+ * key/mouse, Windower's keyboard/mouse).
  */
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
 
-#include "addons.h"
 #include "../../runtime/portable/winapi/d3d8.h"
 #include "../../runtime/portable/winapi/dinput.h"
-#include "host.h"
 #include "../../runtime/portable/winapi/input.h"
 #include "../../runtime/portable/winapi/user32.h"
+#include "../modern.h"
+#include "chat.h"
+#include "events.h"
+#include "keys.h"
+#include "xi.h"
 
 #define CHAT_MODE 207
 
@@ -344,6 +349,57 @@ static int run_binds(uint8_t dik, int down)
 	return hit;
 }
 
+/* --- the layer and the addons' pixels ------------------------------------ */
+
+static const struct xi_input_layer *g_layer;
+static void (*g_on_quit)(void);
+
+void xi_input_set_layer(const struct xi_input_layer *layer)
+{
+	g_layer = layer;
+}
+
+void xi_input_on_quit(void (*fn)(void))
+{
+	g_on_quit = fn;
+}
+
+float xi_ui_scale(void)
+{
+	return xi_headless ? 1.0f : modern_addon_scale();
+}
+
+void xi_ui_size(uint32_t *w, uint32_t *h)
+{
+	float s = xi_ui_scale();
+
+	d3d8_backbuffer_size(w, h);
+	if (*w && *h && s != 1.0f) {
+		*w = (uint32_t)lroundf((float)*w / s);
+		*h = (uint32_t)lroundf((float)*h / s);
+	}
+}
+
+static int layer_mouse(int msg, int x, int y, int delta)
+{
+	return g_layer && g_layer->mouse && g_layer->mouse(msg, x, y, delta);
+}
+
+static int layer_key(uint32_t scancode, int down, uint32_t dik)
+{
+	return g_layer && g_layer->key && g_layer->key(scancode, down, dik);
+}
+
+static int layer_text(const char *utf8)
+{
+	return g_layer && g_layer->text && g_layer->text(utf8);
+}
+
+static int layer_wants_mouse(void)
+{
+	return g_layer && g_layer->wants_mouse && g_layer->wants_mouse();
+}
+
 /* --- the hook ------------------------------------------------------------- */
 
 static float g_sx = 1,
@@ -371,7 +427,7 @@ static int mouse(int msg, float px, float py, int delta)
 		float s = xi_ui_scale();
 		x = (int)(vx / s), y = (int)(vy / s);
 	}
-	int taken = xi_gui_mouse(msg, x, y, delta);
+	int taken = layer_mouse(msg, x, y, delta);
 	struct xi_event e;
 	memset(&e, 0, sizeof e);
 	e.name = "mouse";
@@ -420,7 +476,7 @@ static int hook(const void *ev, int ww, int wh)
 	case SDL_EVENT_KEY_UP: {
 		int down = e->type == SDL_EVENT_KEY_DOWN;
 		uint8_t dik = input_dik(e->key.scancode);
-		int taken = xi_gui_key((uint32_t)e->key.scancode, down, dik);
+		int taken = layer_key((uint32_t)e->key.scancode, down, dik);
 		int game_taken = 0;
 
 		if ((!down || !taken) && user32_game_event_hook)
@@ -453,18 +509,20 @@ static int hook(const void *ev, int ww, int wh)
 		return (down && taken) || (!down && game_taken);
 	}
 	case SDL_EVENT_TEXT_INPUT:
-		if (xi_gui_text(e->text.text))
+		if (layer_text(e->text.text))
 			return 1;
 		return user32_game_event_hook ? user32_game_event_hook(e) : 0;
 	case SDL_EVENT_WINDOW_FOCUS_GAINED:
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
-		xi_gui_focus(e->type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+		if (g_layer && g_layer->focus)
+			g_layer->focus(e->type == SDL_EVENT_WINDOW_FOCUS_GAINED);
 		if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST &&
 		    user32_game_event_hook)
 			user32_game_event_hook(e);
 		return 0;
 	case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-		xi_gui_mouse_leave();
+		if (g_layer && g_layer->mouse_leave)
+			g_layer->mouse_leave();
 		return 0;
 	default:
 		return 0;
@@ -601,7 +659,8 @@ static void xpad(uint32_t user, XPad *pad)
 
 static void quit(void)
 {
-	addons_shutdown();
+	if (g_on_quit)
+		g_on_quit();
 }
 
 void xi_input_init(void)
@@ -609,7 +668,7 @@ void xi_input_init(void)
 	if (SDL_getenv("FFXI_TEST_PAD")) /* pad present before the game looks */
 		test_pad_attach();
 	user32_event_hook = hook;
-	user32_overlay_pointer = xi_gui_wants_mouse;
+	user32_overlay_pointer = layer_wants_mouse;
 	user32_quit_hook = quit;
 	dinput_xpad_hook = xpad;
 	(void)name_of_dik;

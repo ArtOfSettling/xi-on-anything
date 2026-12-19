@@ -1218,6 +1218,12 @@ static int lua_active(void)
 	return g_naddons != 0;
 }
 
+/* The overlay over the game's input (svc/keys.h). */
+static const struct xi_input_layer g_gui_layer = {
+	xi_gui_mouse, xi_gui_key,	  xi_gui_text,
+	xi_gui_focus, xi_gui_mouse_leave, xi_gui_wants_mouse,
+};
+
 /* The Lua addons' place on the event bus (svc/events.h). */
 static const struct xi_events_client g_lua_client = {
 	xi_lua_raise,
@@ -1242,7 +1248,8 @@ void addons_init(const AddonsSetup *s)
 #endif
 	xi_events_add(&g_lua_client);
 	xi_chat_set_router(xi_command);
-	xi_input_init();
+	xi_input_set_layer(&g_gui_layer);
+	xi_input_on_quit(addons_shutdown);
 	xi_gui_init();
 	xi_log("data in %s", xi_data_dir());
 	/*
@@ -1308,20 +1315,6 @@ void addons_frame(void)
 		xi_frame_draw("postrender");
 	}
 	xi_prof_frame_end();
-}
-
-float xi_ui_scale(void)
-{
-	return xi_headless ? 1.0f : modern_addon_scale();
-}
-
-void xi_ui_size(uint32_t *w, uint32_t *h)
-{
-	d3d8_backbuffer_size(w, h);
-	float s = xi_ui_scale();
-	if (*w && *h && s != 1.0f)
-		*w = (uint32_t)lroundf((float)*w / s),
-		*h = (uint32_t)lroundf((float)*h / s);
 }
 
 /* The frame's drawing events, inside the overlay's frame. */

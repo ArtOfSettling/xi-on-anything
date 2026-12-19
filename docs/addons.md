@@ -41,9 +41,9 @@ windows, text and images over the game's frame.
 |---|---|
 | Recompiler wraps | `recomp/recomp.py --wraps`, `recomp/meta/builds.json` "wraps", `runtime/runtime.h` rt_arg/rt_return, the hook registry (`RT_WRAP`, `RT_NEXT`: `runtime/hookreg.c`) |
 | Core: addons, states, errors, crash guard | `host/addons/core.c`, `host.h`, `addons.h` |
-| Services on every platform: events, chat, packets, code patches | `host/svc/events.c`, `chat.c`, `packets.c`, `patch.c`, `guest.c`; set up by `svc.c` |
+| Services on every platform: events, chat, packets, input, code patches | `host/svc/events.c`, `chat.c`, `packets.c`, `patch.c`, `guest.c`; set up by `svc.c` |
 | Commands, scripts, aliases | `host/addons/cmd.c` |
-| Input, binds | `host/addons/keys.c` (+ `user32_event_hook` in user32.c) |
+| Input, binds; the overlay takes input first as its layer | `host/svc/keys.c` (+ `user32_event_hook` in user32.c) |
 | Overlay: ImGui, text objects, primitives, textures | `host/addons/gui.cpp` (+ `d3d8_set_overlay`, `GfxDraw.scissor`) |
 | Ashita's ImGui manager for Lua | `host/addons/gui_lua.cpp`, `tools/addons/gen_imgui_lua.py` |
 | Native `xi.*` | `host/addons/lua_xi.c` |
