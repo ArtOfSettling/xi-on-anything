@@ -1671,7 +1671,7 @@ static const Row MODS_ROWS[] = {
 	  0,
 	  0,
 	  "Your gear and equip sets, for touch. Replaces the game's Equipment window." },
-	{ "Menu hub",
+	{ "Main menu",
 	  "@mods6",
 	  TOGGLE,
 	  2,
@@ -1679,7 +1679,7 @@ static const Row MODS_ROWS[] = {
 	  { 0, 1 },
 	  0,
 	  0,
-	  "One touch screen for every menu, with what is new. Replaces the game's main menu." },
+	  "The game's main menu as one touch screen, with its sub-menus as lists. Replaces the game's main menu." },
 };
 
 static const Row INTERFACE_ROWS[] = {

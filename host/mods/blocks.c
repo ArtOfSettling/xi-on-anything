@@ -52,7 +52,7 @@
  * The main menu key: event 7 with no menu focused, from the menu manager
  * and the command menus. It refuses during a target pick, while typing,
  * and in a few other states; else it opens "menuwind". No caller reads
- * the result. The hub opens in its place: while it runs, menu_open
+ * the result. The main menu mod opens in its place: while it runs, menu_open
  * refuses "menuwind". Other code opens "menuwind" directly (page 2,
  * windows that return to the menu) and stays the game's.
  */
@@ -86,7 +86,7 @@ static int name_is(uint32_t p, const char *name)
 #endif
 
 #if defined(FFXI_WRAP_MAIN_MENU_OPEN)
-static int g_main_key; /* inside main_menu_open: "menuwind" is the hub */
+static int g_main_key; /* inside main_menu_open: "menuwind" is the mod's */
 static int g_main_pass; /* the next main menu is the game's own */
 
 static int monstrosity(void)
@@ -452,6 +452,166 @@ void mods_map_mode(int mog)
 #else
 	(void)mog;
 #endif
+}
+
+/*
+ * The sub-menus' handlers live as long as the interface too, and are set
+ * up with it. Their input (vtable slot 6) only opens the row's screen on a
+ * confirm; none reads the window. A row runs through the handler's slot 6
+ * as it is now, as a confirm in the game does: Config > Advanced
+ * (host/modern.c) gives the Config list a vtable copy whose input adds its
+ * own rows. input is the game's own, to tell the two apart.
+ */
+static int sub_menu(int menu, uint32_t *holder, uint32_t *input)
+{
+	switch (menu) {
+#if defined(FFXI_MODS_STATUS_MENU_HOLDER) && \
+	defined(FFXI_MODS_STATUS_MENU_INPUT)
+	case MOD_SUB_STATUS:
+		*holder = FFXI_MODS_STATUS_MENU_HOLDER;
+		*input = FFXI_MODS_STATUS_MENU_INPUT;
+		return 1;
+#endif
+#if defined(FFXI_MODS_MAGIC_MENU_HOLDER) && defined(FFXI_MODS_MAGIC_MENU_INPUT)
+	case MOD_SUB_MAGIC:
+		*holder = FFXI_MODS_MAGIC_MENU_HOLDER;
+		*input = FFXI_MODS_MAGIC_MENU_INPUT;
+		return 1;
+#endif
+#if defined(FFXI_MODS_ABILITY_MENU_HOLDER) && \
+	defined(FFXI_MODS_ABILITY_MENU_INPUT)
+	case MOD_SUB_ABILITIES:
+		*holder = FFXI_MODS_ABILITY_MENU_HOLDER;
+		*input = FFXI_MODS_ABILITY_MENU_INPUT;
+		return 1;
+#endif
+#if defined(FFXI_MODS_MISSION_MENU_HOLDER) && \
+	defined(FFXI_MODS_MISSION_MENU_INPUT)
+	case MOD_SUB_MISSIONS:
+		*holder = FFXI_MODS_MISSION_MENU_HOLDER;
+		*input = FFXI_MODS_MISSION_MENU_INPUT;
+		return 1;
+#endif
+#if defined(FFXI_MODS_MACRO_MENU_HOLDER) && defined(FFXI_MODS_MACRO_MENU_INPUT)
+	case MOD_SUB_MACROS:
+		*holder = FFXI_MODS_MACRO_MENU_HOLDER;
+		*input = FFXI_MODS_MACRO_MENU_INPUT;
+		return 1;
+#endif
+#if defined(FFXI_MODS_COMM_MENU_HOLDER) && defined(FFXI_MODS_COMM_MENU_INPUT)
+	case MOD_SUB_COMM:
+		*holder = FFXI_MODS_COMM_MENU_HOLDER;
+		*input = FFXI_MODS_COMM_MENU_INPUT;
+		return 1;
+#endif
+#if defined(FFXI_MODS_CONFIG_MENU_HOLDER) && \
+	defined(FFXI_MODS_CONFIG_MENU_INPUT)
+	case MOD_SUB_CONFIG:
+		*holder = FFXI_MODS_CONFIG_MENU_HOLDER;
+		*input = FFXI_MODS_CONFIG_MENU_INPUT;
+		return 1;
+#endif
+	default:
+		(void)holder;
+		(void)input;
+		return 0;
+	}
+}
+
+/* The main menu row that opens each sub-menu, and the sub-menu's window. */
+static const struct {
+	int page, row;
+	char name[17];
+} SUB_MENUS[MOD_SUB_COUNT] = {
+	[MOD_SUB_STATUS] = { 0, 1, "menu    statcom2" },
+	[MOD_SUB_MAGIC] = { 0, 3, "menu    mgcmenu " },
+	[MOD_SUB_ABILITIES] = { 0, 5, "menu    abimenu " },
+	[MOD_SUB_MISSIONS] = { 1, 1, "menu    missionm" },
+	[MOD_SUB_MACROS] = { 1, 6, "menu    mcrmenu " },
+	[MOD_SUB_COMM] = { 1, 9, "menu    commenu " },
+	[MOD_SUB_CONFIG] = { 1, 7, "menu    configwi" },
+};
+
+int mods_sub_menu_driven(int menu)
+{
+#if defined(MENU_ROWS) && defined(FFXI_MODS_MENU_IS_OPEN)
+	uint32_t holder, input;
+
+	return menu >= 0 && menu < MOD_SUB_COUNT &&
+	       sub_menu(menu, &holder, &input);
+#else
+	(void)menu;
+	return 0;
+#endif
+}
+
+/* The input of the handler at holder, or 0. */
+static uint32_t sub_menu_input(uint32_t holder, uint32_t *h)
+{
+	uint32_t vt;
+
+	*h = rd32(holder);
+	vt = *h && xi_mapped(*h, 4) ? rd32(*h) : 0;
+	return vt && xi_mapped(vt + 0x18, 4) ? rd32(vt + 0x18) : 0;
+}
+
+/* The handler at holder, when its window is open. */
+static uint32_t sub_menu_ready(int menu, uint32_t holder, uint32_t *input)
+{
+#if defined(FFXI_MODS_MENU_IS_OPEN)
+	static uint32_t names[MOD_SUB_COUNT];
+	uint32_t h;
+
+	*input = sub_menu_input(holder, &h);
+	if (!*input)
+		return 0;
+	if (!names[menu])
+		names[menu] = gheap_strdup(SUB_MENUS[menu].name);
+	if (!names[menu] ||
+	    !(guest_thiscall(FFXI_MODS_MENU_IS_OPEN, 0, 1, &names[menu]) &
+	      0xff))
+		return 0;
+	return h;
+#else
+	(void)menu;
+	(void)holder;
+	(void)input;
+	return 0;
+#endif
+}
+
+int mods_config_advanced(void)
+{
+	uint32_t holder, input, h, now;
+
+	if (!mods_sub_menu_driven(MOD_SUB_CONFIG) ||
+	    !sub_menu(MOD_SUB_CONFIG, &holder, &input))
+		return 0;
+	now = sub_menu_input(holder, &h);
+	return now && now != input;
+}
+
+/*
+ * The sub-menu stays open under the row's screen, as when a player picks
+ * the row, so closing that screen goes back to it as the game expects.
+ * The row runs only when the sub-menu really opened: the main menu row
+ * may refuse with a message instead.
+ */
+int mods_sub_menu_row(int menu, int row)
+{
+	uint32_t holder = 0, input = 0, h;
+	uint32_t args[2] = { 5, (uint32_t)row }; /* event 5: confirm */
+
+	if (menu < 0 || menu >= MOD_SUB_COUNT ||
+	    !mods_main_menu_row(SUB_MENUS[menu].page, SUB_MENUS[menu].row))
+		return 0;
+	if (row < 1 || !sub_menu(menu, &holder, &input))
+		return 1;
+	h = sub_menu_ready(menu, holder, &input);
+	if (!h)
+		return 1;
+	guest_thiscall(input, h, 2, args);
+	return 2;
 }
 
 /* The menu's open slot closes it again in these (2026-12-03 0x10141580). */

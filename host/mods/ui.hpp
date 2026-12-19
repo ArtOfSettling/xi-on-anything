@@ -10,6 +10,12 @@
 ImFont *mod_font(int bold);
 /* The addons' pixels per point of the window, for an overlay w wide. */
 float mod_points(float w);
+/*
+ * Text at `at`, shrunk to fit w (to 3/4 of size at most), then clipped to
+ * it. centre puts it in the middle of w.
+ */
+void mod_text(ImDrawList *dl, bool bold, float size, ImVec2 at, float w,
+	      ImU32 col, const char *t, bool centre = false);
 
 /*
  * Buffs and debuffs: yours (self) or a party member's 1-5 (by server id),

@@ -45,6 +45,22 @@ float mod_points(float w)
 	return w / ((float)pw / ds);
 }
 
+void mod_text(ImDrawList *dl, bool bold, float size, ImVec2 at, float w,
+	      ImU32 col, const char *t, bool centre)
+{
+	ImFont *f = mod_font(bold);
+	ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t);
+
+	if (sz.x > w && sz.x > 0) {
+		size = SDL_max(size * w / sz.x, size * 0.75f);
+		sz = f->CalcTextSizeA(size, FLT_MAX, 0, t);
+	}
+	if (centre && sz.x < w)
+		at.x += (w - sz.x) / 2;
+	ImVec4 clip(at.x, at.y, at.x + w, at.y + sz.y + 2);
+	dl->AddText(f, size, at, col, t, NULL, 0, &clip);
+}
+
 /* player_t and statusiconsentry_t (host/addons/game_fields.inc) */
 enum : uint32_t {
 	PL_STATUS_ICONS = 0x2cc, /* i16[32], with the timers below */

@@ -1,15 +1,20 @@
 /*
- * Menu hub: the game's main menu as one touch sheet.
+ * Main menu: the game's main menu as one touch sheet.
  *
- *  - The menu key, or the Menu key on the left edge, opens a sheet of 16
- *    tiles in place of the game's main menu (blocks.c). A tile runs the
- *    game's own menu row, so its checks, sounds and messages stay.
- *    Equipment and Trusts open those mods when they are on.
+ *  - The menu key, or the Menu key on the left edge, opens a grid of the
+ *    rows of both pages of the game's menu, in place of that menu
+ *    (blocks.c). A tile runs the game's own row, so its checks, sounds and
+ *    messages stay. Equipment and Trusts open those mods when they are on.
+ *  - Status, Magic, Abilities, Missions, Macros, Communication and Config
+ *    open as lists (menulist.cpp). A row opens the game's sub-menu by its
+ *    main menu row and runs the sub-menu's row, so the game's own screen
+ *    opens. Builds that cannot run those rows open the game's sub-menu.
  *  - Tiles show what changed: job and levels, bag space, party size, the
- *    zone, macro set, treasure waiting for your lot, new linkshell lines.
- *  - Recent lists the last tiles, equip sets and tells, newest first.
- *  - Game menu opens the game's own menu, for the rows the hub leaves out.
+ *    zone, macro set, tells and new linkshell lines.
+ *  - Recent lists the last rows, equip sets and tells, newest first.
+ *  - Game menu opens the game's own menu.
  *
+ * Its key in mods.cfg stays "hub", so the saved on or off carries over.
  * Monstrosity keeps the game's menu. Game data is read in frame() on the
  * game thread. draw() uses only that.
  */
@@ -22,6 +27,7 @@
 
 #include "../svc/game.h"
 #include "host.h"
+#include "menulist.hpp"
 #include "mods.h"
 #include "../svc/res.h"
 #include "ui.hpp"
@@ -30,7 +36,7 @@
 namespace
 {
 
-/* player_t, partymember_t, inventory_t (host/addons/game_fields.inc) */
+/* player_t, partymember_t (host/addons/game_fields.inc) */
 enum : uint32_t {
 	PL_MAIN_JOB = 0x8,
 	PL_MAIN_LEVEL = 0x9,
@@ -39,54 +45,231 @@ enum : uint32_t {
 	PM_TARGET_INDEX = 0x1c,
 	PM_ZONE = 0x32,
 	PM_ACTIVE = 0x7a,
-	/* the treasure pool: 10 slots; Use 2 is in the pool, Status 0 unlotted */
-	INV_POOL = 0xfcb4,
-	POOL_SLOT = 0x58,
-	POOL_USE = 0x0,
-	POOL_STATUS = 0x30,
 };
 
+/* In the design's order. */
 enum Tile {
 	T_STATUS,
 	T_EQUIP,
-	T_ITEMS,
 	T_MAGIC,
+	T_ITEMS,
 	T_ABILITIES,
 	T_TRUSTS,
 	T_PARTY,
-	T_MAP,
+	T_TRADE,
+	T_SEARCH,
 	T_LINKSHELL,
-	T_MACROS,
-	T_TREASURE,
-	T_EMOTES,
+	T_SYNTHESIS,
+	T_REGION,
+	T_MAP,
+	T_MISSIONS,
+	T_QUESTS,
 	T_KEY_ITEMS,
+	T_VIEW_HOUSE,
+	T_BAZAAR,
+	T_MACROS,
+	T_COMM,
+	T_HELP_DESK,
 	T_CONFIG,
-	T_GAME_MENU,
 	T_LOG_OUT,
+	T_SHUT_DOWN,
 	NTILES,
 };
 
-const char *const NAMES[NTILES] = {
-	"Status",    "Equipment", "Items",     "Magic",	  "Abilities", "Trusts",
-	"Party",     "Map",	  "Linkshell", "Macros",  "Treasure",  "Emotes",
-	"Key Items", "Config",	  "Game menu", "Log out",
+/* A tile: its main menu page and row, and the list it opens (-1 none). */
+struct TileDef {
+	const char *name;
+	int page, row, sub;
+};
+
+const TileDef TILES[NTILES] = {
+	{ "Status", 0, 1, MOD_SUB_STATUS },
+	{ "Equipment", 0, 2, -1 },
+	{ "Magic", 0, 3, MOD_SUB_MAGIC },
+	{ "Items", 0, 4, -1 },
+	{ "Abilities", 0, 5, MOD_SUB_ABILITIES },
+	{ "Trusts", -1, 0, -1 },
+	{ "Party", 0, 6, -1 },
+	{ "Trade", 0, 7, -1 },
+	{ "Search", 0, 8, -1 },
+	{ "Linkshell", 0, 9, -1 },
+	{ "Synthesis", 0, 10, -1 },
+	{ "Region Info", 0, 11, -1 },
+	{ "Map", 0, 12, -1 },
+	{ "Missions", 1, 1, MOD_SUB_MISSIONS },
+	{ "Quests", 1, 2, -1 },
+	{ "Key Items", 1, 3, -1 },
+	{ "View House", 1, 4, -1 },
+	{ "Bazaar", 1, 5, -1 },
+	{ "Macros", 1, 6, MOD_SUB_MACROS },
+	{ "Communication", 1, 9, MOD_SUB_COMM },
+	{ "Help Desk", 1, 8, -1 },
+	{ "Config", 1, 7, MOD_SUB_CONFIG },
+	{ "Log Out", 1, 12, -1 },
+	{ "Shut Down", 1, 11, -1 },
+};
+
+/*
+ * A sub-menu row: its label and help line from the client's English
+ * layouts (ROM/119/51.DAT, help table 55651), and the row id its input
+ * handler takes. In screen order.
+ */
+struct Entry {
+	const char *label, *help;
+	int row;
+};
+
+const Entry STATUS_ROWS[] = {
+	{ "Profile",
+	  "View your profile including current allegiance and title.", 1 },
+	{ "Job Levels", "View all job levels achieved so far.", 2 },
+	{ "Master Levels", "View all master levels achieved so far.", 12 },
+	{ "Combat Skl.", "View current combat skills.", 3 },
+	{ "Magic Skl.", "View current magic skills.", 4 },
+	{ "Craft Skl.", "View current craft skills.", 5 },
+	{ "Currencies",
+	  "Displays the currencies earned from various pieces of content.", 6 },
+	{ "Currencies 2",
+	  "Displays the currencies earned from various pieces of content.",
+	  10 },
+	{ "Unity", "Display a list of items related to Unity Concord.", 11 },
+	{ "Play Time", "Display total time spent in Vana'diel.", 9 },
+	{ "Merit Points",
+	  "Specialize your character by trading merit points for various skill and attribute adjustments.",
+	  7 },
+	{ "Job Points",
+	  "Displays the list of jobs to which you may apply job points.", 8 },
+	{ "Trust Ascension",
+	  "View alter ego points and change celestite for each alter ego type.",
+	  13 },
+};
+
+enum { MAGIC_TRUST = 8 };
+
+const Entry MAGIC_ROWS[] = {
+	{ "White Magic", "View list of white magic.", 1 },
+	{ "Black Magic", "View list of black magic.", 2 },
+	{ "Songs", "View list of bard songs.", 3 },
+	{ "Ninjutsu", "View list of ninjutsu.", 4 },
+	{ "Summoning", "View list of summoning magic.", 5 },
+	{ "Blue Magic",
+	  "View list of blue magic. Exceeding certain values (8/16/24) allows the bestowal of Job Trait effects.",
+	  6 },
+	{ "Geomancy", "View list of geomancy.", 7 },
+	{ "Trust", "Display a list of Trust magic.", MAGIC_TRUST },
+};
+
+const Entry ABILITY_ROWS[] = {
+	{ "Job Traits", "View bonuses and other traits of current jobs.", 1 },
+	{ "Job Abil.", "Activate special abilities of current jobs.", 2 },
+	{ "Weapon Skl.",
+	  "Use TP to perform special attacks associated with equipped weapon type.",
+	  3 },
+	{ "Ranged Atk.", "Attack current target with ranged weapon.", 4 },
+	{ "Mount", "Call forth your mount.", 6 },
+	{ "Pet Command", "Issue command to pet monster.", 5 },
+};
+
+/* The rows have no help lines; the story titles (table 55652) stand in. */
+const Entry MISSION_ROWS[] = {
+	{ "Nations", "", 1 },
+	{ "Zilart", "Rise of the Zilart", 2 },
+	{ "Promathia", "Chains of Promathia", 3 },
+	{ "Aht Urhgan", "Treasures of Aht Urhgan", 4 },
+	{ "Altana", "Wings of the Goddess", 5 },
+	{ "Adoulin", "Seekers of Adoulin", 7 },
+	{ "Add-ons", "", 6 },
+};
+
+const Entry MACRO_ROWS[] = {
+	{ "Edit Macro", "Edit the user-defined macros in your macro palettes.",
+	  1 },
+	{ "Edit Equip. Set", "Edit equipment sets.", 2 },
+};
+
+const Entry COMM_ROWS[] = {
+	{ "Friend List", "Use the PlayOnline viewer's Friend List functions.",
+	  1 },
+	{ "Emote List", "Display the Emote List.", 2 },
+};
+
+enum { CONFIG_ADVANCED = 14 };
+
+const Entry CONFIG_ROWS[] = {
+	{ "Gameplay", "Adjust in-game settings exclusive to FINAL FANTASY XI.",
+	  1 },
+	{ "Chat Filters",
+	  "Adjust the filter settings for text in the log window.", 2 },
+	{ "Font Colors",
+	  "Adjust the color of different types of text in the log window.", 3 },
+	{ "Windows", "Adjust log window settings.", 4 },
+	{ "Log",
+	  "Designate which messages appear in which window. Only active when multiple log windows are displayed.",
+	  10 },
+	{ "Misc.", "Adjust miscellaneous settings for FINAL FANTASY XI.", 5 },
+	{ "Misc. 2",
+	  "Adjust other miscellaneous settings for FINAL FANTASY XI.", 6 },
+	{ "Misc. 3",
+	  "Adjust further miscellaneous settings for FINAL FANTASY XI.", 11 },
+	{ "Misc. 4",
+	  "Adjust yet more miscellaneous settings for FINAL FANTASY XI.", 12 },
+	{ "Effects", "Remove onscreen battle effects to improve frame rate.",
+	  7 },
+	{ "Mouse/Cam.", "Adjust the mouse and camera settings.", 8 },
+	{ "Global", "Adjust global options that affect all of PlayOnline.", 9 },
+	{ "Gamepad", "Boots up the FINAL FANTASY XI GAMEPAD Config program.",
+	  13 },
+	/* host/modern.c's, after the game's last: only when it is there */
+	{ "Advanced",
+	  "Display, graphics, shadows, lighting, atmosphere, water, the interface and addons.",
+	  CONFIG_ADVANCED },
+};
+
+struct SubDef {
+	int tile;
+	const Entry *rows;
+	int nrows;
+};
+
+/* By enum ModSubMenu. */
+const SubDef SUBS[MOD_SUB_COUNT] = {
+	{ T_STATUS, STATUS_ROWS, (int)SDL_arraysize(STATUS_ROWS) },
+	{ T_MAGIC, MAGIC_ROWS, (int)SDL_arraysize(MAGIC_ROWS) },
+	{ T_ABILITIES, ABILITY_ROWS, (int)SDL_arraysize(ABILITY_ROWS) },
+	{ T_MISSIONS, MISSION_ROWS, (int)SDL_arraysize(MISSION_ROWS) },
+	{ T_MACROS, MACRO_ROWS, (int)SDL_arraysize(MACRO_ROWS) },
+	{ T_COMM, COMM_ROWS, (int)SDL_arraysize(COMM_ROWS) },
+	{ T_CONFIG, CONFIG_ROWS, (int)SDL_arraysize(CONFIG_ROWS) },
 };
 
 enum {
 	RECENT = 6,
 	MAX_SPOTS = 48,
-	POOL_SLOTS = 10,
+	MAX_ROWS = 16,
+	/* Recent's arg for a sub-menu row: RECENT_ROW + sub * 32 + row */
+	RECENT_ROW = 100,
 };
 
 /* points */
-const float MARGIN = 8, KEY = 44, HEAD_H = 32, RECENT_W = 190, ROW_H = 44,
-	    GAP = 4;
+const float SIDE = 58, TOP = 14, KEY = 44, HEAD_H = 44, GAP = 6, TILE_H = 58,
+	    RECENT_W = 150;
 
-const ImU32 BADGE = IM_COL32(220, 70, 60, 255),
-	    DOT = IM_COL32(240, 200, 90, 255),
-	    SUB = IM_COL32(235, 238, 242, 170);
+const ImU32 BADGE = IM_COL32(220, 70, 60, 255), SCRIM = IM_COL32(0, 0, 0, 184),
+	    TILE_BG = IM_COL32(16, 16, 16, 235),
+	    TILE_EDGE = IM_COL32(42, 42, 42, 255),
+	    DIM = IM_COL32(154, 154, 154, 255);
 
-enum Kind { K_NONE, K_BACK, K_SHEET, K_KEY, K_CLOSE, K_TILE, K_RECENT };
+enum Kind {
+	K_NONE,
+	K_BACK, /* outside the sheet */
+	K_SHEET,
+	K_KEY,
+	K_CLOSE,
+	K_GAME_MENU,
+	K_TIME,
+	K_TILE,
+	K_RECENT,
+};
 
 struct Spot {
 	Kind kind;
@@ -97,7 +280,7 @@ struct Spot {
 struct TileNow {
 	char sub[48];
 	int badge;
-	bool dot, grey;
+	bool hot, grey;
 };
 
 struct RecentNow {
@@ -106,25 +289,41 @@ struct RecentNow {
 };
 
 struct St {
-	bool open = false, have = false;
-	int tells = 0, linkshell = 0; /* lines since last looked */
+	bool open = false;
+	int level = -1; /* the list shown (enum ModSubMenu), -1 the grid */
+	int tells = 0, tells_seen = 0, linkshell = 0; /* since last looked */
 	/* read in frame() */
 	TileNow tiles[NTILES] = {};
-	bool mog = false;
+	bool mog = false, trust_mod = false, advanced = false;
 	RecentNow recent[RECENT] = {};
 	int nrecent = 0;
-	/* the held pointer */
+	/* the held pointer; list: it went to the list */
 	int held = -1;
+	bool list = false;
 	Spot press = {};
 	/* this frame's layout */
 	Spot spots[MAX_SPOTS];
 	int nspots = 0;
 	float pt = 1;
+	MenuList menu;
 } S;
+
+/* The rows a list shows: Config's Advanced only where it exists. */
+int sub_rows(int sub)
+{
+	int n = SUBS[sub].nrows;
+
+	return sub == MOD_SUB_CONFIG && !S.advanced ? n - 1 : n;
+}
 
 int lang(void)
 {
 	return xi_game_language() == 0 ? 1 : 0;
+}
+
+const char *tile_name(int t)
+{
+	return t == T_MAP && S.mog ? "Mog House" : TILES[t].name;
 }
 
 /* --- what the tiles show ------------------------------------------------- */
@@ -136,13 +335,14 @@ const char *job_abbr(int id)
 	return j && j->abbr[lang()] ? j->abbr[lang()] : "";
 }
 
-void read_status(void)
+void read_jobs(void)
 {
 	uint32_t p = xi_game_player();
 	TileNow *t = &S.tiles[T_STATUS];
 	int mj, sj;
 
 	t->sub[0] = 0;
+	S.tiles[T_ABILITIES].sub[0] = 0;
 	if (!p)
 		return;
 	mj = xi_game_rd8(p + PL_MAIN_JOB);
@@ -154,6 +354,9 @@ void read_status(void)
 	else if (mj)
 		snprintf(t->sub, sizeof(t->sub), "%s%d", job_abbr(mj),
 			 xi_game_rd8(p + PL_MAIN_LEVEL));
+	if (mj)
+		snprintf(S.tiles[T_ABILITIES].sub,
+			 sizeof(S.tiles[T_ABILITIES].sub), "%s", job_abbr(mj));
 }
 
 /* Party size, and how many of them are trusts you called. */
@@ -179,30 +382,14 @@ void read_party(void)
 	if (trusts)
 		snprintf(S.tiles[T_TRUSTS].sub, sizeof(S.tiles[T_TRUSTS].sub),
 			 "%d called", trusts);
+	else if (S.trust_mod)
+		snprintf(S.tiles[T_TRUSTS].sub, sizeof(S.tiles[T_TRUSTS].sub),
+			 "Opens mod");
 	S.tiles[T_PARTY].grey = mods_party_trusts_only() != 0;
 
 	z = pm0 ? res_zone(xi_game_rd16(pm0 + PM_ZONE)) : NULL;
 	snprintf(S.tiles[T_MAP].sub, sizeof(S.tiles[T_MAP].sub), "%s",
 		 z && z->name[lang()] ? z->name[lang()] : "");
-}
-
-void read_treasure(void)
-{
-	uint32_t inv = xi_game_inventory();
-	TileNow *t = &S.tiles[T_TREASURE];
-
-	t->badge = 0;
-	t->dot = false;
-	for (uint32_t k = 0; inv && k < POOL_SLOTS; ++k) {
-		uint32_t s = inv + INV_POOL + k * POOL_SLOT;
-
-		if (xi_game_rd8(s + POOL_USE) != 2)
-			continue;
-		++t->badge;
-		if (!xi_game_rd8(s + POOL_STATUS))
-			t->dot = true;
-	}
-	t->grey = t->badge == 0;
 }
 
 void read_recent(void)
@@ -220,14 +407,22 @@ void read_recent(void)
 	}
 }
 
+void set_sub(int t, const char *fmt, int n)
+{
+	S.tiles[t].sub[0] = 0;
+	if (n > 0)
+		snprintf(S.tiles[t].sub, sizeof(S.tiles[t].sub), fmt, n);
+}
+
 void refresh(void)
 {
 	int c = xi_game_container_count(0), m = xi_game_container_max(0);
 	int book, set, own;
 
-	read_status();
+	S.trust_mod = mods_blocks(MOD_BLOCK_TRUST_LIST) != 0;
+	S.advanced = mods_config_advanced() != 0;
+	read_jobs();
 	read_party();
-	read_treasure();
 	read_recent();
 	/* slots run 1..max-1 */
 	S.tiles[T_ITEMS].sub[0] = 0;
@@ -238,106 +433,136 @@ void refresh(void)
 	if (mods_macro_now(&book, &set))
 		snprintf(S.tiles[T_MACROS].sub, sizeof(S.tiles[T_MACROS].sub),
 			 "Book %d, Set %d", book + 1, set + 1);
+	snprintf(S.tiles[T_EQUIP].sub, sizeof(S.tiles[T_EQUIP].sub), "%s",
+		 mods_blocks(MOD_BLOCK_EQUIP_WINDOW) ? "Opens mod" : "");
+	set_sub(T_MAGIC, "%d lists", (int)SDL_arraysize(MAGIC_ROWS));
+	set_sub(T_CONFIG, "%d pages", sub_rows(MOD_SUB_CONFIG));
 	S.mog = mods_mog_house(&own) != 0;
 	S.tiles[T_MAP].grey = S.mog && !own;
+	set_sub(T_LINKSHELL, "%d new", S.linkshell);
 	S.tiles[T_LINKSHELL].badge = S.linkshell;
+	S.tiles[T_LINKSHELL].hot = S.linkshell > 0;
+	set_sub(T_COMM, S.tells_seen == 1 ? "%d tell" : "%d tells",
+		S.tells_seen);
+	S.tiles[T_COMM].hot = S.tells_seen > 0;
 }
 
-/* --- running a tile ------------------------------------------------------ */
+/* --- opening and running ------------------------------------------------- */
 
-void open_hub(void)
+void open_sheet(void)
 {
 	S.open = true;
+	S.level = -1;
+	S.tells_seen = S.tells;
 	S.tells = 0;
 	mods_sheet_claim(&MOD_HUB);
 	refresh();
 }
 
-void close_hub(void)
+void close_sheet(void)
 {
 	S.open = false;
+	S.level = -1;
+	S.list = false;
+	menu_list_reset(&S.menu);
 	mods_sheet_release(&MOD_HUB);
+}
+
+void open_list(int sub)
+{
+	if (S.level < 0)
+		menu_list_reset(&S.menu);
+	else
+		menu_list_rows_top(&S.menu);
+	S.level = sub;
+}
+
+void open_trusts(void)
+{
+	if (mods_blocks(MOD_BLOCK_TRUST_LIST))
+		mods_request_open(MOD_BLOCK_TRUST_LIST);
+	else
+		mods_game_trust_list();
+}
+
+/* The game's own menu stands in for a row this build cannot run. */
+void main_row(int page, int row)
+{
+	if (!mods_main_menu_row(page, row))
+		mods_game_main_menu();
 }
 
 /* Mods that replace a window open it; otherwise the game's own row. */
 void run_tile(int t)
 {
-	if (t != T_GAME_MENU && t != T_LOG_OUT)
-		mods_recent_add(MOD_RECENT_TILE, t,
-				t == T_MAP && S.mog ? "Mog House" : NAMES[t]);
+	mods_recent_add(MOD_RECENT_TILE, t, tile_name(t));
 	switch (t) {
-	case T_STATUS:
-		mods_main_menu_row(0, 1);
-		break;
 	case T_EQUIP:
 		if (!mods_blocks(MOD_BLOCK_EQUIP_WINDOW))
-			mods_main_menu_row(0, 2);
+			main_row(0, 2);
 		else if (!mods_equip_open())
 			mods_request_open(MOD_BLOCK_EQUIP_WINDOW);
 		break;
-	case T_ITEMS:
-		mods_main_menu_row(0, 4);
-		break;
-	case T_MAGIC:
-		mods_main_menu_row(0, 3);
-		break;
-	case T_ABILITIES:
-		mods_main_menu_row(0, 5);
-		break;
 	case T_TRUSTS:
-		if (mods_blocks(MOD_BLOCK_TRUST_LIST))
-			mods_request_open(MOD_BLOCK_TRUST_LIST);
-		else
-			mods_game_trust_list();
+		open_trusts();
 		break;
-	case T_PARTY:
-		mods_main_menu_row(0, 6);
+	case T_TRADE:
+		/* its row uses the menu's own window: only the menu runs it */
+		mods_game_main_menu();
 		break;
 	case T_MAP: {
 		int own;
 
 		mods_map_mode(mods_mog_house(&own));
-		mods_main_menu_row(0, 12);
+		main_row(0, 12);
 		break;
 	}
 	case T_LINKSHELL:
 		S.linkshell = 0;
-		mods_main_menu_row(0, 9);
-		break;
-	case T_MACROS:
-		mods_main_menu_row(1, 6);
-		break;
-	case T_TREASURE:
-		mods_cmd_action(12); /* the command menu's Treasure */
-		break;
-	case T_EMOTES:
-		mods_emote_list();
-		break;
-	case T_KEY_ITEMS:
-		mods_main_menu_row(1, 3);
-		break;
-	case T_CONFIG:
-		mods_main_menu_row(1, 7);
-		break;
-	case T_GAME_MENU:
-		mods_game_main_menu();
-		break;
-	case T_LOG_OUT:
-		/* the game's row asks first; /logout would not */
-		mods_main_menu_row(1, 12);
+		main_row(0, 9);
 		break;
 	default:
+		if (TILES[t].sub >= 0) {
+			/* the game's sub-menu, when its rows cannot be run */
+			if (!mods_sub_menu_row(TILES[t].sub, 0))
+				mods_game_main_menu();
+		} else {
+			main_row(TILES[t].page, TILES[t].row);
+		}
 		break;
 	}
 }
 
+void run_row(int sub, int i)
+{
+	const Entry *e = &SUBS[sub].rows[i];
+	char text[48];
+
+	snprintf(text, sizeof(text), "%s / %s", TILES[SUBS[sub].tile].name,
+		 e->label);
+	mods_recent_add(MOD_RECENT_TILE, RECENT_ROW + sub * 32 + i, text);
+	if (sub == MOD_SUB_MAGIC && e->row == MAGIC_TRUST && S.trust_mod)
+		open_trusts();
+	else if (!mods_sub_menu_row(sub, e->row))
+		mods_game_main_menu();
+}
+
 void run_recent(const RecentNow *r)
 {
-	if (r->kind == MOD_RECENT_TILE && r->arg >= 0 && r->arg < NTILES &&
-	    !S.tiles[r->arg].grey)
-		run_tile(r->arg);
-	else if (r->kind == MOD_RECENT_EQSET && mods_eqset_apply(r->arg))
-		mods_recent_add(MOD_RECENT_EQSET, r->arg, r->text);
+	int sub = (r->arg - RECENT_ROW) / 32, i = (r->arg - RECENT_ROW) % 32;
+
+	if (r->kind == MOD_RECENT_EQSET) {
+		if (mods_eqset_apply(r->arg))
+			mods_recent_add(MOD_RECENT_EQSET, r->arg, r->text);
+	} else if (r->kind != MOD_RECENT_TILE) {
+		return;
+	} else if (r->arg >= 0 && r->arg < NTILES) {
+		if (!S.tiles[r->arg].grey)
+			run_tile(r->arg);
+	} else if (r->arg >= RECENT_ROW && sub < MOD_SUB_COUNT &&
+		   i < sub_rows(sub)) {
+		run_row(sub, i);
+	}
 }
 
 /* --- drawing ------------------------------------------------------------- */
@@ -355,39 +580,26 @@ void spot(Kind k, int i, ImVec2 a, ImVec2 b)
 
 bool pressed(Kind k, int i)
 {
-	return S.held >= 0 && S.press.kind == k && S.press.i == i;
+	return S.held >= 0 && !S.list && S.press.kind == k && S.press.i == i;
 }
 
-/* Text shrunk to fit w, then clipped to it. */
-void text_fit(ImDrawList *dl, bool bold, float size, ImVec2 at, float w,
-	      ImU32 col, const char *t, bool centre = false)
+float text_h(float size)
 {
-	ImFont *f = mod_font(bold);
-	ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t);
-
-	if (sz.x > w && sz.x > 0) {
-		size = SDL_max(size * w / sz.x, size * 0.75f);
-		sz = f->CalcTextSizeA(size, FLT_MAX, 0, t);
-	}
-	if (centre && sz.x < w)
-		at.x += (w - sz.x) / 2;
-	ImVec4 clip(at.x, at.y, at.x + w, at.y + sz.y + 2);
-	dl->AddText(f, size, at, col, t, NULL, 0, &clip);
+	return mod_font(1)->CalcTextSizeA(P(size), FLT_MAX, 0, "A").y;
 }
 
 void key(ImDrawList *dl, Kind k, int i, ImVec2 a, ImVec2 b, const char *t,
-	 bool lit = false, float size = 13)
+	 bool lit = false, float size = 12)
 {
-	float pad = P(4),
-	      th = mod_font(1)->CalcTextSizeA(P(size), FLT_MAX, 0, "A").y;
+	float pad = P(4);
 
 	dl->AddRectFilled(a, b,
 			  lit		? MOD_KEY_LIT :
 			  pressed(k, i) ? MOD_KEY_BG_DOWN :
 					  MOD_KEY_BG);
 	dl->AddRect(a, b, MOD_KEY_EDGE, 0, 0, P(1));
-	text_fit(dl, true, P(size),
-		 ImVec2(a.x + pad, a.y + (b.y - a.y - th) / 2),
+	mod_text(dl, true, P(size),
+		 ImVec2(a.x + pad, a.y + (b.y - a.y - text_h(size)) / 2),
 		 b.x - a.x - 2 * pad, lit ? MOD_TEXT_DARK : MOD_TEXT, t, true);
 	spot(k, i, a, b);
 }
@@ -402,97 +614,143 @@ void badge(ImDrawList *dl, float x, float y, int n)
 	w = SDL_max(h,
 		    mod_font(1)->CalcTextSizeA(size, FLT_MAX, 0, t).x + P(8));
 	dl->AddRectFilled(ImVec2(x - w, y), ImVec2(x, y + h), BADGE, h / 2);
-	text_fit(dl, true, size, ImVec2(x - w, y + P(1)), w, MOD_TEXT, t, true);
+	mod_text(dl, true, size, ImVec2(x - w, y + P(1)), w, MOD_TEXT, t, true);
 }
 
 void draw_tile(ImDrawList *dl, int t, ImVec2 a, ImVec2 b)
 {
 	const TileNow *n = &S.tiles[t];
-	float pad = P(8), rx = b.x - pad;
-	const char *name = t == T_MAP && S.mog ? "Mog House" : NAMES[t];
+	float pad = P(9), rx = b.x - pad;
 
 	dl->AddRectFilled(a, b,
 			  pressed(K_TILE, t) && !n->grey ? MOD_KEY_BG_DOWN :
-							   MOD_KEY_BG);
-	dl->AddRect(a, b, MOD_KEY_EDGE, 0, 0, P(1));
+							   TILE_BG);
+	dl->AddRect(a, b, TILE_EDGE, 0, 0, P(1));
 	if (n->badge > 0) {
-		badge(dl, rx, a.y + pad, n->badge);
-		rx -= P(28);
+		badge(dl, rx, a.y + P(7), n->badge);
+		rx -= P(24);
 	}
-	if (n->dot)
-		dl->AddCircleFilled(ImVec2(rx - P(4), a.y + pad + P(8)), P(5),
-				    DOT);
-	text_fit(dl, true, P(15), ImVec2(a.x + pad, a.y + pad),
-		 rx - a.x - pad - P(10), n->grey ? MOD_TEXT_DIM : MOD_TEXT,
-		 name);
+	mod_text(dl, false, P(12.5f), ImVec2(a.x + pad, a.y + P(8)),
+		 rx - a.x - pad, n->grey ? MOD_TEXT_DIM : MOD_TEXT,
+		 tile_name(t));
 	if (n->sub[0])
-		text_fit(dl, false, P(12), ImVec2(a.x + pad, a.y + pad + P(22)),
-			 b.x - a.x - 2 * pad, n->grey ? MOD_TEXT_DIM : SUB,
+		mod_text(dl, true, P(10.5f),
+			 ImVec2(a.x + pad, b.y - P(8) - text_h(10.5f)),
+			 b.x - a.x - 2 * pad,
+			 n->grey ? MOD_TEXT_DIM :
+			 n->hot	 ? MOD_TEXT :
+				   DIM,
 			 n->sub);
 	spot(K_TILE, t, a, b);
 }
 
+/* One line of the last rows, under the grid. */
 void draw_recent(ImDrawList *dl, ImVec2 a, ImVec2 b)
 {
 	static const char *const KINDS[3] = { "Menu", "Equip set", "Tell" };
-	float y = a.y + P(24), pad = P(6);
+	float x = a.x + P(70), pad = P(8), w = P(RECENT_W);
 
-	dl->AddText(mod_font(1), P(13), ImVec2(a.x, a.y + P(4)), MOD_TEXT,
-		    "Recent");
-	if (!S.nrecent)
-		dl->AddText(mod_font(0), P(12), ImVec2(a.x, y + P(4)),
-			    MOD_TEXT_DIM, "Nothing yet");
-	for (int i = 0; i < S.nrecent && y + P(ROW_H) <= b.y; ++i) {
+	mod_text(dl, true, P(11), ImVec2(a.x, (a.y + b.y - text_h(11)) / 2),
+		 P(64), DIM, S.nrecent ? "RECENT" : "RECENT: NONE");
+	for (int i = 0; i < S.nrecent && x + w <= b.x; ++i, x += w + P(GAP)) {
 		const RecentNow *r = &S.recent[i];
-		ImVec2 ra(a.x, y), rb(b.x, y + P(ROW_H));
+		ImVec2 ra(x, a.y), rb(x + w, b.y);
 
 		dl->AddRectFilled(ra, rb,
 				  pressed(K_RECENT, i) ? MOD_KEY_BG_DOWN :
-							 MOD_KEY_BG);
-		dl->AddRect(ra, rb, MOD_KEY_EDGE, 0, 0, P(1));
-		text_fit(dl, false, P(10), ImVec2(ra.x + pad, ra.y + pad),
-			 rb.x - ra.x - 2 * pad, MOD_TEXT_DIM,
+							 TILE_BG);
+		dl->AddRect(ra, rb, TILE_EDGE, 0, 0, P(1));
+		mod_text(dl, false, P(10), ImVec2(ra.x + pad, ra.y + P(5)),
+			 w - 2 * pad, DIM,
 			 r->kind >= 0 && r->kind < 3 ? KINDS[r->kind] : "");
-		text_fit(dl, true, P(13),
-			 ImVec2(ra.x + pad, ra.y + pad + P(14)),
-			 rb.x - ra.x - 2 * pad, MOD_TEXT, r->text);
+		mod_text(dl, true, P(12),
+			 ImVec2(ra.x + pad, rb.y - P(5) - text_h(12)),
+			 w - 2 * pad, MOD_TEXT, r->text);
 		spot(K_RECENT, i, ra, rb);
-		y += P(ROW_H) + P(GAP);
 	}
+}
+
+void draw_grid(ImDrawList *dl, ImVec2 a, ImVec2 b)
+{
+	float y = a.y + P(HEAD_H) + P(10), x = b.x, gap = P(GAP);
+	float tw = (b.x - a.x - 5 * gap) / 6, th, room;
+
+	dl->AddText(mod_font(1), P(13),
+		    ImVec2(a.x, a.y + (P(HEAD_H) - text_h(13)) / 2), MOD_TEXT,
+		    "MENU");
+	key(dl, K_CLOSE, 0, ImVec2(x - P(80), a.y), ImVec2(x, a.y + P(KEY)),
+	    "Close");
+	x -= P(80) + gap;
+	key(dl, K_GAME_MENU, 0, ImVec2(x - P(110), a.y),
+	    ImVec2(x, a.y + P(KEY)), "Game menu");
+	x -= P(110) + gap;
+	/* Current Time: the 24th row, which only prints to the log */
+	key(dl, K_TIME, 0, ImVec2(x - P(70), a.y), ImVec2(x, a.y + P(KEY)),
+	    "Time");
+
+	/* Recent takes a line under the grid when there is room for it */
+	room = b.y - y - 3 * gap;
+	th = SDL_min(P(TILE_H), (room - P(KEY) - P(10)) / 4);
+	if (th < P(KEY))
+		th = SDL_min(P(TILE_H), room / 4);
+	for (int t = 0; t < NTILES; ++t) {
+		float tx = a.x + (float)(t % 6) * (tw + gap);
+		float ty = y + (float)(t / 6) * (th + gap);
+
+		draw_tile(dl, t, ImVec2(tx, ty), ImVec2(tx + tw, ty + th));
+	}
+	y += 4 * th + 3 * gap + P(10);
+	if (b.y - y >= P(KEY))
+		draw_recent(dl, ImVec2(a.x, y), ImVec2(b.x, y + P(KEY)));
+}
+
+void draw_list(ImDrawList *dl, ImVec2 a, ImVec2 b)
+{
+	static MenuRow rows[MAX_ROWS];
+	static const char *side[MOD_SUB_COUNT];
+	const SubDef *d = &SUBS[S.level];
+	char crumb[48];
+	MenuListView v;
+
+	for (int s = 0; s < MOD_SUB_COUNT; ++s)
+		side[s] = TILES[SUBS[s].tile].name;
+	for (int i = 0; i < sub_rows(S.level) && i < MAX_ROWS; ++i) {
+		const Entry *e = &d->rows[i];
+		bool mod = S.level == MOD_SUB_MAGIC && e->row == MAGIC_TRUST &&
+			   S.trust_mod;
+
+		rows[i] = MenuRow{
+			e->label, e->help, mod ? MENU_END_MOD : MENU_END_NAV,
+			false,	  0,	   NULL,
+			0
+		};
+	}
+	snprintf(crumb, sizeof(crumb), "Menu / %s", TILES[d->tile].name);
+	v.crumb = crumb;
+	v.title = TILES[d->tile].name;
+	v.side_title = "Menu";
+	v.side = side;
+	v.nside = MOD_SUB_COUNT;
+	v.side_lit = S.level;
+	v.rows = rows;
+	v.nrows = SDL_min(sub_rows(S.level), (int)MAX_ROWS);
+	menu_list_draw(&S.menu, dl, a, b, S.pt, &v);
 }
 
 void draw_sheet(ImDrawList *dl, float w, float h)
 {
-	float pw = SDL_min(w - P(32), P(780)), ph = SDL_min(h - P(32), P(470));
-	float m = P(MARGIN), x0 = (w - pw) / 2, y0 = (h - ph) / 2;
-	float y, gw, tw, th;
+	float cw = SDL_min(w - 2 * P(SIDE), P(900));
+	float ch = SDL_min(h - 2 * P(TOP), P(560));
+	ImVec2 a((w - cw) / 2, (h - ch) / 2), b(a.x + cw, a.y + ch);
 
 	/* a tap outside the sheet closes it */
-	dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 110));
+	dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), SCRIM);
 	spot(K_BACK, 0, ImVec2(0, 0), ImVec2(w, h));
-	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + pw, y0 + ph),
-			  IM_COL32(10, 12, 16, 235));
-	dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + pw, y0 + ph), MOD_KEY_EDGE, 0,
-		    0, P(1));
-	spot(K_SHEET, 0, ImVec2(x0, y0), ImVec2(x0 + pw, y0 + ph));
-
-	dl->AddText(mod_font(1), P(16), ImVec2(x0 + m, y0 + m + P(7)), MOD_TEXT,
-		    "Menu");
-	key(dl, K_CLOSE, 0, ImVec2(x0 + pw - m - P(72), y0 + m),
-	    ImVec2(x0 + pw - m, y0 + m + P(HEAD_H)), "Close");
-	y = y0 + m + P(HEAD_H) + P(6);
-
-	gw = pw - 2 * m - P(RECENT_W) - P(8);
-	tw = (gw - 3 * P(GAP)) / 4;
-	th = (y0 + ph - m - y - 3 * P(GAP)) / 4;
-	for (int t = 0; t < NTILES; ++t) {
-		float tx = x0 + m + (float)(t % 4) * (tw + P(GAP));
-		float ty = y + (float)(t / 4) * (th + P(GAP));
-
-		draw_tile(dl, t, ImVec2(tx, ty), ImVec2(tx + tw, ty + th));
-	}
-	draw_recent(dl, ImVec2(x0 + pw - m - P(RECENT_W), y),
-		    ImVec2(x0 + pw - m, y0 + ph - m));
+	spot(K_SHEET, 0, a, b);
+	if (S.level >= 0)
+		draw_list(dl, a, b);
+	else
+		draw_grid(dl, a, b);
 }
 
 void draw(float w, float h)
@@ -541,26 +799,42 @@ void tap(const Spot *s)
 {
 	switch (s->kind) {
 	case K_KEY:
-		/* through the game's checks; the wrap asks for the hub */
+		/* through the game's checks; the wrap asks for the sheet */
 		if (S.open)
-			close_hub();
+			close_sheet();
 		else if (!mods_main_menu_key() && mods_main_menu_ok())
-			open_hub();
+			open_sheet();
 		break;
 	case K_BACK:
 	case K_CLOSE:
-		close_hub();
+		close_sheet();
 		break;
-	case K_TILE:
-		if (s->i < 0 || s->i >= NTILES || S.tiles[s->i].grey)
+	case K_GAME_MENU:
+		close_sheet();
+		mods_game_main_menu();
+		break;
+	case K_TIME:
+		close_sheet();
+		main_row(1, 10);
+		break;
+	case K_TILE: {
+		int t = s->i, sub;
+
+		if (t < 0 || t >= NTILES || S.tiles[t].grey)
 			break;
-		close_hub();
-		run_tile(s->i);
+		sub = TILES[t].sub;
+		if (sub >= 0 && mods_sub_menu_driven(sub)) {
+			open_list(sub);
+			break;
+		}
+		close_sheet();
+		run_tile(t);
 		break;
+	}
 	case K_RECENT:
 		if (s->i < 0 || s->i >= S.nrecent)
 			break;
-		close_hub();
+		close_sheet();
 		run_recent(&S.recent[s->i]);
 		break;
 	default:
@@ -568,18 +842,68 @@ void tap(const Spot *s)
 	}
 }
 
+void list_tap(int kind, int i)
+{
+	switch (kind) {
+	case MENU_TAP_BACK:
+		S.level = -1;
+		break;
+	case MENU_TAP_CLOSE:
+		close_sheet();
+		break;
+	case MENU_TAP_SIDE:
+		if (i < 0 || i >= MOD_SUB_COUNT || i == S.level)
+			break;
+		if (mods_sub_menu_driven(i)) {
+			open_list(i);
+			break;
+		}
+		close_sheet();
+		run_tile(SUBS[i].tile);
+		break;
+	case MENU_TAP_ROW: {
+		int sub = S.level;
+
+		if (sub < 0 || i < 0 || i >= sub_rows(sub))
+			break;
+		close_sheet();
+		run_row(sub, i);
+		break;
+	}
+	default:
+		break;
+	}
+}
+
 void pointer(int id, int phase, float x, float y)
 {
+	int i = -1, t;
+
 	if (phase == MOD_DOWN) {
 		const Spot *s = spot_at(x, y);
 
 		if (S.held >= 0)
 			return;
 		S.held = id;
-		S.press = s ? *s : Spot{};
+		/* the sheet's inside belongs to the list when one is shown */
+		S.list = S.level >= 0 && s && s->kind == K_SHEET;
+		S.press = s && !S.list ? *s : Spot{};
+		if (S.list)
+			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
 	}
-	if (id != S.held || phase == MOD_MOVE)
+	if (id != S.held)
+		return;
+	if (S.list) {
+		t = menu_list_pointer(&S.menu, id, phase, x, y, &i);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		list_tap(t, i);
+		return;
+	}
+	if (phase == MOD_MOVE)
 		return;
 	Spot p = S.press;
 
@@ -598,7 +922,10 @@ void on(int on)
 {
 	if (!on) {
 		S.open = false;
+		S.level = -1;
 		S.held = -1;
+		S.list = false;
+		menu_list_reset(&S.menu);
 	}
 }
 
@@ -607,20 +934,34 @@ void frame(void)
 	if (mods_take_open(MOD_BLOCK_MAIN_MENU)) {
 		/* the menu key again closes it, as it closes the game's menu */
 		if (S.open)
-			close_hub();
+			close_sheet();
 		else if (mods_main_menu_ok())
-			open_hub();
+			open_sheet();
 	}
-	if (S.open && !mods_sheet_held(&MOD_HUB))
-		S.open = false;
+	/*
+	 * Escape lets go of the sheet with no one else holding it. In a list
+	 * it goes back to the grid instead of closing.
+	 */
+	if (S.open && !mods_sheet_held(&MOD_HUB)) {
+		if (S.level >= 0 && mods_sheet_held(NULL)) {
+			S.level = -1;
+			S.held = -1;
+			S.list = false;
+			menu_list_reset(&S.menu);
+			mods_sheet_claim(&MOD_HUB);
+		} else {
+			S.open = false;
+			S.level = -1;
+		}
+	}
 	if (!S.open)
 		mods_sheet_release(&MOD_HUB);
 	if (!xi_game_char()) {
-		close_hub();
+		close_sheet();
 		return;
 	}
 	if (S.open && !mods_main_menu_ok())
-		close_hub();
+		close_sheet();
 	if (S.open)
 		refresh();
 }
@@ -666,8 +1007,8 @@ void chat(int mode, const char *text)
 
 extern "C" const struct mod MOD_HUB = {
 	"hub",
-	"Menu hub",
-	"One touch sheet for the main menu, with what is new. Opens in place of the game's main menu.",
+	"Main menu",
+	"The game's main menu as one touch sheet, with its sub-menus as lists. Opens in place of the game's main menu.",
 	1u << MOD_BLOCK_MAIN_MENU,
 	on,
 	frame,

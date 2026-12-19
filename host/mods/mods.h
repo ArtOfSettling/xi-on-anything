@@ -65,7 +65,7 @@ int mods_blocks(int block);
 
 /*
  * The mods, one file each: actions.cpp, chatlog.cpp, party.cpp,
- * target.cpp, trusts.cpp, equipment.cpp, hub.cpp.
+ * target.cpp, trusts.cpp, equipment.cpp, hub.cpp (the main menu).
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
 	MOD_TRUSTS, MOD_EQUIP, MOD_HUB;
@@ -111,7 +111,8 @@ int mods_game_trust_list(void);
 /*
  * The main menu, game thread. Each returns 0 when this build lacks it.
  * mods_main_menu_key: the menu key, through the game's checks; with the
- * hub on it asks for the hub. mods_game_main_menu: the game's own menu.
+ * main menu mod on it asks for that mod's sheet. mods_game_main_menu: the
+ * game's own menu.
  * mods_main_menu_row: runs row `row` (1-12) of page 0 ("menuwind") or 1
  * ("socialme") as a confirm on it does. mods_main_menu_ok: not in an event
  * or cutscene, and not dead.
@@ -120,6 +121,28 @@ int mods_main_menu_key(void);
 int mods_game_main_menu(void);
 int mods_main_menu_row(int page, int row);
 int mods_main_menu_ok(void);
+/*
+ * The main menu's sub-menus, game thread. mods_sub_menu_row opens one by
+ * its main menu row, as the game does, then runs its row `row` as a
+ * confirm on it does, so the game's own screen opens over it. Returns 0
+ * when this build lacks the main menu rows, 1 when only the sub-menu
+ * opened (the row could not be run, or the game refused), 2 when the row
+ * ran. mods_sub_menu_driven: this build can run the sub-menu's rows.
+ * mods_config_advanced: Config has row 14, Advanced (host/modern.c).
+ */
+enum ModSubMenu {
+	MOD_SUB_STATUS, /* "statcom2", main menu page 0 row 1 */
+	MOD_SUB_MAGIC, /* "mgcmenu", page 0 row 3 */
+	MOD_SUB_ABILITIES, /* "abimenu", page 0 row 5 */
+	MOD_SUB_MISSIONS, /* "missionm", page 1 row 1 */
+	MOD_SUB_MACROS, /* "mcrmenu", page 1 row 6 */
+	MOD_SUB_COMM, /* "commenu", page 1 row 9 */
+	MOD_SUB_CONFIG, /* "configwi", page 1 row 7 */
+	MOD_SUB_COUNT,
+};
+int mods_sub_menu_row(int menu, int row);
+int mods_sub_menu_driven(int menu);
+int mods_config_advanced(void);
 int mods_party_trusts_only(void); /* 1 alone, or with only trusts */
 int mods_mog_house(int *own); /* 1 in a Mog House; *own: it is yours */
 void mods_map_mode(int mog); /* row 12: the Mog House menu, else the map */
@@ -177,7 +200,7 @@ void mods_sheet_release(const struct mod *m);
  */
 int mods_escape(void);
 
-/* The hub's Recent list, game thread. Newest first, at most 6. */
+/* The main menu's Recent list, game thread. Newest first, at most 6. */
 enum ModRecent { MOD_RECENT_TILE, MOD_RECENT_EQSET, MOD_RECENT_TELL };
 void mods_recent_add(int kind, int arg, const char *text);
 int mods_recent_get(int i, int *kind, int *arg, const char **text);

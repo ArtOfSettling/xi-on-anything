@@ -2940,7 +2940,21 @@
         "mods_in_mog_house": "0x100f0e80",
         "mods_mog_zone": "0x10097c30",
         "mods_own_mog_house": "0x101cd760",
-        "mods_emote_open": "0x10226b70"
+        "mods_emote_open": "0x10226b70",
+        "mods_status_menu_holder": "0x105795bc",
+        "mods_status_menu_input": "0x1014a2d0",
+        "mods_magic_menu_holder": "0x105793e0",
+        "mods_magic_menu_input": "0x10140c40",
+        "mods_ability_menu_holder": "0x105793e8",
+        "mods_ability_menu_input": "0x10140f60",
+        "mods_mission_menu_holder": "0x10669534",
+        "mods_mission_menu_input": "0x1022f250",
+        "mods_macro_menu_holder": "0x10663978",
+        "mods_macro_menu_input": "0x101a7b70",
+        "mods_comm_menu_holder": "0x10664850",
+        "mods_comm_menu_input": "0x101ed490",
+        "mods_config_menu_holder": "0x106638d0",
+        "mods_config_menu_input": "0x10197e30"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
