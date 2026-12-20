@@ -278,6 +278,15 @@ void mods_auto_disconnect(int seconds);
 int mods_compact_keyboard_ok(void);
 
 /*
+ * Items: the packets the game's item windows send, game thread. Each
+ * returns 0 if the build cannot send it. Callers make the windows' checks.
+ */
+int mods_item_move(int from_bag, int from_index, int to_bag, int count);
+int mods_item_drop(int bag, int index, int count);
+int mods_item_sort(int bag);
+int mods_items_native(void); /* the build has all three */
+
+/*
  * The chat mod's line menu asks the main menu mod to search for a name.
  * Returns 0 when the main menu mod is off. Game thread.
  */

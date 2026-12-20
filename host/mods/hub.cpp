@@ -30,6 +30,7 @@
 
 #include "imgui.h"
 
+#include "items.hpp"
 #include "settings.hpp"
 #include "../svc/game.h"
 #include "host.h"
@@ -260,6 +261,7 @@ enum {
 	/* the levels past the lists: social.cpp's screens, then Config */
 	LEVEL_SOCIAL = MOD_SUB_COUNT,
 	LEVEL_CONFIG = LEVEL_SOCIAL + 8,
+	LEVEL_ITEMS,
 };
 
 /* points */
@@ -499,6 +501,8 @@ void leave_screen(void)
 	} else if (S.level == LEVEL_CONFIG) {
 		config_recent(config_page());
 		config_close();
+	} else if (S.level == LEVEL_ITEMS) {
+		items_close();
 	}
 }
 
@@ -551,6 +555,18 @@ void open_config(int page)
 	S.level = LEVEL_CONFIG;
 	S.parent = -1;
 	config_open(page);
+}
+
+/* Items drawn by items.cpp, in place of the game's window. */
+void open_items(void)
+{
+	mods_recent_add(MOD_RECENT_TILE, T_ITEMS, TILES[T_ITEMS].name);
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_ITEMS;
+	S.parent = -1;
+	items_open();
 }
 
 /* A Config row that is the game's or the host's page. */
@@ -870,6 +886,8 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		social_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_CONFIG)
 		draw_config(dl, a, b);
+	else if (S.level == LEVEL_ITEMS)
+		items_draw(dl, a, b, S.pt);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -955,6 +973,10 @@ void tap(const Spot *s)
 			break;
 		if (t == T_SEARCH && run_social(SOCIAL_SEARCH, -1))
 			break;
+		if (t == T_ITEMS && items_ready()) {
+			open_items();
+			break;
+		}
 		sub = TILES[t].sub;
 		if (sub == MOD_SUB_CONFIG && config_ready()) {
 			open_config(CONFIG_GAMEPLAY);
@@ -982,6 +1004,11 @@ void tap(const Spot *s)
 		if (r->kind == MOD_RECENT_TILE && r->arg == T_SEARCH &&
 		    run_social(SOCIAL_SEARCH, -1))
 			break;
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_ITEMS &&
+		    items_ready()) {
+			open_items();
+			break;
+		}
 		if (r->kind == MOD_RECENT_TILE &&
 		    r->arg == RECENT_ROW + MOD_SUB_COMM * 32 &&
 		    run_social(SOCIAL_FRIENDS, friends_parent()))
@@ -1048,6 +1075,28 @@ void list_tap(int kind, int i)
 	}
 }
 
+void items_tap(int t)
+{
+	switch (t) {
+	case ITEMS_BACK:
+		go_back();
+		break;
+	case ITEMS_CLOSE:
+		close_sheet();
+		break;
+	case ITEMS_EQUIP:
+		close_sheet();
+		run_tile(T_EQUIP);
+		break;
+	case ITEMS_GAME:
+		close_sheet();
+		main_row(TILES[T_ITEMS].page, TILES[T_ITEMS].row);
+		break;
+	default:
+		break;
+	}
+}
+
 void pointer(int id, int phase, float x, float y)
 {
 	int i = -1, t;
@@ -1065,6 +1114,8 @@ void pointer(int id, int phase, float x, float y)
 			social_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_CONFIG)
 			config_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_ITEMS)
+			items_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1081,6 +1132,15 @@ void pointer(int id, int phase, float x, float y)
 			go_back();
 		else if (t == SOCIAL_CLOSE)
 			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_ITEMS) {
+		t = items_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		items_tap(t);
 		return;
 	}
 	if (S.list && S.level == LEVEL_CONFIG) {
@@ -1160,8 +1220,12 @@ void frame(void)
 	 */
 	if (S.open && !mods_sheet_held(&MOD_HUB)) {
 		if (S.level >= 0 && mods_sheet_held(NULL)) {
-			if (social() < 0 || !social_escape())
+			if (S.level == LEVEL_ITEMS) {
+				if (!items_escape())
+					go_back();
+			} else if (social() < 0 || !social_escape()) {
 				go_back();
+			}
 			S.held = -1;
 			S.list = false;
 			mods_sheet_claim(&MOD_HUB);
@@ -1183,6 +1247,12 @@ void frame(void)
 		refresh();
 	if (S.open && social() >= 0)
 		social_frame();
+	if (S.open && S.level == LEVEL_ITEMS) {
+		if (items_ready())
+			items_frame();
+		else
+			go_back();
+	}
 	if (S.open && S.level == LEVEL_CONFIG) {
 		if (config_ready())
 			config_frame();

@@ -2986,7 +2986,10 @@
         "mods_style_lock_busy": "0x10097e40",
         "mods_auto_disconnect": "0x1019dbd0",
         "mods_config_reset": "0x10194f30",
-        "mods_keyboard_holder": "0x10457bd8"
+        "mods_keyboard_holder": "0x10457bd8",
+        "mods_item_drop": "0x100eb8f0",
+        "mods_item_move": "0x100eb940",
+        "mods_item_sort": "0x100ec170"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

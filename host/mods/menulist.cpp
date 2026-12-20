@@ -25,9 +25,10 @@ const ImU32 LINE = IM_COL32(42, 42, 42, 255),
 	    DIM = IM_COL32(154, 154, 154, 255),
 	    FAINT = IM_COL32(107, 107, 107, 255),
 	    WHITE = IM_COL32(255, 255, 255, 255),
-	    BLACK = IM_COL32(0, 0, 0, 255), NOTE_BG = IM_COL32(20, 20, 20, 255);
+	    BLACK = IM_COL32(0, 0, 0, 255), NOTE_BG = IM_COL32(20, 20, 20, 255),
+	    AMBER = IM_COL32(224, 192, 96, 255);
 
-enum { A_SIDE, A_ROWS };
+enum { A_SIDE = MENU_AREA_SIDE, A_ROWS = MENU_AREA_ROWS };
 
 float P(const MenuList *l, float points)
 {
@@ -104,7 +105,7 @@ void scrollbar(MenuList *l, ImDrawList *dl, int area)
 	ImVec2 a = l->area_a[area], b = l->area_b[area];
 	float view = b.y - a.y, all = view + l->scroll_max[area], h, y;
 
-	if (l->scroll_max[area] <= 0 || view <= 0)
+	if (l->across[area] || l->scroll_max[area] <= 0 || view <= 0)
 		return;
 	h = SDL_max(view * view / all, P(l, 24));
 	y = a.y + (view - h) * l->scroll[area] / l->scroll_max[area];
@@ -113,13 +114,18 @@ void scrollbar(MenuList *l, ImDrawList *dl, int area)
 }
 
 /* Sets the column's area and clamps its scroll to what it holds. */
-void column(MenuList *l, int area, ImVec2 a, ImVec2 b, float content)
+void column(MenuList *l, int area, ImVec2 a, ImVec2 b, float content,
+	    bool across = false)
 {
 	l->area_a[area] = a;
 	l->area_b[area] = b;
-	l->scroll_max[area] = SDL_max(0.0f, content - (b.y - a.y));
+	l->across[area] = across;
+	l->scroll_max[area] =
+		SDL_max(0.0f, content - (across ? b.x - a.x : b.y - a.y));
 	l->scroll[area] = SDL_clamp(l->scroll[area], 0.0f, l->scroll_max[area]);
 }
+
+float caps_w(const MenuList *l, const char *t);
 
 void draw_side(MenuList *l, ImDrawList *dl, ImVec2 a, ImVec2 b,
 	       const MenuListView *v)
@@ -139,9 +145,20 @@ void draw_side(MenuList *l, ImDrawList *dl, ImVec2 a, ImVec2 b,
 
 		if (lit || pressed(l, MENU_TAP_SIDE, i))
 			dl->AddRectFilled(ra, rb, lit ? LIT : MOD_KEY_BG_DOWN);
+		float tw = 0;
+
+		if (v->side_tags && v->side_tags[i] && v->side_tags[i][0]) {
+			tw = caps_w(l, v->side_tags[i]);
+			caps(dl, l,
+			     ImVec2(b.x - P(l, PAD) - tw,
+				    y + (P(l, SIDE_ROW) - text_h(l, 11)) / 2),
+			     tw + P(l, 2), v->side_warn >> i & 1 ? AMBER : DIM,
+			     v->side_tags[i]);
+			tw += P(l, 6);
+		}
 		mod_text(dl, lit, P(l, 13),
 			 ImVec2(a.x + P(l, PAD), y + (P(l, SIDE_ROW) - th) / 2),
-			 b.x - a.x - 2 * P(l, PAD), lit ? WHITE : INK,
+			 b.x - a.x - 2 * P(l, PAD) - tw, lit ? WHITE : INK,
 			 v->side[i]);
 		spot_in(l, MENU_TAP_SIDE, i, ra, rb, A_SIDE);
 	}
@@ -515,7 +532,7 @@ const MenuSpot *spot_at(const MenuList *l, float x, float y)
 
 int area_at(const MenuList *l, float x, float y)
 {
-	for (int k = 0; k < 2; ++k)
+	for (int k = 0; k < MENU_AREAS; ++k)
 		if (x >= l->area_a[k].x && x < l->area_b[k].x &&
 		    y >= l->area_a[k].y && y < l->area_b[k].y)
 			return k;
@@ -528,10 +545,13 @@ void menu_list_draw(MenuList *l, ImDrawList *dl, ImVec2 a, ImVec2 b, float pt,
 		    const MenuListView *v)
 {
 	float hy = a.y + P(l, HEAD_H), by = hy + P(l, GAP);
-	float sw = SDL_min(P(l, SIDE_W), (b.x - a.x) * 0.3f);
+	float sw = v->nside ? SDL_min(P(l, SIDE_W), (b.x - a.x) * 0.3f) : 0;
 
 	l->pt = pt;
 	l->nspots = 0;
+	/* a body sets its own areas as it draws */
+	for (int k = 0; k < MENU_AREAS; ++k)
+		l->area_a[k] = l->area_b[k] = ImVec2(0, 0);
 	key(l, dl, MENU_TAP_BACK, a, ImVec2(a.x + P(l, BACK_W), hy), "Back",
 	    true);
 	key(l, dl, MENU_TAP_CLOSE, ImVec2(b.x - P(l, CLOSE_W), a.y),
@@ -544,11 +564,77 @@ void menu_list_draw(MenuList *l, ImDrawList *dl, ImVec2 a, ImVec2 b, float pt,
 
 	dl->AddRectFilled(ImVec2(a.x, by), b, BOX);
 	dl->AddRect(ImVec2(a.x, by), b, LINE, 0, 0, P(l, 1));
-	dl->AddLine(ImVec2(a.x + sw, by), ImVec2(a.x + sw, b.y), LINE, P(l, 1));
-	draw_side(l, dl, ImVec2(a.x + P(l, 1), by + P(l, 1)),
-		  ImVec2(a.x + sw, b.y - P(l, 1)), v);
-	draw_rows(l, dl, ImVec2(a.x + sw + P(l, 1), by + P(l, 1)),
-		  ImVec2(b.x - P(l, 1), b.y - P(l, 1)), v);
+	if (sw > 0) {
+		dl->AddLine(ImVec2(a.x + sw, by), ImVec2(a.x + sw, b.y), LINE,
+			    P(l, 1));
+		draw_side(l, dl, ImVec2(a.x + P(l, 1), by + P(l, 1)),
+			  ImVec2(a.x + sw, b.y - P(l, 1)), v);
+	}
+	l->body_a = ImVec2(a.x + sw + P(l, 1), by + P(l, 1));
+	l->body_b = ImVec2(b.x - P(l, 1), b.y - P(l, 1));
+	if (!v->body)
+		draw_rows(l, dl, l->body_a, l->body_b, v);
+}
+
+float menu_list_body_area(MenuList *l, int area, ImVec2 a, ImVec2 b,
+			  float content, bool across)
+{
+	column(l, area, a, b, content, across);
+	return l->scroll[area];
+}
+
+void menu_list_body_spot(MenuList *l, int i, int part, ImVec2 a, ImVec2 b,
+			 int area)
+{
+	if (area >= 0)
+		spot_in(l, MENU_TAP_BODY, i, a, b, area, part);
+	else
+		spot(l, MENU_TAP_BODY, i, a, b, part);
+}
+
+bool menu_list_body_pressed(const MenuList *l, int i, int part)
+{
+	return pressed(l, MENU_TAP_BODY, i, part);
+}
+
+void menu_list_body_scrollbar(MenuList *l, ImDrawList *dl, int area)
+{
+	scrollbar(l, dl, area);
+}
+
+void menu_list_body_key(MenuList *l, ImDrawList *dl, int i, int part, ImVec2 a,
+			ImVec2 b, const char *t, bool lit, bool off, int area)
+{
+	float th = text_h(l, 11);
+	bool down = !off && pressed(l, MENU_TAP_BODY, i, part);
+
+	dl->AddRectFilled(a, b,
+			  down	      ? MOD_KEY_BG_DOWN :
+			  lit && !off ? WHITE :
+					MOD_KEY_BG);
+	dl->AddRect(a, b,
+		    off ? LINE :
+		    lit ? WHITE :
+			  MOD_KEY_EDGE,
+		    0, 0, P(l, 1));
+	caps(dl, l, ImVec2(a.x, (a.y + b.y - th) / 2), b.x - a.x,
+	     off	  ? FAINT :
+	     lit && !down ? BLACK :
+			    WHITE,
+	     t, true);
+	if (!off)
+		menu_list_body_spot(l, i, part, a, b, area);
+}
+
+void menu_list_caps(const MenuList *l, ImDrawList *dl, ImVec2 at, float w,
+		    ImU32 col, const char *t, bool centre)
+{
+	caps(dl, l, at, w, col, t, centre);
+}
+
+float menu_list_pt(const MenuList *l, float points)
+{
+	return P(l, points);
 }
 
 int menu_list_pointer(MenuList *l, int id, int phase, float x, float y,
@@ -562,6 +648,7 @@ int menu_list_pointer(MenuList *l, int id, int phase, float x, float y,
 		l->held = id;
 		l->press = s ? *s : MenuSpot{};
 		l->dragging = false;
+		l->x0 = x;
 		l->y0 = y;
 		l->area = area_at(l, x, y);
 		l->scroll0 = l->area >= 0 ? l->scroll[l->area] : 0;
@@ -572,11 +659,12 @@ int menu_list_pointer(MenuList *l, int id, int phase, float x, float y,
 	if (phase == MOD_MOVE) {
 		if (l->area < 0)
 			return MENU_TAP_NONE;
-		if (!l->dragging && fabsf(y - l->y0) >= P(l, DRAG))
+		float d = l->across[l->area] ? x - l->x0 : y - l->y0;
+
+		if (!l->dragging && fabsf(d) >= P(l, DRAG))
 			l->dragging = true;
 		if (l->dragging)
-			l->scroll[l->area] = SDL_clamp(l->scroll0 - (y - l->y0),
-						       0.0f,
+			l->scroll[l->area] = SDL_clamp(l->scroll0 - d, 0.0f,
 						       l->scroll_max[l->area]);
 		return MENU_TAP_NONE;
 	}
@@ -599,7 +687,8 @@ int menu_list_pointer(MenuList *l, int id, int phase, float x, float y,
 
 void menu_list_reset(MenuList *l)
 {
-	l->scroll[0] = l->scroll[1] = 0;
+	for (int k = 0; k < MENU_AREAS; ++k)
+		l->scroll[k] = 0;
 	l->held = -1;
 	l->press = MenuSpot{};
 	l->dragging = false;

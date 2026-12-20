@@ -1780,3 +1780,67 @@ int mods_compact_keyboard_ok(void)
 	return 1;
 #endif
 }
+
+/* --- items --------------------------------------------------------------- */
+
+/*
+ * The packets the game's item windows send. The server answers with the
+ * bags' new contents. 0x52 lets the server pick the slot, as the storage
+ * windows do (2026-12-03 0x101dd040).
+ */
+int mods_item_move(int from_bag, int from_index, int to_bag, int count)
+{
+#if defined(FFXI_MODS_ITEM_MOVE)
+	return (int)(guest_call(FFXI_MODS_ITEM_MOVE, 5,
+				(uint32_t[]){ (uint32_t)from_bag,
+					      (uint32_t)from_index,
+					      (uint32_t)to_bag, 0x52,
+					      (uint32_t)count }) &
+		     0xff);
+#else
+	(void)from_bag;
+	(void)from_index;
+	(void)to_bag;
+	(void)count;
+	return 0;
+#endif
+}
+
+/* As Drop's yes does (0x101f46c0). Most items go to the Recycle Bin. */
+int mods_item_drop(int bag, int index, int count)
+{
+#if defined(FFXI_MODS_ITEM_DROP)
+	return (int)(guest_call(FFXI_MODS_ITEM_DROP, 3,
+				(uint32_t[]){ (uint32_t)bag, (uint32_t)index,
+					      (uint32_t)count }) &
+		     0xff);
+#else
+	(void)bag;
+	(void)index;
+	(void)count;
+	return 0;
+#endif
+}
+
+int mods_items_native(void)
+{
+#if defined(FFXI_MODS_ITEM_MOVE) && defined(FFXI_MODS_ITEM_DROP) && \
+	defined(FFXI_MODS_ITEM_SORT)
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+/* Auto-sort: the server sorts the bag (0x101f4e50). */
+int mods_item_sort(int bag)
+{
+#if defined(FFXI_MODS_ITEM_SORT)
+	uint32_t a = (uint32_t)bag;
+
+	return (int)(guest_call(FFXI_MODS_ITEM_SORT, 1, &a) & 0xff);
+#else
+	(void)bag;
+	return 0;
+#endif
+}
