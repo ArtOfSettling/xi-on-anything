@@ -28,6 +28,9 @@
  *    game's Mog House menu.
  *  - Bazaar, Macros > Edit Macro and Communication > Emote List open our
  *    own screens (bazaarpage.cpp, macropage.cpp, emotepage.cpp).
+ *  - View House, Help Desk and the Time key open our own screens
+ *    (housepage.cpp, helppage.cpp, timepage.cpp). Help Desk's Config row
+ *    opens our Config list.
  *  - Tiles show what changed: job and levels, bag space, party size, the
  *    zone, macro set, tells and new linkshell lines.
  *  - Search and Communication > Friend List open our own screens
@@ -60,7 +63,10 @@
 #include "host.h"
 #include "menulist.hpp"
 #include "lspage.hpp"
+#include "helppage.hpp"
+#include "housepage.hpp"
 #include "macropage.hpp"
+#include "timepage.hpp"
 #include "mods.h"
 #include "partypage.hpp"
 #include "regionpage.hpp"
@@ -307,6 +313,9 @@ enum {
 	LEVEL_BAZAAR, /* Bazaar, bazaarpage.cpp */
 	LEVEL_MACRO, /* Macros > Edit Macro, macropage.cpp */
 	LEVEL_EMOTE, /* Communication > Emote List, emotepage.cpp */
+	LEVEL_HOUSE, /* View House, housepage.cpp */
+	LEVEL_TIME, /* Current Time, timepage.cpp */
+	LEVEL_HELP, /* Help Desk, helppage.cpp */
 };
 
 /* points */
@@ -610,6 +619,12 @@ void leave_screen(void)
 		macro_close();
 	} else if (S.level == LEVEL_EMOTE) {
 		emote_close();
+	} else if (S.level == LEVEL_HOUSE) {
+		house_close();
+	} else if (S.level == LEVEL_TIME) {
+		time_close();
+	} else if (S.level == LEVEL_HELP) {
+		helpdesk_close();
 	}
 }
 
@@ -813,6 +828,49 @@ bool open_bazaar(void)
 	S.level = LEVEL_BAZAAR;
 	S.parent = -1;
 	bazaar_open();
+	return true;
+}
+
+/* View House drawn by housepage.cpp. */
+bool open_house(void)
+{
+	if (!house_ready())
+		return false;
+	mods_recent_add(MOD_RECENT_TILE, T_VIEW_HOUSE,
+			TILES[T_VIEW_HOUSE].name);
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_HOUSE;
+	S.parent = -1;
+	house_open();
+	return true;
+}
+
+/* Help Desk drawn by helppage.cpp. */
+bool open_helpdesk(void)
+{
+	if (!helpdesk_ready())
+		return false;
+	mods_recent_add(MOD_RECENT_TILE, T_HELP_DESK, TILES[T_HELP_DESK].name);
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_HELP;
+	S.parent = -1;
+	helpdesk_open();
+	return true;
+}
+
+/* Current Time drawn by timepage.cpp, from the Time key. */
+bool open_time(void)
+{
+	if (!time_ready())
+		return false;
+	leave_screen();
+	S.level = LEVEL_TIME;
+	S.parent = -1;
+	time_open();
 	return true;
 }
 
@@ -1229,6 +1287,12 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		macro_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_EMOTE)
 		emote_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_HOUSE)
+		house_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_TIME)
+		time_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_HELP)
+		helpdesk_draw(dl, a, b, S.pt);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -1320,6 +1384,8 @@ void tap(const Spot *s)
 		mods_game_main_menu();
 		break;
 	case K_TIME:
+		if (open_time())
+			break;
 		close_sheet();
 		main_row(1, 10);
 		break;
@@ -1353,6 +1419,10 @@ void tap(const Spot *s)
 		if (t == T_MAP && open_map())
 			break;
 		if (t == T_BAZAAR && open_bazaar())
+			break;
+		if (t == T_VIEW_HOUSE && open_house())
+			break;
+		if (t == T_HELP_DESK && open_helpdesk())
 			break;
 		if (t == T_TRADE && trade_fake_start()) {
 			open_trade();
@@ -1422,6 +1492,12 @@ void tap(const Spot *s)
 			break;
 		if (r->kind == MOD_RECENT_TILE && r->arg == T_BAZAAR &&
 		    open_bazaar())
+			break;
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_VIEW_HOUSE &&
+		    open_house())
+			break;
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_HELP_DESK &&
+		    open_helpdesk())
 			break;
 		if (r->kind == MOD_RECENT_TILE &&
 		    r->arg == RECENT_ROW + MOD_SUB_COMM * 32 &&
@@ -1680,6 +1756,12 @@ void pointer(int id, int phase, float x, float y)
 			macro_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_EMOTE)
 			emote_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_HOUSE)
+			house_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_TIME)
+			time_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_HELP)
+			helpdesk_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1768,6 +1850,44 @@ void pointer(int id, int phase, float x, float y)
 			go_back();
 		else if (t == SYNTH_CLOSE)
 			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_HOUSE) {
+		t = house_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == HOUSE_BACK)
+			go_back();
+		else if (t == HOUSE_CLOSE)
+			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_TIME) {
+		t = time_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == TIME_BACK)
+			go_back();
+		else if (t == TIME_CLOSE)
+			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_HELP) {
+		t = helpdesk_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == HELPDESK_BACK)
+			go_back();
+		else if (t == HELPDESK_CLOSE)
+			close_sheet();
+		else if (t == HELPDESK_CONFIG)
+			open_list(MOD_SUB_CONFIG);
 		return;
 	}
 	if (S.list && S.level == LEVEL_BAZAAR) {
@@ -1989,6 +2109,10 @@ void frame(void)
 		synth_frame();
 	if (S.open && S.level == LEVEL_BAZAAR)
 		bazaar_frame();
+	if (S.open && S.level == LEVEL_HOUSE)
+		house_frame();
+	if (S.open && S.level == LEVEL_TIME)
+		time_frame();
 	if (S.open && S.level == LEVEL_MACRO)
 		macro_frame();
 	if (S.open && S.level == LEVEL_EMOTE && emote_frame() != EMOTE_STAY)

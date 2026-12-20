@@ -64,6 +64,7 @@ struct MenuListView {
 	/* right-aligned by each entry on the left; side_warn's bits in amber */
 	const char *const *side_tags = nullptr;
 	unsigned side_warn = 0;
+	unsigned side_grey = 0; /* bits: entries drawn dim, as disabled rows */
 	bool body = false; /* the owner draws the right part: MenuList.body_* */
 };
 

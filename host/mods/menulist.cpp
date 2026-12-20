@@ -158,7 +158,10 @@ void draw_side(MenuList *l, ImDrawList *dl, ImVec2 a, ImVec2 b,
 		}
 		mod_text(dl, lit, P(l, 13),
 			 ImVec2(a.x + P(l, PAD), y + (P(l, SIDE_ROW) - th) / 2),
-			 b.x - a.x - 2 * P(l, PAD) - tw, lit ? WHITE : INK,
+			 b.x - a.x - 2 * P(l, PAD) - tw,
+			 v->side_grey >> i & 1 ? FAINT :
+			 lit		       ? WHITE :
+						 INK,
 			 v->side[i]);
 		spot_in(l, MENU_TAP_SIDE, i, ra, rb, A_SIDE);
 	}

@@ -3097,7 +3097,15 @@
         "mods_macro_set_line": "0x101a3250",
         "mods_macro_set_name": "0x101a32c0",
         "mods_macro_set_set": "0x101a3f50",
-        "mods_macro_save": "0x101a3d20"
+        "mods_macro_save": "0x101a3d20",
+        "mods_house_row": "0x10150300",
+        "mods_house_char": "0x104e0f48",
+        "mods_house_satchel": "0x100ec6a0",
+        "mods_house_bag": "0x100ebb70",
+        "mods_house_safe2": "0x100f99d0",
+        "mods_house_sack": "0x10667ffc",
+        "mods_house_wards": "0x10668008",
+        "mods_clock_obj": "0x1066803c"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
