@@ -131,6 +131,8 @@ int mods_main_menu_ok(void);
  * when this build lacks the main menu rows, 1 when only the sub-menu
  * opened (the row could not be run, or the game refused), 2 when the row
  * ran. mods_sub_menu_driven: this build can run the sub-menu's rows.
+ * mods_sub_menu_close closes the sub-menu's window when it is open, and
+ * says whether it was.
  * mods_config_advanced: Config has row 14, Advanced (host/modern.c).
  */
 enum ModSubMenu {
@@ -145,6 +147,7 @@ enum ModSubMenu {
 };
 int mods_sub_menu_row(int menu, int row);
 int mods_sub_menu_driven(int menu);
+int mods_sub_menu_close(int menu);
 int mods_config_advanced(void);
 int mods_party_trusts_only(void); /* 1 alone, or with only trusts */
 int mods_mog_house(int *own); /* 1 in a Mog House; *own: it is yours */

@@ -633,6 +633,28 @@ static uint32_t sub_menu_ready(int menu, uint32_t holder, uint32_t *input)
 #endif
 }
 
+int mods_sub_menu_close(int menu)
+{
+#if defined(MENU_ROWS) && defined(FFXI_MODS_MENU_CLOSE) && \
+	defined(FFXI_MODS_MENU_MGR)
+	uint32_t holder, input, name;
+
+	if (menu < 0 || menu >= MOD_SUB_COUNT ||
+	    !sub_menu(menu, &holder, &input) ||
+	    !sub_menu_ready(menu, holder, &input))
+		return 0;
+	name = gheap_strdup(SUB_MENUS[menu].name);
+	if (!name)
+		return 0;
+	guest_thiscall(FFXI_MODS_MENU_CLOSE, FFXI_MODS_MENU_MGR, 1, &name);
+	gheap_free(name);
+	return 1;
+#else
+	(void)menu;
+	return 0;
+#endif
+}
+
 int mods_config_advanced(void)
 {
 	uint32_t holder, input, h, now;

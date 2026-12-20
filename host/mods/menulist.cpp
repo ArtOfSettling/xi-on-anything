@@ -637,6 +637,19 @@ float menu_list_pt(const MenuList *l, float points)
 	return P(l, points);
 }
 
+/* FFXI_MENU_DRAG_LOG=1 logs each drag's area and scroll. */
+static bool drag_log(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *v = SDL_getenv("FFXI_MENU_DRAG_LOG");
+
+		on = v && v[0] && v[0] != '0';
+	}
+	return on;
+}
+
 int menu_list_pointer(MenuList *l, int id, int phase, float x, float y,
 		      int *index)
 {
@@ -652,6 +665,12 @@ int menu_list_pointer(MenuList *l, int id, int phase, float x, float y,
 		l->y0 = y;
 		l->area = area_at(l, x, y);
 		l->scroll0 = l->area >= 0 ? l->scroll[l->area] : 0;
+		if (drag_log())
+			fprintf(stderr,
+				"[menu] down %.0f,%.0f area %d scroll %.0f"
+				" of %.0f\n",
+				x, y, l->area, l->scroll0,
+				l->area >= 0 ? l->scroll_max[l->area] : 0.0f);
 		return MENU_TAP_NONE;
 	}
 	if (id != l->held)
@@ -670,6 +689,10 @@ int menu_list_pointer(MenuList *l, int id, int phase, float x, float y,
 	}
 	MenuSpot p = l->press;
 	bool dragged = l->dragging;
+
+	if (drag_log() && l->area >= 0)
+		fprintf(stderr, "[menu] up %.0f,%.0f area %d scroll %.0f\n", x,
+			y, l->area, l->scroll[l->area]);
 
 	l->held = -1;
 	l->press = MenuSpot{};

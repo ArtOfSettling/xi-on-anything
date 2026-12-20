@@ -3083,7 +3083,21 @@
         "mods_map_areas": "0x10664a54",
         "mods_map_list_goto": "0x101f8790",
         "mods_map_grid": "0x101f8d10",
-        "mods_menu_focus": "0x1015f240"
+        "mods_menu_focus": "0x1015f240",
+        "mods_bazaar_list": "0x10664644",
+        "mods_bazaar_item_res": "0x1015d0a0",
+        "mods_bazaar_price": "0x100e0340",
+        "mods_bazaar_close": "0x100e0300",
+        "mods_bazaar_open": "0x100e0380",
+        "mods_emote_list_obj": "0x1066831c",
+        "mods_emote_text": "0x101c9b10",
+        "mods_emote_jobs": "0x10668320",
+        "mods_emote_chairs": "0x10668324",
+        "mods_macro_get_line": "0x101a3290",
+        "mods_macro_set_line": "0x101a3250",
+        "mods_macro_set_name": "0x101a32c0",
+        "mods_macro_set_set": "0x101a3f50",
+        "mods_macro_save": "0x101a3d20"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

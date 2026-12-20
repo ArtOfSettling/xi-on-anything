@@ -26,6 +26,8 @@
  *    synthesis. Map opens the game's area map with touch keys over it
  *    (mappage.cpp), as Region Info does; in a Mog House the row stays the
  *    game's Mog House menu.
+ *  - Bazaar, Macros > Edit Macro and Communication > Emote List open our
+ *    own screens (bazaarpage.cpp, macropage.cpp, emotepage.cpp).
  *  - Tiles show what changed: job and levels, bag space, party size, the
  *    zone, macro set, tells and new linkshell lines.
  *  - Search and Communication > Friend List open our own screens
@@ -48,6 +50,8 @@
 #include "imgui.h"
 
 #include "actlist.hpp"
+#include "bazaarpage.hpp"
+#include "emotepage.hpp"
 #include "items.hpp"
 #include "journal.hpp"
 #include "mappage.hpp"
@@ -56,6 +60,7 @@
 #include "host.h"
 #include "menulist.hpp"
 #include "lspage.hpp"
+#include "macropage.hpp"
 #include "mods.h"
 #include "partypage.hpp"
 #include "regionpage.hpp"
@@ -215,18 +220,20 @@ const Entry MISSION_ROWS[] = {
 	{ "Add-ons", "", 6 },
 };
 
+enum { MACRO_EDIT = 1 };
+
 const Entry MACRO_ROWS[] = {
 	{ "Edit Macro", "Edit the user-defined macros in your macro palettes.",
-	  1 },
+	  MACRO_EDIT },
 	{ "Edit Equip. Set", "Edit equipment sets.", 2 },
 };
 
-enum { COMM_FRIENDS = 1 };
+enum { COMM_FRIENDS = 1, COMM_EMOTES = 2 };
 
 const Entry COMM_ROWS[] = {
 	{ "Friend List", "Use the PlayOnline viewer's Friend List functions.",
 	  COMM_FRIENDS },
-	{ "Emote List", "Display the Emote List.", 2 },
+	{ "Emote List", "Display the Emote List.", COMM_EMOTES },
 };
 
 enum { ROW_ADVANCED = 14 };
@@ -297,6 +304,9 @@ enum {
 	LEVEL_JOURNAL, /* Missions, Quests or Key Items, journal.cpp */
 	LEVEL_SYNTH, /* Synthesis, synthpage.cpp */
 	LEVEL_MAP, /* the game's area map, mappage.cpp */
+	LEVEL_BAZAAR, /* Bazaar, bazaarpage.cpp */
+	LEVEL_MACRO, /* Macros > Edit Macro, macropage.cpp */
+	LEVEL_EMOTE, /* Communication > Emote List, emotepage.cpp */
 };
 
 /* points */
@@ -594,6 +604,12 @@ void leave_screen(void)
 		synth_close();
 	} else if (S.level == LEVEL_MAP) {
 		map_close();
+	} else if (S.level == LEVEL_BAZAAR) {
+		bazaar_close();
+	} else if (S.level == LEVEL_MACRO) {
+		macro_close();
+	} else if (S.level == LEVEL_EMOTE) {
+		emote_close();
 	}
 }
 
@@ -622,7 +638,10 @@ void open_party(void);
 /* Back one level: a screen goes where it came from, a list to the grid. */
 void go_back(void)
 {
-	int to = social() >= 0 ? S.parent : -1;
+	int to = social() >= 0 || S.level == LEVEL_MACRO ||
+				 S.level == LEVEL_EMOTE ?
+			 S.parent :
+			 -1;
 
 	leave_screen();
 	if (to == LEVEL_PARTY) {
@@ -782,6 +801,47 @@ bool open_map(void)
 	return true;
 }
 
+/* Bazaar drawn by bazaarpage.cpp. */
+bool open_bazaar(void)
+{
+	if (!bazaar_ready())
+		return false;
+	mods_recent_add(MOD_RECENT_TILE, T_BAZAAR, TILES[T_BAZAAR].name);
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_BAZAAR;
+	S.parent = -1;
+	bazaar_open();
+	return true;
+}
+
+void add_row_recent(int sub, int i);
+
+/* Row i of a list that opens our screen: Back returns to the list. */
+bool open_row_screen(int sub, int i)
+{
+	int row = SUBS[sub].rows[i].row;
+
+	if (sub == MOD_SUB_MACROS && row == MACRO_EDIT && macro_ready()) {
+		add_row_recent(sub, i);
+		leave_screen();
+		S.level = LEVEL_MACRO;
+		S.parent = sub;
+		macro_open();
+		return true;
+	}
+	if (sub == MOD_SUB_COMM && row == COMM_EMOTES && emote_ready()) {
+		add_row_recent(sub, i);
+		leave_screen();
+		S.level = LEVEL_EMOTE;
+		S.parent = sub;
+		emote_open();
+		return true;
+	}
+	return false;
+}
+
 /* A trade drawn by tradepage.cpp, in place of the game's trade window. */
 void open_trade(void)
 {
@@ -899,14 +959,20 @@ void run_tile(int t)
 	}
 }
 
-void run_row(int sub, int i)
+void add_row_recent(int sub, int i)
 {
-	const Entry *e = &SUBS[sub].rows[i];
 	char text[48];
 
 	snprintf(text, sizeof(text), "%s / %s", TILES[SUBS[sub].tile].name,
-		 e->label);
+		 SUBS[sub].rows[i].label);
 	mods_recent_add(MOD_RECENT_TILE, RECENT_ROW + sub * 32 + i, text);
+}
+
+void run_row(int sub, int i)
+{
+	const Entry *e = &SUBS[sub].rows[i];
+
+	add_row_recent(sub, i);
 	if (sub == MOD_SUB_MAGIC && e->row == MAGIC_TRUST && S.trust_mod)
 		open_trusts();
 	else if (!mods_sub_menu_row(sub, e->row))
@@ -1157,6 +1223,12 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		journal_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_SYNTH)
 		synth_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_BAZAAR)
+		bazaar_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_MACRO)
+		macro_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_EMOTE)
+		emote_draw(dl, a, b, S.pt);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -1280,6 +1352,8 @@ void tap(const Spot *s)
 			break;
 		if (t == T_MAP && open_map())
 			break;
+		if (t == T_BAZAAR && open_bazaar())
+			break;
 		if (t == T_TRADE && trade_fake_start()) {
 			open_trade();
 			break;
@@ -1346,6 +1420,9 @@ void tap(const Spot *s)
 			break;
 		if (r->kind == MOD_RECENT_TILE && r->arg == T_MAP && open_map())
 			break;
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_BAZAAR &&
+		    open_bazaar())
+			break;
 		if (r->kind == MOD_RECENT_TILE &&
 		    r->arg == RECENT_ROW + MOD_SUB_COMM * 32 &&
 		    run_social(SOCIAL_FRIENDS, friends_parent()))
@@ -1358,6 +1435,9 @@ void tap(const Spot *s)
 				open_act(sub, i);
 				break;
 			}
+			if (sub < MOD_SUB_COUNT && i < sub_rows(sub) &&
+			    open_row_screen(sub, i))
+				break;
 			if (sub == MOD_SUB_STATUS &&
 			    i < sub_rows(MOD_SUB_STATUS) && stat_ready() &&
 			    !stat_direct(i + 1)) {
@@ -1426,6 +1506,8 @@ void list_tap(int kind, int i)
 		if (sub == MOD_SUB_COMM &&
 		    SUBS[sub].rows[i].row == COMM_FRIENDS &&
 		    run_social(SOCIAL_FRIENDS, MOD_SUB_COMM))
+			break;
+		if (open_row_screen(sub, i))
 			break;
 		if (sub == MOD_SUB_CONFIG && config_ready()) {
 			open_config(i);
@@ -1592,6 +1674,12 @@ void pointer(int id, int phase, float x, float y)
 			journal_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_SYNTH)
 			synth_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_BAZAAR)
+			bazaar_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_MACRO)
+			macro_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_EMOTE)
+			emote_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1682,6 +1770,42 @@ void pointer(int id, int phase, float x, float y)
 			close_sheet();
 		return;
 	}
+	if (S.list && S.level == LEVEL_BAZAAR) {
+		t = bazaar_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == BAZAAR_BACK)
+			go_back();
+		else if (t == BAZAAR_CLOSE)
+			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_MACRO) {
+		t = macro_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == MACRO_BACK)
+			go_back();
+		else if (t == MACRO_CLOSE)
+			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_EMOTE) {
+		t = emote_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == EMOTE_BACK)
+			go_back();
+		else if (t == EMOTE_CLOSE)
+			close_sheet();
+		return;
+	}
 	if (S.list && S.level == LEVEL_TRADE) {
 		t = trade_pointer(id, phase, x, y);
 		if (phase == MOD_MOVE)
@@ -1746,6 +1870,7 @@ void frame(void)
 {
 	char name[17], line[32];
 
+	macro_watch();
 	if (mods_take_open(MOD_BLOCK_MAIN_MENU)) {
 		/* the menu key again closes it, as it closes the game's menu */
 		if (S.open)
@@ -1862,6 +1987,12 @@ void frame(void)
 		go_back();
 	if (S.open && S.level == LEVEL_SYNTH)
 		synth_frame();
+	if (S.open && S.level == LEVEL_BAZAAR)
+		bazaar_frame();
+	if (S.open && S.level == LEVEL_MACRO)
+		macro_frame();
+	if (S.open && S.level == LEVEL_EMOTE && emote_frame() != EMOTE_STAY)
+		go_back();
 	if (S.open && S.level == LEVEL_CONFIG) {
 		if (config_ready())
 			config_frame();
