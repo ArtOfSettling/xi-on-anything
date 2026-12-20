@@ -2989,7 +2989,16 @@
         "mods_keyboard_holder": "0x10457bd8",
         "mods_item_drop": "0x100eb8f0",
         "mods_item_move": "0x100eb940",
-        "mods_item_sort": "0x100ec170"
+        "mods_item_sort": "0x100ec170",
+        "mods_spell_check": "0x1022e640",
+        "mods_ability_check": "0x10226280",
+        "mods_mount_check": "0x10228490",
+        "mods_spell_order": "0x10668c34",
+        "mods_ability_order": "0x10668308",
+        "mods_mount_order": "0x10668318",
+        "mods_spell_autosort": "0x1022d780",
+        "mods_blue_set_holder": "0x10664654",
+        "mods_blue_set_open": "0x101e06e0"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

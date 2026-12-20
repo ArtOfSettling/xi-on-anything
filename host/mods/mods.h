@@ -287,6 +287,24 @@ int mods_item_sort(int bag);
 int mods_items_native(void); /* the build has all three */
 
 /*
+ * The magic and ability lists, game thread. The checks are the game's own:
+ * 0 when it can be used now, the game's reason code when not, -1 when the
+ * build lacks it. list is the ability list's type (1 job abilities, 2 pet
+ * commands, 3 weapon skills). The orders return the ids in the game's
+ * list order, or -1. mods_mounts_known: bit n is mount n.
+ */
+int mods_spell_check(int spell);
+int mods_ability_check(int id, int list);
+int mods_mount_check(int mount);
+int mods_spell_order(uint16_t *out, int cap);
+int mods_ability_order(uint16_t *out, int cap);
+int mods_mount_order(uint16_t *out, int cap);
+int mods_mounts_known(uint64_t *bits);
+int mods_spell_autosort(int type); /* resets one type to the default order */
+int mods_blue_magic_set(void); /* 0 when the game's window cannot open */
+int mods_lists_native(void); /* the build has the three checks */
+
+/*
  * The chat mod's line menu asks the main menu mod to search for a name.
  * Returns 0 when the main menu mod is off. Game thread.
  */

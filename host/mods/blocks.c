@@ -1844,3 +1844,171 @@ int mods_item_sort(int bag)
 	return 0;
 #endif
 }
+
+/*
+ * The magic and ability lists (2026-12-03). The checks are the ones the
+ * game's lists grey a row by and refuse a confirm with (spell 0x1022e640,
+ * ability 0x10226280, mount 0x10228490): 0 means it can be used now.
+ */
+int mods_spell_check(int spell)
+{
+#if defined(FFXI_MODS_SPELL_CHECK)
+	uint32_t a = (uint32_t)spell;
+
+	return (int)guest_call(FFXI_MODS_SPELL_CHECK, 1, &a);
+#else
+	(void)spell;
+	return -1;
+#endif
+}
+
+int mods_ability_check(int id, int list)
+{
+#if defined(FFXI_MODS_ABILITY_CHECK)
+	uint32_t a[2] = { (uint32_t)id, (uint32_t)list };
+
+	return (int)guest_call(FFXI_MODS_ABILITY_CHECK, 2, a);
+#else
+	(void)id;
+	(void)list;
+	return -1;
+#endif
+}
+
+int mods_mount_check(int mount)
+{
+#if defined(FFXI_MODS_MOUNT_CHECK)
+	uint32_t a = (uint32_t)mount;
+
+	return (int)guest_call(FFXI_MODS_MOUNT_CHECK, 1, &a);
+#else
+	(void)mount;
+	return -1;
+#endif
+}
+
+#if defined(FFXI_MODS_SPELL_ORDER) || defined(FFXI_MODS_ABILITY_ORDER) || \
+	defined(FFXI_MODS_MOUNT_ORDER)
+/* An order the game keeps: n ids at `at` in the object at holder. */
+static int read_order(uint32_t holder, uint32_t at, uint32_t count_at, int most,
+		      uint16_t *out, int cap)
+{
+	uint32_t o = rd32(holder);
+	int n;
+
+	if (!o || !xi_mapped(o, at + (uint32_t)most * 2) ||
+	    (count_at && !xi_mapped(o + count_at, 4)))
+		return -1;
+	n = count_at ? (int)rd32(o + count_at) : most;
+	if (n < 0 || n > most)
+		return -1;
+	n = n < cap ? n : cap;
+	for (int i = 0; i < n; ++i)
+		out[i] = rd16(o + at + (uint32_t)i * 2);
+	return n;
+}
+#endif
+
+/*
+ * The magic list's order (0x1022d740): spell ids, in the player's own
+ * order after a Manual Sort. Synced with the known spells when the game's
+ * list opens, so it can lack the newest.
+ */
+int mods_spell_order(uint16_t *out, int cap)
+{
+#if defined(FFXI_MODS_SPELL_ORDER)
+	return read_order(FFXI_MODS_SPELL_ORDER, 0x80, 0x880, 0x400, out, cap);
+#else
+	(void)out;
+	(void)cap;
+	return -1;
+#endif
+}
+
+/* The ability list's (0x102253a0), the same way. */
+int mods_ability_order(uint16_t *out, int cap)
+{
+#if defined(FFXI_MODS_ABILITY_ORDER)
+	return read_order(FFXI_MODS_ABILITY_ORDER, 0x160, 0x1760, 0xb00, out,
+			  cap);
+#else
+	(void)out;
+	(void)cap;
+	return -1;
+#endif
+}
+
+/* The mount list's: 64 mount ids (0x10227d10). */
+int mods_mount_order(uint16_t *out, int cap)
+{
+#if defined(FFXI_MODS_MOUNT_ORDER)
+	return read_order(FFXI_MODS_MOUNT_ORDER, 0, 0, 64, out, cap);
+#else
+	(void)out;
+	(void)cap;
+	return -1;
+#endif
+}
+
+/* The mounts you have, a bit each (0x100e6400). Returns 0 if unknown. */
+int mods_mounts_known(uint64_t *bits)
+{
+#if defined(FFXI_MODS_ZONE_INFO) && defined(FFXI_MODS_MOUNT_ORDER)
+	uint32_t z = rd32(FFXI_MODS_ZONE_INFO);
+
+	*bits = 0;
+	if (!z || !xi_mapped(z + 0x2cf4b, 9) || !rd8(z + 0x2cf53))
+		return 0;
+	for (int i = 0; i < 8; ++i)
+		*bits |= (uint64_t)rd8(z + 0x2cf4b + (uint32_t)i) << (8 * i);
+	return 1;
+#else
+	*bits = 0;
+	return 0;
+#endif
+}
+
+/* mgcsortw's Auto-sort after its yes (0x1022e950): one type, by default. */
+int mods_spell_autosort(int type)
+{
+#if defined(FFXI_MODS_SPELL_ORDER) && defined(FFXI_MODS_SPELL_AUTOSORT)
+	uint32_t o = rd32(FFXI_MODS_SPELL_ORDER);
+	uint32_t a[2] = { (uint32_t)type, 0 };
+
+	if (!o)
+		return 0;
+	guest_thiscall(FFXI_MODS_SPELL_AUTOSORT, o, 2, a);
+	return 1;
+#else
+	(void)type;
+	return 0;
+#endif
+}
+
+/*
+ * blusortw's Blue Magic row (0x101e06e0): the game's set window, or its
+ * message when neither job is Blue Mage.
+ */
+int mods_blue_magic_set(void)
+{
+#if defined(FFXI_MODS_BLUE_SET_HOLDER) && defined(FFXI_MODS_BLUE_SET_OPEN)
+	uint32_t h = rd32(FFXI_MODS_BLUE_SET_HOLDER);
+
+	if (!h)
+		return 0;
+	guest_thiscall(FFXI_MODS_BLUE_SET_OPEN, h, 0, NULL);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+int mods_lists_native(void)
+{
+#if defined(FFXI_MODS_SPELL_CHECK) && defined(FFXI_MODS_ABILITY_CHECK) && \
+	defined(FFXI_MODS_MOUNT_CHECK)
+	return 1;
+#else
+	return 0;
+#endif
+}
