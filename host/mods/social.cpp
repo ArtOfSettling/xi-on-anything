@@ -2123,6 +2123,16 @@ void social_search_name(const char *name)
 	run_search();
 }
 
+/* As the Party menu's Find Member: only Seeking Party (flags 0x8020). */
+void social_search_seeking(void)
+{
+	for (int c = 0; c < NCHIPS; ++c)
+		S.s.on[c] = CHIPS[c].token && !strcmp(CHIPS[c].token, "INV");
+	S.s.open_chip = -1;
+	S.s.name[0] = 0;
+	run_search();
+}
+
 void social_open_tells(const char *name)
 {
 	int i = find_thread(name);

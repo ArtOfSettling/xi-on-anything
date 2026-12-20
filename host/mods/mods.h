@@ -333,6 +333,82 @@ struct mod_monstrosity {
 int mods_monstrosity(struct mod_monstrosity *out);
 
 /*
+ * The Party menu, as the game's own rows run it (2026-12-03 0x10202df0 on).
+ * The game picks one window by state: menu is its enum ModPartyMenu.
+ * leader and alliance are server ids, 0 for none. Each returns 0 (or -1
+ * for a value) when the build lacks it. Game thread.
+ */
+enum ModPartyMenu {
+	MOD_PARTY_SOLO, /* prty1 */
+	MOD_PARTY_MEMBER, /* prty2 */
+	MOD_PARTY_LEADER, /* prty3: leads the party, or the alliance */
+	MOD_PARTY_ALLIED, /* prty7: leads a party in another's alliance */
+};
+struct mod_party {
+	int menu;
+	uint32_t leader, alliance;
+};
+int mods_party_menu(struct mod_party *out);
+/*
+ * Player flags: 2 Seek Party, 6 Autogroup, 11 Request. Setting one sends
+ * it; the flag changes when the server answers.
+ */
+enum { MOD_FLAG_SEEK = 2, MOD_FLAG_AUTO = 6, MOD_FLAG_REQUEST = 11 };
+int mods_party_flag(int k);
+int mods_party_set_flag(int k, int on);
+/* Request's history: the game asks to clear it before Request goes on. */
+int mods_party_requests(void);
+void mods_party_requests_clear(void);
+/* The party list's flags for a member of your party, by name; -1 none. */
+enum { MOD_PM_QUARTERMASTER = 0x10, MOD_PM_SYNCED = 0x100 };
+int mods_party_member_flags(const char *name);
+int mods_party_dist_locked(void); /* Distribution can only be checked */
+/* Packet 0x77 to a member: what is its enum ModPartyCmd. */
+enum ModPartyCmd {
+	MOD_PC_LEADER = 0,
+	MOD_PC_QUARTERMASTER = 4,
+	MOD_PC_LOTTERY = 5,
+};
+int mods_party_cmd(const char *name, int what);
+int mods_party_lottery(void); /* clears every quartermaster */
+int mods_party_kick(const char *name);
+int mods_party_leave(int alliance);
+int mods_party_breakup(int alliance);
+/* Rearrange: moves a member to another's place in the list. */
+int mods_party_move(uint32_t id, uint32_t to_id);
+int mods_party_invite_target(void);
+int mods_alliance_form(void);
+/* The rows that open the game's own windows. */
+enum ModPartyWindow { MOD_PW_MEMBERS, MOD_PW_REQUESTS, MOD_PW_LEVEL_SYNC };
+int mods_party_window(int which);
+/* Languages: the five rows' bits in config 0x98, in the window's order. */
+int mods_party_language_bit(int row);
+int mods_party_set_languages(int mask);
+void mods_party_set_alarm(int v);
+/*
+ * The trade the game runs (2026-12-03 0x10152860 on). Slot 0 is gil,
+ * 1-8 the items. state and partner_state are the game's: 3 trading,
+ * 4 pressed OK. state 0 when no trade is open. Game thread.
+ */
+struct mod_trade_slot {
+	uint16_t id;
+	uint32_t count;
+	int index; /* in your inventory; yours only */
+};
+struct mod_trade {
+	int state, partner_state;
+	char partner[32];
+	struct mod_trade_slot mine[9], theirs[9];
+};
+int mods_trade(struct mod_trade *out);
+/* Puts count of an inventory item in a slot; count 0 empties it. */
+int mods_trade_put(int index, uint32_t count, int slot);
+int mods_trade_ok(void);
+int mods_trade_cancel(void);
+/* Hides the game's trade windows while a mod draws the trade. */
+void mods_trade_hide(int on);
+
+/*
  * The chat mod's line menu asks the main menu mod to search for a name.
  * Returns 0 when the main menu mod is off. Game thread.
  */

@@ -213,7 +213,7 @@ static void wrap_macro_update(Guest *g)
 /* entries of hide_test()'s list, then the ones hidden by other rules */
 enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8, WIN_INVITE = 9 };
 
-static int g_search_hide;
+static int g_search_hide, g_trade_hide;
 
 /* The windows a block hides, by name; -1 when none. */
 static int hidden_window(const char *name)
@@ -243,6 +243,10 @@ static int hidden_window(const char *name)
 	if (g_search_hide &&
 	    (!strcmp(name, "scresult") || !strcmp(name, "titlewin") ||
 	     !strcmp(name, "helpwind")))
+		return WIN_RESULTS;
+	/* the trade (0x10153370 opens all three) */
+	if (g_trade_hide && (!strcmp(name, "trade") || !strcmp(name, "gift") ||
+			     !strcmp(name, "money")))
 		return WIN_RESULTS;
 #if defined(INVITE)
 	/* the party mod asks in its own card; this window still takes keys */
@@ -2120,4 +2124,440 @@ int mods_monstrosity(struct mod_monstrosity *out)
 	(void)out;
 	return 0;
 #endif
+}
+
+/* --- party --------------------------------------------------------------- */
+
+#if defined(FFXI_MODS_ALLIANCE) && defined(FFXI_MODS_ZONE_INFO)
+#define PARTY_MENU 1
+#endif
+
+/* Which window the Party row opens (2026-12-03 0x10202df0). */
+int mods_party_menu(struct mod_party *out)
+{
+#if defined(PARTY_MENU)
+	uint32_t me = mods_own_id();
+
+	out->alliance = rd32(FFXI_MODS_ALLIANCE);
+	out->leader = rd32(FFXI_MODS_ALLIANCE + 4);
+	if (out->alliance && out->alliance == me)
+		out->menu = MOD_PARTY_LEADER;
+	else if (out->leader && out->leader == me)
+		out->menu = out->alliance ? MOD_PARTY_ALLIED : MOD_PARTY_LEADER;
+	else if (out->leader)
+		out->menu = MOD_PARTY_MEMBER;
+	else
+		out->menu = MOD_PARTY_SOLO;
+	return me != 0;
+#else
+	memset(out, 0, sizeof(*out));
+	return 0;
+#endif
+}
+
+int mods_party_flag(int k)
+{
+#if defined(FFXI_MODS_PLAYER_FLAG)
+	uint32_t a = (uint32_t)k;
+
+	return (int)(guest_call(FFXI_MODS_PLAYER_FLAG, 1, &a) & 0xff);
+#else
+	(void)k;
+	return -1;
+#endif
+}
+
+int mods_party_set_flag(int k, int on)
+{
+#if defined(FFXI_MODS_POL_AWAY_NOTE)
+	return (int)(guest_call(FFXI_MODS_POL_AWAY_NOTE, 2,
+				(uint32_t[]){ (uint32_t)k,
+					      (uint32_t)(on != 0) }) &
+		     0xff);
+#else
+	(void)k;
+	(void)on;
+	return 0;
+#endif
+}
+
+/* The count the Request row checks (2026-12-03 0x102065f0). */
+int mods_party_requests(void)
+{
+#if defined(FFXI_MODS_REQUEST_HIST)
+	uint32_t h = rd32(FFXI_MODS_REQUEST_HIST);
+
+	return h && xi_mapped(h + 4, 4) ? (int32_t)rd32(h + 4) : 0;
+#else
+	return 0;
+#endif
+}
+
+/* The Request question's yes (2026-12-03 0x10206650). */
+void mods_party_requests_clear(void)
+{
+#if defined(FFXI_MODS_REQUEST_RESET) && defined(FFXI_MODS_SEARCH_HOLDER)
+	uint32_t h = rd32(FFXI_MODS_SEARCH_HOLDER);
+
+	if (h)
+		guest_thiscall(FFXI_MODS_REQUEST_RESET, h, 0, NULL);
+#endif
+}
+
+#if defined(FFXI_MODS_PARTY_FIRST) && defined(FFXI_MODS_PARTY_NEXT)
+/*
+ * The game's walk over your party's entries: a name at +2 and flags at
+ * +0x34. The walk's place is kept in the zone object, as the game's rows
+ * use it.
+ */
+static uint32_t party_walk(uint32_t e)
+{
+	uint32_t kind = 0;
+
+	return e ? guest_call(FFXI_MODS_PARTY_NEXT, 0, NULL) :
+		   guest_call(FFXI_MODS_PARTY_FIRST, 1, &kind);
+}
+
+static int entry_is(uint32_t e, const char *name)
+{
+	for (uint32_t i = 0; i < 16; ++i) {
+		uint8_t c = rd8(e + 2 + i);
+
+		if (c != (uint8_t)name[i])
+			return 0;
+		if (!c)
+			return 1;
+	}
+	return 1;
+}
+#endif
+
+int mods_party_member_flags(const char *name)
+{
+#if defined(FFXI_MODS_PARTY_FIRST) && defined(FFXI_MODS_PARTY_NEXT)
+	for (uint32_t e = party_walk(0); e; e = party_walk(e))
+		if (xi_mapped(e, 0x38) && entry_is(e, name))
+			return (int)rd32(e + 0x34);
+#endif
+	(void)name;
+	return -1;
+}
+
+int mods_party_dist_locked(void)
+{
+#if defined(FFXI_MODS_PARTY_DIST_LOCKED)
+	return guest_call(FFXI_MODS_PARTY_DIST_LOCKED, 0, NULL) & 0xff;
+#else
+	return 0;
+#endif
+}
+
+#if defined(FFXI_MODS_PARTY_CMD) || defined(FFXI_MODS_PARTY_KICK)
+/* The packet takes the name from guest memory. */
+static int name_call(uint32_t fn, const char *name, int what,
+		     unsigned int nargs)
+{
+	uint32_t n = gheap_strdup(name), r;
+
+	if (!n)
+		return 0;
+	r = guest_call(fn, nargs, (uint32_t[]){ 0, n, (uint32_t)what });
+	gheap_free(n);
+	return (int)(r & 0xff);
+}
+#endif
+
+int mods_party_cmd(const char *name, int what)
+{
+#if defined(FFXI_MODS_PARTY_CMD)
+	return name_call(FFXI_MODS_PARTY_CMD, name, what, 3);
+#else
+	(void)name;
+	(void)what;
+	return 0;
+#endif
+}
+
+/* Lottery: as 2026-12-03 0x10206a20, each quartermaster loses it. */
+int mods_party_lottery(void)
+{
+#if defined(FFXI_MODS_PARTY_FIRST) && defined(FFXI_MODS_PARTY_NEXT) && \
+	defined(FFXI_MODS_PARTY_CMD)
+	char names[6][17];
+	int n = 0;
+
+	/* the packet's call would move the walk: names first */
+	for (uint32_t e = party_walk(0); e && n < 6; e = party_walk(e)) {
+		if (!xi_mapped(e, 0x38) ||
+		    !(rd32(e + 0x34) & MOD_PM_QUARTERMASTER))
+			continue;
+		for (uint32_t i = 0; i < 16; ++i)
+			names[n][i] = (char)rd8(e + 2 + i);
+		names[n++][16] = 0;
+	}
+	for (int i = 0; i < n; ++i)
+		mods_party_cmd(names[i], MOD_PC_LOTTERY);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+int mods_party_kick(const char *name)
+{
+#if defined(FFXI_MODS_PARTY_KICK)
+	return name_call(FFXI_MODS_PARTY_KICK, name, 0, 2);
+#else
+	(void)name;
+	return 0;
+#endif
+}
+
+int mods_party_leave(int alliance)
+{
+#if defined(FFXI_MODS_PARTY_LEAVE)
+	uint32_t a = alliance ? 5 : 0;
+
+	return guest_call(FFXI_MODS_PARTY_LEAVE, 1, &a) & 0xff;
+#else
+	(void)alliance;
+	return 0;
+#endif
+}
+
+/* The game checks that you may: it sends nothing otherwise. */
+int mods_party_breakup(int alliance)
+{
+#if defined(FFXI_MODS_PARTY_BREAKUP)
+	uint32_t a = alliance ? 5 : 0;
+
+	return guest_call(FFXI_MODS_PARTY_BREAKUP, 1, &a) & 0xff;
+#else
+	(void)alliance;
+	return 0;
+#endif
+}
+
+/* Rearrange (2026-12-03 0x100e9be0) takes list places, found by id. */
+int mods_party_move(uint32_t id, uint32_t to_id)
+{
+#if defined(FFXI_MODS_PARTY_SLOT) && defined(FFXI_MODS_PARTY_MOVE)
+	uint32_t a = guest_call(FFXI_MODS_PARTY_SLOT, 1, &id);
+	uint32_t b = guest_call(FFXI_MODS_PARTY_SLOT, 1, &to_id);
+
+	if (!a || !b)
+		return 0;
+	return guest_call(FFXI_MODS_PARTY_MOVE, 2, (uint32_t[]){ a, b }) & 0xff;
+#else
+	(void)id;
+	(void)to_id;
+	return 0;
+#endif
+}
+
+/* Find Member with a player targeted invites them. */
+int mods_party_invite_target(void)
+{
+#if defined(FFXI_MODS_PARTY_INVITE_TGT)
+	guest_call(FFXI_MODS_PARTY_INVITE_TGT, 0, NULL);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+/* Alliance > Form: invites the targeted party's leader. */
+int mods_alliance_form(void)
+{
+#if defined(FFXI_MODS_ALLIANCE_FORM)
+	guest_call(FFXI_MODS_ALLIANCE_FORM, 0, NULL);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+int mods_party_window(int which)
+{
+	uint32_t zero = 0;
+
+	switch (which) {
+#if defined(FFXI_MODS_PARTY_MEMBER_LIST)
+	case MOD_PW_MEMBERS:
+		guest_call(FFXI_MODS_PARTY_MEMBER_LIST, 1, &zero);
+		return 1;
+#endif
+#if defined(FFXI_MODS_REQUEST_VIEW)
+	case MOD_PW_REQUESTS:
+		guest_call(FFXI_MODS_REQUEST_VIEW, 0, NULL);
+		return 1;
+#endif
+#if defined(FFXI_MODS_LEVEL_SYNC)
+	case MOD_PW_LEVEL_SYNC:
+		guest_call(FFXI_MODS_LEVEL_SYNC, 0, NULL);
+		return 1;
+#endif
+	default:
+		(void)zero;
+		return 0;
+	}
+}
+
+/*
+ * The language rows' bits by client language, five a language
+ * (2026-12-03 0x10207220).
+ */
+int mods_party_language_bit(int row)
+{
+#if defined(FFXI_MODS_PARTY_LANG_BITS) && defined(FFXI_MODS_KEYBOARD_HOLDER)
+	uint32_t h = rd32(FFXI_MODS_KEYBOARD_HOLDER);
+	uint32_t lang = h && xi_mapped(h + 8, 4) ? rd32(h + 8) : 0;
+
+	if (row < 0 || row >= 5 || lang > 8)
+		return -1;
+	return rd8(FFXI_MODS_PARTY_LANG_BITS + lang * 5 + (uint32_t)row);
+#else
+	(void)row;
+	return -1;
+#endif
+}
+
+int mods_party_set_languages(int mask)
+{
+#if defined(CONFIG) && defined(FFXI_MODS_PARTY_LANG_SEND)
+	uint32_t m = (uint32_t)mask;
+
+	mods_config_set(0x98, mask);
+	guest_call(FFXI_MODS_PARTY_LANG_SEND, 1, &m);
+	return 1;
+#else
+	(void)mask;
+	return 0;
+#endif
+}
+
+/* As the alarm window's rows (2026-12-03 0x102073d0): a sample plays. */
+void mods_party_set_alarm(int v)
+{
+#if defined(CONFIG) && defined(FFXI_MODS_ALARM_STOP) && \
+	defined(FFXI_MODS_ALARM_PLAY)
+	uint32_t a = (uint32_t)v;
+
+	if (!v)
+		guest_call(FFXI_MODS_ALARM_STOP, 0, NULL);
+	guest_call(FFXI_MODS_ALARM_PLAY, 1, &a);
+	mods_config_set(0xc7, v);
+#else
+	(void)v;
+#endif
+}
+
+/* --- trade --------------------------------------------------------------- */
+
+#if defined(FFXI_MODS_TRADE_MGR) && defined(FFXI_MODS_TRADE_ITEM) &&         \
+	defined(FFXI_MODS_TRADE_UNCONFIRM) && defined(FFXI_MODS_TRADE_OK) && \
+	defined(FFXI_MODS_TRADE_CANCEL) && defined(FFXI_MODS_ZONE_INFO)
+#define TRADE 1
+#endif
+
+/*
+ * The trade window's handler lives as long as the interface. Its state
+ * at +0xc0 (yours) and +0xc4 (the other player's), the other player at
+ * +0x6c, +0x70 and +0x7c, their slots at +0xc8. Your slots are in the
+ * zone object at 0x194c0 (2026-12-03 0x100ecbd0).
+ */
+enum {
+	TM_STATE = 0xc0,
+	TM_PARTNER_STATE = 0xc4,
+	TM_PARTNER_NAME = 0x7c,
+	TM_THEIRS = 0xc8,
+	ZI_MINE = 0x194c0,
+};
+
+int mods_trade(struct mod_trade *out)
+{
+	memset(out, 0, sizeof(*out));
+#if defined(TRADE)
+	uint32_t m = rd32(FFXI_MODS_TRADE_MGR);
+	uint32_t zi = rd32(FFXI_MODS_ZONE_INFO);
+
+	if (!m || !zi || !xi_mapped(m + TM_THEIRS, 9 * 8))
+		return 0;
+	out->state = (int)rd32(m + TM_STATE);
+	out->partner_state = (int)rd32(m + TM_PARTNER_STATE);
+	for (uint32_t i = 0; i + 1 < sizeof(out->partner); ++i) {
+		out->partner[i] = (char)rd8(m + TM_PARTNER_NAME + i);
+		if (!out->partner[i])
+			break;
+	}
+	for (uint32_t k = 0; k < 9; ++k) {
+		uint32_t t = m + TM_THEIRS + k * 8, y = zi + ZI_MINE + k * 8;
+
+		out->theirs[k].id = rd16(t);
+		out->theirs[k].count = rd32(t + 4);
+		out->mine[k].count = rd32(y);
+		out->mine[k].id = rd16(y + 4);
+		out->mine[k].index = rd8(y + 6);
+	}
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+/*
+ * As the window's own put (2026-12-03 0x10152860): a change after your OK
+ * takes it back first, and any change clears both OKs.
+ */
+int mods_trade_put(int index, uint32_t count, int slot)
+{
+#if defined(TRADE)
+	uint32_t m = rd32(FFXI_MODS_TRADE_MGR), r;
+
+	if (!m || slot < 0 || slot > 8)
+		return 0;
+	if (rd32(m + TM_STATE) != 3)
+		guest_call(FFXI_MODS_TRADE_UNCONFIRM, 0, NULL);
+	r = guest_call(FFXI_MODS_TRADE_ITEM, 3,
+		       (uint32_t[]){ (uint32_t)index, count, (uint32_t)slot });
+	wr32(m + TM_STATE, 3);
+	wr32(m + TM_PARTNER_STATE, 3);
+	return (int)(r & 0xff);
+#else
+	(void)index;
+	(void)count;
+	(void)slot;
+	return 0;
+#endif
+}
+
+int mods_trade_ok(void)
+{
+#if defined(TRADE)
+	uint32_t m = rd32(FFXI_MODS_TRADE_MGR);
+
+	return m ? (int)(guest_thiscall(FFXI_MODS_TRADE_OK, m, 0, NULL) &
+			 0xff) :
+		   0;
+#else
+	return 0;
+#endif
+}
+
+int mods_trade_cancel(void)
+{
+#if defined(TRADE)
+	uint32_t m = rd32(FFXI_MODS_TRADE_MGR), zero = 0;
+
+	return m ? (int)(guest_thiscall(FFXI_MODS_TRADE_CANCEL, m, 1, &zero) &
+			 0xff) :
+		   0;
+#else
+	return 0;
+#endif
+}
+
+void mods_trade_hide(int on)
+{
+	g_trade_hide = on;
 }

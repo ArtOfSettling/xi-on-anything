@@ -40,5 +40,7 @@ void social_chat(int mode, const char *text);
 void social_open_tells(const char *name);
 /* After social_open(SOCIAL_SEARCH): searches for name. */
 void social_search_name(const char *name);
+/* After social_open(SOCIAL_SEARCH): searches as Party > Find Member. */
+void social_search_seeking(void);
 
 #endif

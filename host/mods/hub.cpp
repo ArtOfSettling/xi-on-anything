@@ -11,6 +11,10 @@
  *    opens. Builds that cannot run those rows open the game's sub-menu.
  *  - Status opens our own screen (statpage.cpp) once you are in the world:
  *    the status window, then a page per row of its list.
+ *  - Party opens our own screen (partypage.cpp): the rows of the game's
+ *    Party menu for your party state, with the members beside them.
+ *  - A trade opens our own screen (tradepage.cpp) on its own, however it
+ *    started, and the sheet closes when the trade ends.
  *  - Tiles show what changed: job and levels, bag space, party size, the
  *    zone, macro set, tells and new linkshell lines.
  *  - Search and Communication > Friend List open our own screens
@@ -39,9 +43,11 @@
 #include "host.h"
 #include "menulist.hpp"
 #include "mods.h"
+#include "partypage.hpp"
 #include "../svc/res.h"
 #include "social.hpp"
 #include "statpage.hpp"
+#include "tradepage.hpp"
 #include "ui.hpp"
 #include "../svc/xi.h"
 
@@ -268,6 +274,8 @@ enum {
 	LEVEL_ITEMS,
 	LEVEL_ACT, /* Magic or Abilities, actlist.cpp */
 	LEVEL_STAT, /* Status, statpage.cpp */
+	LEVEL_PARTY, /* Party, partypage.cpp */
+	LEVEL_TRADE, /* a trade, tradepage.cpp */
 };
 
 /* points */
@@ -551,6 +559,10 @@ void leave_screen(void)
 	} else if (S.level == LEVEL_STAT) {
 		stat_recent();
 		stat_close();
+	} else if (S.level == LEVEL_PARTY) {
+		party_close();
+	} else if (S.level == LEVEL_TRADE) {
+		trade_close();
 	}
 }
 
@@ -574,13 +586,17 @@ void open_list(int sub)
 	S.level = sub;
 }
 
+void open_party(void);
+
 /* Back one level: a screen goes where it came from, a list to the grid. */
 void go_back(void)
 {
 	int to = social() >= 0 ? S.parent : -1;
 
 	leave_screen();
-	if (to >= 0) {
+	if (to == LEVEL_PARTY) {
+		open_party();
+	} else if (to >= 0) {
 		open_list(to);
 	} else {
 		S.level = -1;
@@ -640,6 +656,29 @@ void open_stat(int page)
 	S.level = LEVEL_STAT;
 	S.parent = -1;
 	stat_open(page);
+}
+
+/* Party drawn by partypage.cpp, in place of the game's Party menu. */
+void open_party(void)
+{
+	mods_recent_add(MOD_RECENT_TILE, T_PARTY, TILES[T_PARTY].name);
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_PARTY;
+	S.parent = -1;
+	party_open();
+}
+
+/* A trade drawn by tradepage.cpp, in place of the game's trade window. */
+void open_trade(void)
+{
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_TRADE;
+	S.parent = -1;
+	trade_open();
 }
 
 /* A row our screen shows: not Trust, not Ranged Atk. (the game's rows). */
@@ -996,6 +1035,10 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		act_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_STAT)
 		draw_stat(dl, a, b);
+	else if (S.level == LEVEL_PARTY)
+		party_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_TRADE)
+		trade_draw(dl, a, b, S.pt);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -1085,6 +1128,14 @@ void tap(const Spot *s)
 			open_items();
 			break;
 		}
+		if (t == T_PARTY && party_ready()) {
+			open_party();
+			break;
+		}
+		if (t == T_TRADE && trade_fake_start()) {
+			open_trade();
+			break;
+		}
 		sub = TILES[t].sub;
 		if (t == T_STATUS && stat_ready()) {
 			open_stat(STAT_STATUS);
@@ -1123,6 +1174,11 @@ void tap(const Spot *s)
 		if (r->kind == MOD_RECENT_TILE && r->arg == T_ITEMS &&
 		    items_ready()) {
 			open_items();
+			break;
+		}
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_PARTY &&
+		    !S.tiles[T_PARTY].grey && party_ready()) {
+			open_party();
 			break;
 		}
 		if (r->kind == MOD_RECENT_TILE &&
@@ -1295,6 +1351,33 @@ void stat_tap(int t)
 	}
 }
 
+void party_tap(int t)
+{
+	switch (t) {
+	case PARTY_BACK:
+		go_back();
+		break;
+	case PARTY_CLOSE:
+		close_sheet();
+		break;
+	case PARTY_GAME:
+		close_sheet();
+		mods_party_window(party_game());
+		break;
+	case PARTY_SEARCH:
+		if (!social_ready(SOCIAL_SEARCH))
+			break;
+		leave_screen();
+		S.level = LEVEL_SOCIAL + SOCIAL_SEARCH;
+		S.parent = LEVEL_PARTY;
+		social_open(SOCIAL_SEARCH);
+		social_search_seeking();
+		break;
+	default:
+		break;
+	}
+}
+
 void pointer(int id, int phase, float x, float y)
 {
 	int i = -1, t;
@@ -1318,6 +1401,10 @@ void pointer(int id, int phase, float x, float y)
 			act_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_STAT)
 			stat_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_PARTY)
+			party_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_TRADE)
+			trade_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1361,6 +1448,25 @@ void pointer(int id, int phase, float x, float y)
 		S.held = -1;
 		S.list = false;
 		stat_tap(t);
+		return;
+	}
+	if (S.list && S.level == LEVEL_PARTY) {
+		t = party_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		party_tap(t);
+		return;
+	}
+	if (S.list && S.level == LEVEL_TRADE) {
+		t = trade_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == TRADE_CLOSE)
+			close_sheet();
 		return;
 	}
 	if (S.list && S.level == LEVEL_CONFIG) {
@@ -1446,6 +1552,16 @@ void frame(void)
 			} else if (S.level == LEVEL_ACT) {
 				if (!act_escape())
 					go_back();
+			} else if (S.level == LEVEL_PARTY) {
+				if (!party_escape())
+					go_back();
+			} else if (S.level == LEVEL_TRADE) {
+				/* Escape on the game's window cancels the trade */
+				if (!trade_escape()) {
+					trade_cancel();
+					close_sheet();
+					return;
+				}
 			} else if (social() < 0 || !social_escape()) {
 				go_back();
 			}
@@ -1464,7 +1580,12 @@ void frame(void)
 		close_sheet();
 		return;
 	}
-	if (S.open && !mods_main_menu_ok())
+	/* a trade opens its screen, over whatever the sheet shows */
+	if (S.level != LEVEL_TRADE && trade_ready() && trade_active())
+		open_trade();
+	if (S.open && S.level == LEVEL_TRADE && !trade_active())
+		close_sheet();
+	if (S.open && S.level != LEVEL_TRADE && !mods_main_menu_ok())
 		close_sheet();
 	if (S.open)
 		refresh();
@@ -1488,6 +1609,14 @@ void frame(void)
 		else
 			go_back();
 	}
+	if (S.open && S.level == LEVEL_PARTY) {
+		if (party_ready())
+			party_frame();
+		else
+			go_back();
+	}
+	if (S.open && S.level == LEVEL_TRADE)
+		trade_frame();
 	if (S.open && S.level == LEVEL_CONFIG) {
 		if (config_ready())
 			config_frame();
