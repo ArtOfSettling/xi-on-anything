@@ -213,7 +213,7 @@ static void wrap_macro_update(Guest *g)
 /* entries of hide_test()'s list, then the ones hidden by other rules */
 enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8, WIN_INVITE = 9 };
 
-static int g_search_hide, g_trade_hide;
+static int g_search_hide, g_trade_hide, g_ls_hide;
 
 /* The windows a block hides, by name; -1 when none. */
 static int hidden_window(const char *name)
@@ -243,6 +243,11 @@ static int hidden_window(const char *name)
 	if (g_search_hide &&
 	    (!strcmp(name, "scresult") || !strcmp(name, "titlewin") ||
 	     !strcmp(name, "helpwind")))
+		return WIN_RESULTS;
+	/* Link List's windows (2026-12-03 0x101e6660 opens both) */
+	if (g_ls_hide && (!strcmp(name, "link12") || !strcmp(name, "link6") ||
+			  !strcmp(name, "link5") || !strcmp(name, "titlewin") ||
+			  !strcmp(name, "helpwind")))
 		return WIN_RESULTS;
 	/* the trade (0x10153370 opens all three) */
 	if (g_trade_hide && (!strcmp(name, "trade") || !strcmp(name, "gift") ||
@@ -1188,6 +1193,8 @@ enum {
 	SE_ID = 0x1c,
 	SE_ZONE = 0x2c,
 	SE_FLAGS = 0x34,
+	SE_RANKS = 0x3c, /* a Link List's: the rank in each of 3 groups */
+	SE_GROUPS = 0x40,
 };
 
 int mods_search_results(struct mod_search_row *out, int cap, int *total,
@@ -2253,15 +2260,19 @@ int mods_party_dist_locked(void)
 }
 
 #if defined(FFXI_MODS_PARTY_CMD) || defined(FFXI_MODS_PARTY_KICK)
-/* The packet takes the name from guest memory. */
-static int name_call(uint32_t fn, const char *name, int what,
+/*
+ * The packet takes the name from guest memory. list is 0 for the party,
+ * 1 for the linkshell.
+ */
+static int name_call(uint32_t fn, int list, const char *name, int what,
 		     unsigned int nargs)
 {
 	uint32_t n = gheap_strdup(name), r;
 
 	if (!n)
 		return 0;
-	r = guest_call(fn, nargs, (uint32_t[]){ 0, n, (uint32_t)what });
+	r = guest_call(fn, nargs,
+		       (uint32_t[]){ (uint32_t)list, n, (uint32_t)what });
 	gheap_free(n);
 	return (int)(r & 0xff);
 }
@@ -2270,7 +2281,7 @@ static int name_call(uint32_t fn, const char *name, int what,
 int mods_party_cmd(const char *name, int what)
 {
 #if defined(FFXI_MODS_PARTY_CMD)
-	return name_call(FFXI_MODS_PARTY_CMD, name, what, 3);
+	return name_call(FFXI_MODS_PARTY_CMD, 0, name, what, 3);
 #else
 	(void)name;
 	(void)what;
@@ -2306,7 +2317,7 @@ int mods_party_lottery(void)
 int mods_party_kick(const char *name)
 {
 #if defined(FFXI_MODS_PARTY_KICK)
-	return name_call(FFXI_MODS_PARTY_KICK, name, 0, 2);
+	return name_call(FFXI_MODS_PARTY_KICK, 0, name, 0, 2);
 #else
 	(void)name;
 	return 0;
@@ -2560,4 +2571,337 @@ int mods_trade_cancel(void)
 void mods_trade_hide(int on)
 {
 	g_trade_hide = on;
+}
+
+/* --- linkshells ---------------------------------------------------------- */
+
+#if defined(FFXI_MODS_LS_DATA) && defined(FFXI_MODS_LS_SLOT) &&          \
+	defined(FFXI_MODS_LS_NAME_GET) && defined(FFXI_MODS_ITEM_RES) && \
+	defined(FFXI_MODS_ITEM_RES_HOLDER)
+#define LINKSHELL 1
+#endif
+
+/* A linkshell item's data (2026-12-03 0x101cce60): the item's extra. */
+enum {
+	LD_GROUP = 0x0,
+	LD_COLOR = 0x6, /* R, G in the low byte; B in the next */
+	LD_KIND = 0x8,
+	LD_NAME = 0x9, /* packed */
+	ITEM_LINKSHELL = 6, /* the item record's type */
+	ITEM_BAZAAR = 0x19, /* the item's flags */
+	NBAGS = 4,
+	NWINS = 7, /* the Link List's windows */
+};
+
+#if defined(LINKSHELL)
+/* The worn item in a slot: its data, bag and index. */
+static uint32_t ls_worn(int slot, int *bag, int *index)
+{
+	uint32_t out = gheap_alloc(12, 1), d = 0;
+
+	if (!out)
+		return 0;
+	if (guest_call(FFXI_MODS_LS_SLOT, 4,
+		       (uint32_t[]){ out, out + 4, out + 8, (uint32_t)slot }) &
+	    0xff) {
+		d = rd32(out);
+		*index = rd8(out + 4);
+		*bag = rd8(out + 8);
+	}
+	gheap_free(out);
+	return d && xi_mapped(d, LD_NAME + 15) ? d : 0;
+}
+
+static uint32_t ls_data(int bag, int index)
+{
+	uint32_t d = guest_call(FFXI_MODS_LS_DATA, 2,
+				(uint32_t[]){ (uint32_t)bag, (uint32_t)index });
+
+	return d && xi_mapped(d, LD_NAME + 15) ? d : 0;
+}
+
+static int is_linkshell(uint16_t id)
+{
+	uint32_t h = rd32(FFXI_MODS_ITEM_RES_HOLDER), a = id, r;
+
+	if (!h)
+		return 0;
+	r = guest_thiscall(FFXI_MODS_ITEM_RES, h, 1, &a);
+	return r && xi_mapped(r + 4, 2) && rd16(r + 4) == ITEM_LINKSHELL;
+}
+
+/* As the list's rows (0x101e5210): kind by the data, "Broken" past 3. */
+static void ls_fill(struct mod_ls_item *it, uint32_t d)
+{
+	uint32_t s;
+	int k;
+
+	it->kind = MOD_LS_NONE;
+	it->name[0] = 0;
+	if (!d)
+		return;
+	k = rd8(d + LD_KIND);
+	it->kind = k <= MOD_LS_PEARL ? k : MOD_LS_BROKEN;
+	it->group = rd32(d + LD_GROUP);
+	it->rgb[0] = rd8(d + LD_COLOR) & 0xf;
+	it->rgb[1] = rd8(d + LD_COLOR) >> 4;
+	it->rgb[2] = rd8(d + LD_COLOR + 1) & 0xf;
+	if (it->kind == MOD_LS_NEW || it->kind == MOD_LS_BROKEN)
+		return;
+	s = guest_call(FFXI_MODS_LS_NAME_GET, 1, (uint32_t[]){ d + LD_NAME });
+	for (k = 0; s && k < (int)sizeof(it->name) - 1 && rd8(s + (uint32_t)k);
+	     ++k)
+		it->name[k] = (char)rd8(s + (uint32_t)k);
+	it->name[k] = 0;
+}
+#endif
+
+/* The bags the game's list walks, in its order (0x101e5190). */
+int mods_ls_items(struct mod_ls_item *out, int cap)
+{
+#if defined(LINKSHELL)
+	static const int BAGS[NBAGS] = { 0, 5, 6, 7 };
+	uint32_t worn[3] = { 0 };
+	int wb[3], wi[3], n = 0;
+
+	for (int s = 1; s <= 2; ++s)
+		worn[s] = ls_worn(s, &wb[s], &wi[s]);
+	for (unsigned int b = 0; b < NBAGS; ++b) {
+		int max = xi_game_container_max((uint32_t)BAGS[b]);
+
+		for (int i = 1; i < max && n < cap; ++i) {
+			uint32_t e = xi_game_container_item((uint32_t)BAGS[b],
+							    (uint32_t)i);
+			struct mod_ls_item *it = &out[n];
+			uint16_t id;
+
+			if (!e || !xi_mapped(e, 0x10))
+				continue;
+			id = rd16(e);
+			if (!id || rd8(e + 8) == ITEM_BAZAAR ||
+			    !is_linkshell(id))
+				continue;
+			memset(it, 0, sizeof(*it));
+			it->bag = BAGS[b];
+			it->index = i;
+			it->item = id;
+			ls_fill(it, ls_data(it->bag, i));
+			for (int s = 1; s <= 2; ++s) {
+				if (!worn[s])
+					continue;
+				if (wb[s] == it->bag && wi[s] == i)
+					it->slot = s;
+				else if (rd32(worn[s] + LD_GROUP) == it->group)
+					it->twin = 1;
+			}
+			++n;
+		}
+	}
+	return n;
+#else
+	(void)out;
+	(void)cap;
+	return -1;
+#endif
+}
+
+int mods_ls_worn(int slot, uint32_t *group, int *kind)
+{
+#if defined(LINKSHELL)
+	int bag, index;
+	uint32_t d = ls_worn(slot, &bag, &index);
+
+	if (!d)
+		return 0;
+	*group = rd32(d + LD_GROUP);
+	*kind = rd8(d + LD_KIND);
+	return 1;
+#else
+	(void)slot;
+	(void)group;
+	(void)kind;
+	return 0;
+#endif
+}
+
+/*
+ * Packet 0xc4 (0x100e9810): the slot, the item, on or off, then a name
+ * and color that only naming uses. The game's own rows pass "dummy".
+ */
+#if defined(FFXI_MODS_LS_EQUIP)
+static int ls_send(int slot, int bag, int index, int on, uint32_t name, int r,
+		   int g, int b)
+{
+	return (int)(guest_call(FFXI_MODS_LS_EQUIP, 8,
+				(uint32_t[]){ (uint32_t)slot, (uint32_t)bag,
+					      (uint32_t)index, (uint32_t)on,
+					      name, (uint32_t)r, (uint32_t)g,
+					      (uint32_t)b }) &
+		     0xff);
+}
+#endif
+
+int mods_ls_equip(const struct mod_ls_item *it, int slot, int on)
+{
+#if defined(FFXI_MODS_LS_EQUIP)
+	uint32_t s = gheap_strdup("dummy");
+	int r;
+
+	if (!s)
+		return 0;
+	r = ls_send(slot, it->bag, it->index, on, s, 0, 0, 0);
+	gheap_free(s);
+	return r;
+#else
+	(void)it;
+	(void)slot;
+	(void)on;
+	return 0;
+#endif
+}
+
+/* As link11's OK (0x101e6b60): the packed name, then the color. */
+int mods_ls_name(const struct mod_ls_item *it, const char *name, int r, int g,
+		 int b)
+{
+#if defined(FFXI_MODS_LS_EQUIP) && defined(FFXI_MODS_LS_NAME_PUT)
+	uint32_t s = gheap_strdup(name), p;
+	int ok;
+
+	if (!s)
+		return 0;
+	p = guest_call(FFXI_MODS_LS_NAME_PUT, 1, &s);
+	ok = p && ls_send(1, it->bag, it->index, 1, p, r, g, b);
+	gheap_free(s);
+	return ok;
+#else
+	(void)it;
+	(void)name;
+	(void)r;
+	(void)g;
+	(void)b;
+	return 0;
+#endif
+}
+
+/* Packet 0xc3, as Create Pearl (0x101e72e0). */
+int mods_ls_pearl(int slot)
+{
+#if defined(FFXI_MODS_LS_PEARL)
+	return (int)(guest_call(FFXI_MODS_LS_PEARL, 2,
+				(uint32_t[]){ (uint32_t)slot, 0 }) &
+		     0xff);
+#else
+	(void)slot;
+	return 0;
+#endif
+}
+
+int mods_ls_ask_members(int slot)
+{
+#if defined(FFXI_MODS_LS_ASK_LIST) && defined(FFXI_MODS_LS_LIST)
+	uint32_t a = (uint32_t)slot;
+
+	/* the list's window object, made with the interface */
+	if (!rd32(FFXI_MODS_LS_LIST))
+		return 0;
+	guest_call(FFXI_MODS_LS_ASK_LIST, 1, &a);
+	return 1;
+#else
+	(void)slot;
+	return 0;
+#endif
+}
+
+#if defined(SEARCH) && defined(FFXI_MODS_MENU_IS_OPEN)
+static void close_if_open(const char *name)
+{
+	uint32_t n = gheap_strdup(name);
+
+	if (!n)
+		return;
+	if (guest_thiscall(FFXI_MODS_MENU_IS_OPEN, 0, 1, &n) & 0xff)
+		guest_thiscall(FFXI_MODS_MENU_CLOSE, FFXI_MODS_MENU_MGR, 1, &n);
+	gheap_free(n);
+}
+#endif
+
+/* The Link List's rows: ranks by the groups each member wears. */
+int mods_ls_members(int slot, struct mod_ls_member *out, int cap)
+{
+#if defined(LINKSHELL) && defined(SEARCH) && defined(FFXI_MODS_MENU_IS_OPEN)
+	static const char *const WINS[NWINS] = {
+		"menu    link12  ", "menu    link7   ", "menu    link8   ",
+		"menu    link9   ", "menu    link10  ", "menu    link6   ",
+		"menu    link5   ",
+	};
+	uint32_t s = rd32(FFXI_MODS_SEARCH_STORE), ents, n, e, group;
+	int kind, k = 0;
+
+	if (!mods_ls_worn(slot, &group, &kind))
+		return 0;
+	if (s && xi_mapped(s, SR_ENTRIES + 4)) {
+		n = rd32(s + SR_COUNT);
+		ents = rd32(s + SR_ENTRIES);
+		for (uint32_t i = 0; ents && n <= 4096 && i < n && k < cap;
+		     ++i) {
+			struct mod_ls_member *m = &out[k];
+			int g;
+
+			e = ents + i * SE_SIZE;
+			if (!xi_mapped(e, SE_SIZE) || rd32(e + SE_KIND))
+				continue;
+			for (g = 0; g < 3; ++g)
+				if (rd32(e + SE_GROUPS + (uint32_t)g * 4) ==
+				    group)
+					break;
+			if (g == 3)
+				continue;
+			for (int c = 0; c < 16; ++c)
+				m->name[c] =
+					(char)rd8(e + SE_NAME + (uint32_t)c);
+			m->name[16] = 0;
+			m->id = rd32(e + SE_ID);
+			m->zone = rd16(e + SE_ZONE);
+			m->rank = rd8(e + SE_RANKS + (uint32_t)g);
+			m->first = g == 0;
+			++k;
+		}
+	}
+	/* hidden, they would still take keys */
+	for (unsigned int i = 0; i < NWINS; ++i)
+		close_if_open(WINS[i]);
+	return k;
+#else
+	(void)slot;
+	(void)out;
+	(void)cap;
+	return 0;
+#endif
+}
+
+void mods_ls_hide(int on)
+{
+	g_ls_hide = on;
+}
+
+int mods_ls_rank(const char *name, int rank)
+{
+#if defined(FFXI_MODS_PARTY_CMD)
+	return name_call(FFXI_MODS_PARTY_CMD, 1, name, rank, 3);
+#else
+	(void)name;
+	(void)rank;
+	return 0;
+#endif
+}
+
+int mods_ls_kick(const char *name)
+{
+#if defined(FFXI_MODS_PARTY_KICK)
+	return name_call(FFXI_MODS_PARTY_KICK, 1, name, 0, 2);
+#else
+	(void)name;
+	return 0;
+#endif
 }

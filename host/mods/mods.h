@@ -409,6 +409,59 @@ int mods_trade_cancel(void);
 void mods_trade_hide(int on);
 
 /*
+ * Linkshells, as the game's Linkshell menu reads and runs them (2026-12-03
+ * 0x101e5210 on). kind is the item's: the game's windows follow it.
+ * Each returns 0 (or -1 for a count) when the build lacks it. Game thread.
+ */
+enum ModLsKind {
+	MOD_LS_NEW, /* a shell with no name yet */
+	MOD_LS_SHELL,
+	MOD_LS_SACK,
+	MOD_LS_PEARL,
+	MOD_LS_BROKEN,
+	MOD_LS_NONE, /* no linkshell data */
+};
+struct mod_ls_item {
+	int bag, index;
+	uint16_t item;
+	int kind;
+	int slot; /* 1 or 2 when worn there, else 0 */
+	/* not worn, but its group is: the game's menu ignores it */
+	int twin;
+	uint32_t group;
+	uint8_t rgb[3]; /* 0-15 */
+	char name[24]; /* game text */
+};
+int mods_ls_items(struct mod_ls_item *out, int cap);
+/* The worn item in slot 1 or 2: 1 with its group and kind, else 0. */
+int mods_ls_worn(int slot, uint32_t *group, int *kind);
+/* Wears an item in a slot (on 1), or takes it off (on 0). */
+int mods_ls_equip(const struct mod_ls_item *it, int slot, int on);
+/* Names a new shell, letters only, and wears it in slot 1. */
+int mods_ls_name(const struct mod_ls_item *it, const char *name, int r, int g,
+		 int b);
+int mods_ls_pearl(int slot); /* Create Pearl from the worn shell or sack */
+/*
+ * Link List: asks the server for the members of the group worn in a slot.
+ * They arrive as a search's results do (mods_search_busy), in windows
+ * mods_ls_hide hides. mods_ls_members copies them with each one's rank
+ * (enum ModLsKind) in that group, then closes those windows.
+ */
+int mods_ls_ask_members(int slot);
+struct mod_ls_member {
+	char name[17];
+	int rank;
+	int zone;
+	uint32_t id;
+	int first; /* the group is the member's first linkshell */
+};
+int mods_ls_members(int slot, struct mod_ls_member *out, int cap);
+void mods_ls_hide(int on);
+/* Packet 0x77 to a member: rank 2 makes a sack holder, 3 a pearl. */
+int mods_ls_rank(const char *name, int rank);
+int mods_ls_kick(const char *name);
+
+/*
  * The chat mod's line menu asks the main menu mod to search for a name.
  * Returns 0 when the main menu mod is off. Game thread.
  */

@@ -3035,7 +3035,17 @@
         "mods_trade_item": "0x100ebd30",
         "mods_trade_unconfirm": "0x100ebc90",
         "mods_trade_ok": "0x101529d0",
-        "mods_trade_cancel": "0x10152a00"
+        "mods_trade_cancel": "0x10152a00",
+        "mods_ls_data": "0x101cce60",
+        "mods_ls_slot": "0x100e9960",
+        "mods_ls_name_get": "0x101ca670",
+        "mods_ls_name_put": "0x101ca620",
+        "mods_ls_equip": "0x100e9810",
+        "mods_ls_pearl": "0x100e9920",
+        "mods_ls_list": "0x106646dc",
+        "mods_ls_ask_list": "0x101e7320",
+        "mods_item_res": "0x1015d300",
+        "mods_item_res_holder": "0x106229c0"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
