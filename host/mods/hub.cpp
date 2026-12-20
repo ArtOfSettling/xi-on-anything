@@ -19,6 +19,9 @@
  *    the game's rows for each, and the Link List.
  *  - Region Info opens the game's own map with touch keys over it
  *    (regionpage.cpp), in place of the sheet.
+ *  - Missions, Quests and Key Items open our own screens (journal.cpp)
+ *    where the build can read their logs: the game's lists, their entries
+ *    and the picked one's description.
  *  - Tiles show what changed: job and levels, bag space, party size, the
  *    zone, macro set, tells and new linkshell lines.
  *  - Search and Communication > Friend List open our own screens
@@ -42,6 +45,7 @@
 
 #include "actlist.hpp"
 #include "items.hpp"
+#include "journal.hpp"
 #include "settings.hpp"
 #include "../svc/game.h"
 #include "host.h"
@@ -284,6 +288,7 @@ enum {
 	LEVEL_TRADE, /* a trade, tradepage.cpp */
 	LEVEL_LS, /* Linkshell, lspage.cpp */
 	LEVEL_REGION, /* the game's map, regionpage.cpp */
+	LEVEL_JOURNAL, /* Missions, Quests or Key Items, journal.cpp */
 };
 
 /* points */
@@ -575,6 +580,8 @@ void leave_screen(void)
 		ls_close();
 	} else if (S.level == LEVEL_REGION) {
 		region_close();
+	} else if (S.level == LEVEL_JOURNAL) {
+		journal_close();
 	}
 }
 
@@ -705,6 +712,32 @@ void open_region(void)
 	S.level = LEVEL_REGION;
 	S.parent = -1;
 	region_open();
+}
+
+/* The journal page a tile opens, or -1. */
+int journal_page(int t)
+{
+	return t == T_MISSIONS	? JOURNAL_MISSIONS :
+	       t == T_QUESTS	? JOURNAL_QUESTS :
+	       t == T_KEY_ITEMS ? JOURNAL_KEY_ITEMS :
+				  -1;
+}
+
+/* Missions, Quests and Key Items drawn by journal.cpp, by tile. */
+bool open_journal(int t)
+{
+	int page = journal_page(t);
+
+	if (page < 0 || !journal_ready(page))
+		return false;
+	mods_recent_add(MOD_RECENT_TILE, t, TILES[t].name);
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_JOURNAL;
+	S.parent = -1;
+	journal_open(page);
+	return true;
 }
 
 /* A trade drawn by tradepage.cpp, in place of the game's trade window. */
@@ -1078,6 +1111,8 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		trade_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_LS)
 		ls_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_JOURNAL)
+		journal_draw(dl, a, b, S.pt);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -1188,6 +1223,8 @@ void tap(const Spot *s)
 			open_region();
 			break;
 		}
+		if (open_journal(t))
+			break;
 		if (t == T_TRADE && trade_fake_start()) {
 			open_trade();
 			break;
@@ -1247,6 +1284,8 @@ void tap(const Spot *s)
 			open_region();
 			break;
 		}
+		if (r->kind == MOD_RECENT_TILE && open_journal(r->arg))
+			break;
 		if (r->kind == MOD_RECENT_TILE &&
 		    r->arg == RECENT_ROW + MOD_SUB_COMM * 32 &&
 		    run_social(SOCIAL_FRIENDS, friends_parent()))
@@ -1481,6 +1520,8 @@ void pointer(int id, int phase, float x, float y)
 			trade_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_LS)
 			ls_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_JOURNAL)
+			journal_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1544,6 +1585,18 @@ void pointer(int id, int phase, float x, float y)
 		if (t == LS_BACK)
 			go_back();
 		else if (t == LS_CLOSE)
+			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_JOURNAL) {
+		t = journal_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == JOURNAL_BACK)
+			go_back();
+		else if (t == JOURNAL_CLOSE)
 			close_sheet();
 		return;
 	}
@@ -1718,6 +1771,8 @@ void frame(void)
 	}
 	if (S.open && S.level == LEVEL_REGION && region_frame() != REGION_STAY)
 		go_back();
+	if (S.open && S.level == LEVEL_JOURNAL)
+		journal_frame();
 	if (S.open && S.level == LEVEL_CONFIG) {
 		if (config_ready())
 			config_frame();
