@@ -22,6 +22,10 @@
  *  - Missions, Quests and Key Items open our own screens (journal.cpp)
  *    where the build can read their logs: the game's lists, their entries
  *    and the picked one's description.
+ *  - Synthesis opens our own screen (synthpage.cpp) that runs the game's
+ *    synthesis. Map opens the game's area map with touch keys over it
+ *    (mappage.cpp), as Region Info does; in a Mog House the row stays the
+ *    game's Mog House menu.
  *  - Tiles show what changed: job and levels, bag space, party size, the
  *    zone, macro set, tells and new linkshell lines.
  *  - Search and Communication > Friend List open our own screens
@@ -46,6 +50,7 @@
 #include "actlist.hpp"
 #include "items.hpp"
 #include "journal.hpp"
+#include "mappage.hpp"
 #include "settings.hpp"
 #include "../svc/game.h"
 #include "host.h"
@@ -57,6 +62,7 @@
 #include "../svc/res.h"
 #include "social.hpp"
 #include "statpage.hpp"
+#include "synthpage.hpp"
 #include "tradepage.hpp"
 #include "ui.hpp"
 #include "../svc/xi.h"
@@ -289,6 +295,8 @@ enum {
 	LEVEL_LS, /* Linkshell, lspage.cpp */
 	LEVEL_REGION, /* the game's map, regionpage.cpp */
 	LEVEL_JOURNAL, /* Missions, Quests or Key Items, journal.cpp */
+	LEVEL_SYNTH, /* Synthesis, synthpage.cpp */
+	LEVEL_MAP, /* the game's area map, mappage.cpp */
 };
 
 /* points */
@@ -582,6 +590,10 @@ void leave_screen(void)
 		region_close();
 	} else if (S.level == LEVEL_JOURNAL) {
 		journal_close();
+	} else if (S.level == LEVEL_SYNTH) {
+		synth_close();
+	} else if (S.level == LEVEL_MAP) {
+		map_close();
 	}
 }
 
@@ -737,6 +749,36 @@ bool open_journal(int t)
 	S.level = LEVEL_JOURNAL;
 	S.parent = -1;
 	journal_open(page);
+	return true;
+}
+
+/* Synthesis drawn by synthpage.cpp. */
+bool open_synth(void)
+{
+	if (!synth_ready())
+		return false;
+	mods_recent_add(MOD_RECENT_TILE, T_SYNTHESIS, TILES[T_SYNTHESIS].name);
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_SYNTH;
+	S.parent = -1;
+	synth_open();
+	return true;
+}
+
+/* Map: the game's area map, with mappage.cpp's keys over it. */
+bool open_map(void)
+{
+	if (!map_ready())
+		return false;
+	mods_recent_add(MOD_RECENT_TILE, T_MAP, tile_name(T_MAP));
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_MAP;
+	S.parent = -1;
+	map_open();
 	return true;
 }
 
@@ -1113,6 +1155,8 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		ls_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_JOURNAL)
 		journal_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_SYNTH)
+		synth_draw(dl, a, b, S.pt);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -1129,7 +1173,8 @@ void draw(float w, float h)
 	S.nspots = 0;
 	S.pt = mod_points(w);
 	/* the map's boxes sit where other mods draw */
-	mods_solo(&MOD_HUB, S.open && S.level == LEVEL_REGION);
+	mods_solo(&MOD_HUB,
+		  S.open && (S.level == LEVEL_REGION || S.level == LEVEL_MAP));
 	if (!xi_game_char()) {
 		mods_set_hits(&MOD_HUB, NULL, 0);
 		return;
@@ -1137,6 +1182,12 @@ void draw(float w, float h)
 	if (S.open && S.level == LEVEL_REGION) {
 		/* the map is the game's: only its keys, and no Menu key */
 		region_draw(dl, w, h, S.pt);
+		hits[0] = mod_rect{ 0, 0, w, h };
+		mods_set_hits(&MOD_HUB, hits, 1);
+		return;
+	}
+	if (S.open && S.level == LEVEL_MAP) {
+		map_draw(dl, w, h, S.pt);
 		hits[0] = mod_rect{ 0, 0, w, h };
 		mods_set_hits(&MOD_HUB, hits, 1);
 		return;
@@ -1225,6 +1276,10 @@ void tap(const Spot *s)
 		}
 		if (open_journal(t))
 			break;
+		if (t == T_SYNTHESIS && open_synth())
+			break;
+		if (t == T_MAP && open_map())
+			break;
 		if (t == T_TRADE && trade_fake_start()) {
 			open_trade();
 			break;
@@ -1285,6 +1340,11 @@ void tap(const Spot *s)
 			break;
 		}
 		if (r->kind == MOD_RECENT_TILE && open_journal(r->arg))
+			break;
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_SYNTHESIS &&
+		    open_synth())
+			break;
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_MAP && open_map())
 			break;
 		if (r->kind == MOD_RECENT_TILE &&
 		    r->arg == RECENT_ROW + MOD_SUB_COMM * 32 &&
@@ -1495,6 +1555,14 @@ void pointer(int id, int phase, float x, float y)
 			close_sheet();
 		return;
 	}
+	if (S.open && S.level == LEVEL_MAP) {
+		t = map_pointer(id, phase, x, y);
+		if (t == MAP_BACK)
+			go_back();
+		else if (t == MAP_CLOSE)
+			close_sheet();
+		return;
+	}
 	if (phase == MOD_DOWN) {
 		const Spot *s = spot_at(x, y);
 
@@ -1522,6 +1590,8 @@ void pointer(int id, int phase, float x, float y)
 			ls_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_JOURNAL)
 			journal_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_SYNTH)
+			synth_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1597,6 +1667,18 @@ void pointer(int id, int phase, float x, float y)
 		if (t == JOURNAL_BACK)
 			go_back();
 		else if (t == JOURNAL_CLOSE)
+			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_SYNTH) {
+		t = synth_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == SYNTH_BACK)
+			go_back();
+		else if (t == SYNTH_CLOSE)
 			close_sheet();
 		return;
 	}
@@ -1699,6 +1781,9 @@ void frame(void)
 			} else if (S.level == LEVEL_LS) {
 				if (!ls_escape())
 					go_back();
+			} else if (S.level == LEVEL_MAP) {
+				if (map_back() != MAP_STAY)
+					go_back();
 			} else if (S.level == LEVEL_REGION) {
 				go_back();
 			} else if (S.level == LEVEL_TRADE) {
@@ -1773,6 +1858,10 @@ void frame(void)
 		go_back();
 	if (S.open && S.level == LEVEL_JOURNAL)
 		journal_frame();
+	if (S.open && S.level == LEVEL_MAP && map_frame() != MAP_STAY)
+		go_back();
+	if (S.open && S.level == LEVEL_SYNTH)
+		synth_frame();
 	if (S.open && S.level == LEVEL_CONFIG) {
 		if (config_ready())
 			config_frame();
