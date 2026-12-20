@@ -2998,7 +2998,18 @@
         "mods_mount_order": "0x10668318",
         "mods_spell_autosort": "0x1022d780",
         "mods_blue_set_holder": "0x10664654",
-        "mods_blue_set_open": "0x101e06e0"
+        "mods_blue_set_open": "0x101e06e0",
+        "mods_currency_ask": "0x100fd760",
+        "mods_currency2_ask": "0x100fd790",
+        "mods_currency_read": "0x1022aed0",
+        "mods_currency2_read": "0x1022b3b0",
+        "mods_currency_rows": "0x10387390",
+        "mods_currency2_rows": "0x103876a8",
+        "mods_currency2_end": "0x103879b0",
+        "mods_monster_on": "0x10484308",
+        "mods_monster_rank": "0x1048414c",
+        "mods_prestige": "0x10484154",
+        "mods_monster_ranks": "0x103726e4"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

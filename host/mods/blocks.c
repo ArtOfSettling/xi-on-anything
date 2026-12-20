@@ -2012,3 +2012,112 @@ int mods_lists_native(void)
 	return 0;
 #endif
 }
+
+/*
+ * Currencies and Currencies 2 (evitem in modes 1 and 2, 0x1022bd30). The
+ * window asks the server (packets 0x10f, 0x115) and reads each row from
+ * the answer (0x113, 0x118) with the game's decoder. Its rows are a table
+ * of { field, label, help }, labels in string table 0xc.
+ */
+#if defined(FFXI_MODS_CURRENCY_ASK) && defined(FFXI_MODS_CURRENCY2_ASK) && \
+	defined(FFXI_MODS_CURRENCY_READ) &&                                \
+	defined(FFXI_MODS_CURRENCY2_READ) &&                               \
+	defined(FFXI_MODS_CURRENCY_ROWS) &&                                \
+	defined(FFXI_MODS_CURRENCY2_ROWS) && defined(FFXI_MODS_CURRENCY2_END)
+#define CURRENCY 1
+
+/* The second table follows the first. */
+static int currency_table(int two, uint32_t *rows)
+{
+	*rows = two ? FFXI_MODS_CURRENCY2_ROWS : FFXI_MODS_CURRENCY_ROWS;
+	return (int)(((two ? FFXI_MODS_CURRENCY2_END :
+			     FFXI_MODS_CURRENCY2_ROWS) -
+		      *rows) /
+		     8);
+}
+#endif
+
+int mods_currency_ask(int two)
+{
+#if defined(CURRENCY)
+	guest_call(two ? FFXI_MODS_CURRENCY2_ASK : FFXI_MODS_CURRENCY_ASK, 0,
+		   NULL);
+	return 1;
+#else
+	(void)two;
+	return 0;
+#endif
+}
+
+int mods_currency_read(int two, const uint8_t *pkt, size_t n,
+		       struct mod_currency *out, int cap)
+{
+#if defined(CURRENCY)
+	static uint32_t buf;
+	uint8_t copy[0x200] = { 0 };
+	uint32_t rows, args[3];
+	int count = currency_table(two, &rows), i;
+	const uint32_t zero[2] = { 0, 0 };
+
+	if (n > sizeof(copy))
+		n = sizeof(copy);
+	/* the packet, then the row the decoder writes */
+	if (!buf)
+		buf = gheap_alloc(sizeof(copy) + 8, 1);
+	if (!buf || !n)
+		return 0;
+	memcpy(copy, pkt, n);
+	xi_game_wr(buf, copy, sizeof(copy));
+	for (i = 0; i < count && i < cap; ++i) {
+		xi_game_wr(buf + sizeof(copy), zero, sizeof(zero));
+		args[0] = (uint32_t)i;
+		args[1] = buf + sizeof(copy);
+		args[2] = buf;
+		guest_call(two ? FFXI_MODS_CURRENCY2_READ :
+				 FFXI_MODS_CURRENCY_READ,
+			   3, args);
+		out[i].label = rd16(rows + (uint32_t)i * 8 + 4);
+		out[i].help = rd16(rows + (uint32_t)i * 8 + 6);
+		out[i].value = rd32(buf + sizeof(copy));
+	}
+	return i;
+#else
+	(void)two;
+	(void)pkt;
+	(void)n;
+	(void)out;
+	(void)cap;
+	return 0;
+#endif
+}
+
+#if defined(FFXI_MODS_MONSTER_ON) && defined(FFXI_MODS_MONSTER_RANK) &&    \
+	defined(FFXI_MODS_PRESTIGE) && defined(FFXI_MODS_MONSTER_RANKS) && \
+	defined(FFXI_MODS_ZONE_INFO)
+#define MONSTROSITY
+#endif
+
+/* As the profile window reads it, from 0x10149303 on. */
+int mods_monstrosity(struct mod_monstrosity *out)
+{
+#ifdef MONSTROSITY
+	uint32_t zi = rd32(FFXI_MODS_ZONE_INFO);
+	uint32_t r = (rd32(FFXI_MODS_MONSTER_RANK) >> 2) & 3;
+	uint32_t s = r <= 2 ? rd32(FFXI_MODS_MONSTER_RANKS + 4 * r) : 0;
+	size_t i = 0;
+
+	memset(out, 0, sizeof(*out));
+	if (!rd8(FFXI_MODS_MONSTER_ON))
+		return 0;
+	out->prestige = rd16(FFXI_MODS_PRESTIGE);
+	/* the zone object holds the Mastery Rank */
+	out->mastery = zi ? rd8(zi + 0x40e9c) : 0;
+	for (; s && i + 1 < sizeof(out->rank) && rd8(s + (uint32_t)i); ++i)
+		out->rank[i] = (char)rd8(s + (uint32_t)i);
+	out->rank[i] = 0;
+	return 1;
+#else
+	(void)out;
+	return 0;
+#endif
+}

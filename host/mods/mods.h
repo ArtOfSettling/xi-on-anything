@@ -14,6 +14,7 @@
 #ifndef MODS_H
 #define MODS_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -303,6 +304,33 @@ int mods_mounts_known(uint64_t *bits);
 int mods_spell_autosort(int type); /* resets one type to the default order */
 int mods_blue_magic_set(void); /* 0 when the game's window cannot open */
 int mods_lists_native(void); /* the build has the three checks */
+
+/*
+ * Currencies (two 0) and Currencies 2 (two 1), as the game's window reads
+ * them. mods_currency_ask sends the game's request: the server answers with
+ * packet 0x113 or 0x118. mods_currency_read decodes an answer into the
+ * window's rows, in its order, and returns how many (0 when the build has
+ * no table). label and help are ids in the game's string tables 0xc and
+ * 0xe (mods_game_string). Game thread.
+ */
+struct mod_currency {
+	uint16_t label, help;
+	uint32_t value;
+};
+int mods_currency_ask(int two);
+int mods_currency_read(int two, const uint8_t *pkt, size_t n,
+		       struct mod_currency *out, int cap);
+
+/*
+ * The profile window's lower part, which the game draws once Monstrosity
+ * is open. rank is the game's short name for the Monstrosity rank ("Gla").
+ * Returns 0 when the game does not draw it, or the build lacks it.
+ */
+struct mod_monstrosity {
+	int mastery, prestige;
+	char rank[8];
+};
+int mods_monstrosity(struct mod_monstrosity *out);
 
 /*
  * The chat mod's line menu asks the main menu mod to search for a name.

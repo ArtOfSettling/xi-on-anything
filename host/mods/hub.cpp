@@ -9,6 +9,8 @@
  *    open as lists (menulist.cpp). A row opens the game's sub-menu by its
  *    main menu row and runs the sub-menu's row, so the game's own screen
  *    opens. Builds that cannot run those rows open the game's sub-menu.
+ *  - Status opens our own screen (statpage.cpp) once you are in the world:
+ *    the status window, then a page per row of its list.
  *  - Tiles show what changed: job and levels, bag space, party size, the
  *    zone, macro set, tells and new linkshell lines.
  *  - Search and Communication > Friend List open our own screens
@@ -39,6 +41,7 @@
 #include "mods.h"
 #include "../svc/res.h"
 #include "social.hpp"
+#include "statpage.hpp"
 #include "ui.hpp"
 #include "../svc/xi.h"
 
@@ -264,6 +267,7 @@ enum {
 	LEVEL_CONFIG = LEVEL_SOCIAL + 8,
 	LEVEL_ITEMS,
 	LEVEL_ACT, /* Magic or Abilities, actlist.cpp */
+	LEVEL_STAT, /* Status, statpage.cpp */
 };
 
 /* points */
@@ -515,6 +519,23 @@ void act_recent(void)
 	mods_recent_add(MOD_RECENT_TILE, RECENT_ROW + sub * 32 + i, text);
 }
 
+/* Recent keeps the Status page the player was last on. */
+void stat_recent(void)
+{
+	int p = stat_page();
+	char text[48];
+
+	if (p <= 0 || p > sub_rows(MOD_SUB_STATUS)) {
+		mods_recent_add(MOD_RECENT_TILE, T_STATUS,
+				TILES[T_STATUS].name);
+		return;
+	}
+	snprintf(text, sizeof(text), "%s / %s", TILES[T_STATUS].name,
+		 STATUS_ROWS[p - 1].label);
+	mods_recent_add(MOD_RECENT_TILE,
+			RECENT_ROW + MOD_SUB_STATUS * 32 + p - 1, text);
+}
+
 void leave_screen(void)
 {
 	if (social() >= 0) {
@@ -527,6 +548,9 @@ void leave_screen(void)
 	} else if (S.level == LEVEL_ACT) {
 		act_recent();
 		act_close();
+	} else if (S.level == LEVEL_STAT) {
+		stat_recent();
+		stat_close();
 	}
 }
 
@@ -605,6 +629,17 @@ void open_act(int sub, int i)
 	S.level = LEVEL_ACT;
 	S.parent = -1;
 	act_open(sub == MOD_SUB_MAGIC ? ACT_MAGIC : ACT_ABILITIES, i);
+}
+
+/* Status drawn by statpage.cpp, on a page (-1: the last one shown). */
+void open_stat(int page)
+{
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_STAT;
+	S.parent = -1;
+	stat_open(page);
 }
 
 /* A row our screen shows: not Trust, not Ranged Atk. (the game's rows). */
@@ -929,6 +964,18 @@ void draw_config(ImDrawList *dl, ImVec2 a, ImVec2 b)
 	config_draw(dl, a, b, S.pt, names, helps, n);
 }
 
+void draw_stat(ImDrawList *dl, ImVec2 a, ImVec2 b)
+{
+	static const char *names[MAX_ROWS], *helps[MAX_ROWS];
+	int n = SDL_min(sub_rows(MOD_SUB_STATUS), (int)MAX_ROWS);
+
+	for (int i = 0; i < n; ++i) {
+		names[i] = STATUS_ROWS[i].label;
+		helps[i] = STATUS_ROWS[i].help;
+	}
+	stat_draw(dl, a, b, S.pt, names, helps, n);
+}
+
 void draw_sheet(ImDrawList *dl, float w, float h)
 {
 	float cw = SDL_min(w - 2 * P(SIDE), P(900));
@@ -947,6 +994,8 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		items_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_ACT)
 		act_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_STAT)
+		draw_stat(dl, a, b);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -1037,6 +1086,10 @@ void tap(const Spot *s)
 			break;
 		}
 		sub = TILES[t].sub;
+		if (t == T_STATUS && stat_ready()) {
+			open_stat(STAT_STATUS);
+			break;
+		}
 		if (act_row(sub, -1)) {
 			open_act(sub, -1);
 			break;
@@ -1084,6 +1137,17 @@ void tap(const Spot *s)
 				open_act(sub, i);
 				break;
 			}
+			if (sub == MOD_SUB_STATUS &&
+			    i < sub_rows(MOD_SUB_STATUS) && stat_ready() &&
+			    !stat_direct(i + 1)) {
+				open_stat(i + 1);
+				break;
+			}
+		}
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_STATUS &&
+		    stat_ready()) {
+			open_stat(STAT_STATUS);
+			break;
 		}
 		if (r->kind == MOD_RECENT_TILE && config_ready() &&
 		    r->arg >= RECENT_ROW + MOD_SUB_CONFIG * 32 &&
@@ -1121,6 +1185,10 @@ void list_tap(int kind, int i)
 			open_act(i, -1);
 			break;
 		}
+		if (i == MOD_SUB_STATUS && stat_ready()) {
+			open_stat(STAT_STATUS);
+			break;
+		}
 		if (mods_sub_menu_driven(i)) {
 			open_list(i);
 			break;
@@ -1144,6 +1212,11 @@ void list_tap(int kind, int i)
 		}
 		if (act_row(sub, i)) {
 			open_act(sub, i);
+			break;
+		}
+		if (sub == MOD_SUB_STATUS && stat_ready() &&
+		    !stat_direct(i + 1)) {
+			open_stat(i + 1);
 			break;
 		}
 		close_sheet();
@@ -1201,6 +1274,27 @@ void act_tap(int t)
 	}
 }
 
+void stat_tap(int t)
+{
+	int p = stat_go();
+
+	switch (t) {
+	case STAT_BACK:
+		go_back();
+		break;
+	case STAT_CLOSE:
+		close_sheet();
+		break;
+	case STAT_GAME:
+		close_sheet();
+		if (p > 0 && p <= sub_rows(MOD_SUB_STATUS))
+			run_row(MOD_SUB_STATUS, p - 1);
+		break;
+	default:
+		break;
+	}
+}
+
 void pointer(int id, int phase, float x, float y)
 {
 	int i = -1, t;
@@ -1222,6 +1316,8 @@ void pointer(int id, int phase, float x, float y)
 			items_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_ACT)
 			act_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_STAT)
+			stat_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1256,6 +1352,15 @@ void pointer(int id, int phase, float x, float y)
 		S.held = -1;
 		S.list = false;
 		act_tap(t);
+		return;
+	}
+	if (S.list && S.level == LEVEL_STAT) {
+		t = stat_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		stat_tap(t);
 		return;
 	}
 	if (S.list && S.level == LEVEL_CONFIG) {
@@ -1377,6 +1482,12 @@ void frame(void)
 		else
 			go_back();
 	}
+	if (S.open && S.level == LEVEL_STAT) {
+		if (stat_ready())
+			stat_frame();
+		else
+			go_back();
+	}
 	if (S.open && S.level == LEVEL_CONFIG) {
 		if (config_ready())
 			config_frame();
@@ -1407,6 +1518,7 @@ void chat(int mode, const char *text)
 	char line[160], name[40], entry[48];
 
 	social_chat(mode, text);
+	stat_chat(mode, text);
 	if (mode == 14 || mode == 214) {
 		++S.linkshell;
 		return;
