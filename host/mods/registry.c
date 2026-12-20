@@ -65,6 +65,7 @@ void mods_set_on(int i, int on)
 	if (!on) {
 		mods_sheet_release(MODS[i]);
 		mods_modal(MODS[i], 0);
+		mods_solo(MODS[i], 0);
 	}
 	if (!on && g_lock) {
 		SDL_LockMutex(g_lock);
@@ -129,6 +130,8 @@ static const struct mod *g_sheet;
 static SDL_AtomicInt g_sheet_up, g_escape;
 /* 1 + the index of the mod whose prompt is up, 0 when none */
 static SDL_AtomicInt g_modal;
+/* 1 + the index of the mod that alone is shown, 0 when none */
+static SDL_AtomicInt g_solo;
 
 void mods_frame(void)
 {
@@ -285,9 +288,13 @@ int mods_wants_draw(void)
 void mods_draw(float w, float h)
 {
 	int top = SDL_GetAtomicInt(&g_modal) - 1;
+	int solo = SDL_GetAtomicInt(&g_solo) - 1;
 
+	if (solo >= 0 && !g_on[solo])
+		solo = -1;
 	for (int i = 0; i < NMODS; ++i)
-		if (i != top && g_on[i] && MODS[i]->draw)
+		if (i != top && (solo < 0 || i == solo) && g_on[i] &&
+		    MODS[i]->draw)
 			MODS[i]->draw(w, h);
 	if (top >= 0 && g_on[top] && MODS[top]->draw)
 		MODS[top]->draw(w, h);
@@ -313,6 +320,18 @@ void mods_modal(const struct mod *m, int up)
 		SDL_CompareAndSwapAtomicInt(&g_modal, i + 1, 0);
 }
 
+void mods_solo(const struct mod *m, int up)
+{
+	int i = index_of(m);
+
+	if (i < 0)
+		return;
+	if (up)
+		SDL_SetAtomicInt(&g_solo, i + 1);
+	else
+		SDL_CompareAndSwapAtomicInt(&g_solo, i + 1, 0);
+}
+
 void mods_set_hits(const struct mod *m, const struct mod_rect *r, int n)
 {
 	int i = index_of(m);
@@ -336,9 +355,12 @@ static int inside(const struct mod_rect *r, float x, float y)
 static int hit(float x, float y)
 {
 	const int top = SDL_GetAtomicInt(&g_modal) - 1;
+	const int solo = SDL_GetAtomicInt(&g_solo) - 1;
 
 	if (top >= 0 && g_on[top])
 		return top;
+	if (solo >= 0 && g_on[solo])
+		return solo;
 	for (int i = NMODS - 1; i >= 0; --i) {
 		if (!g_on[i])
 			continue;

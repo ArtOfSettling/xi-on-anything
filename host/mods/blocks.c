@@ -2905,3 +2905,290 @@ int mods_ls_kick(const char *name)
 	return 0;
 #endif
 }
+
+/* --- Region Info ---------------------------------------------------------- */
+
+#if defined(FFXI_MODS_REGION_ROW) && defined(FFXI_MODS_REGION_FRAME) && \
+	defined(FFXI_MODS_UI_VIEWPORT)
+#define REGION 1
+#endif
+
+/*
+ * cnqframe's handler (2026-12-03 0x101e8680) is built on the map frame
+ * (0x101ef900). A place is under the cursor when it lies within 5 of the
+ * map point there (0x101f11f0). Places are drawn at (x - LEFT - PAN) * SCALE
+ * (0x101efe80). The cursor keys move the cursor inside its bounds and pan
+ * the map at the edges, both clamped (0x101ef1c0).
+ */
+enum {
+	RF_WINDOW = 0x08,
+	RF_FLAGS = 0x14, /* 0x40 while it closes */
+	RF_CURSOR_X = 0x1c, /* screen, s16 */
+	RF_CURSOR_Y = 0x1e,
+	RF_PAN_X = 0x24, /* float */
+	RF_PAN_Y = 0x28,
+	RF_PAN_X0 = 0x34, /* float bounds: x 0x34-0x3c, y 0x38-0x40 */
+	RF_PAN_Y0 = 0x38,
+	RF_PAN_X1 = 0x3c,
+	RF_PAN_Y1 = 0x40,
+	RF_CUR_X0 = 0x44, /* float bounds: x 0x44-0x4c, y 0x48-0x50 */
+	RF_CUR_Y0 = 0x48,
+	RF_CUR_X1 = 0x4c,
+	RF_CUR_Y1 = 0x50,
+	RF_SCALE = 0x58, /* float */
+	RF_LEFT = 0x6c, /* s16 */
+	RF_TOP = 0x6e,
+	RF_COUNT = 0x7a, /* s16 */
+	RF_PLACES = 0x94,
+	RF_ROW = 0x160,
+	PLACE_SIZE = 0x20,
+	PLACE_X = 0x06, /* s16, map */
+	PLACE_Y = 0x08,
+	PLACE_LABEL = 0x18, /* game text */
+	PLACE_SKIP = 0x800,
+	PLACE_ON = 0x1,
+	PLACE_OFF = 0x20,
+	NEAR = 5,
+};
+
+#if defined(REGION)
+static uint32_t region_frame(void)
+{
+	uint32_t h = rd32(FFXI_MODS_REGION_FRAME);
+
+	return h && xi_mapped(h, 0x178) && rd32(h + RF_WINDOW) &&
+			       !(rd8(h + RF_FLAGS) & 0x40) ?
+		       h :
+		       0;
+}
+
+static float rdf(uint32_t a)
+{
+	uint32_t v = rd32(a);
+	float f;
+
+	memcpy(&f, &v, sizeof(f));
+	return f;
+}
+
+static void wrf(uint32_t a, float f)
+{
+	uint32_t v;
+
+	memcpy(&v, &f, sizeof(v));
+	wr32(a, v);
+}
+
+/* f clamped between the two floats at a and b, in either order. */
+static float clampf_at(float f, uint32_t a, uint32_t b)
+{
+	float lo = rdf(a), hi = rdf(b), t;
+
+	if (lo > hi) {
+		t = lo;
+		lo = hi;
+		hi = t;
+	}
+	return f < lo ? lo : f > hi ? hi : f;
+}
+
+/* The places the cursor can stop at, as the game's hover test takes them. */
+static uint32_t region_place(uint32_t h, int i)
+{
+	int count = (int16_t)rd16(h + RF_COUNT), k = 0;
+	uint32_t t = rd32(h + RF_PLACES);
+
+	for (int j = 0; t && j < count && j < 512; ++j) {
+		uint32_t p = t + (uint32_t)j * PLACE_SIZE;
+		uint16_t f;
+
+		if (!xi_mapped(p, PLACE_SIZE))
+			break;
+		f = rd16(p);
+		if ((f & PLACE_SKIP) || (!(f & PLACE_ON) && (f & PLACE_OFF)))
+			continue;
+		if (k++ == i)
+			return p;
+	}
+	return 0;
+}
+
+/* Once per map: what the pins are built from, for test logs. */
+static void region_log(uint32_t h, int n)
+{
+	static uint32_t last_h;
+	static int last_row = -1;
+	int row = (int)rd32(h + RF_ROW);
+	uint32_t p;
+
+	if (h == last_h && row == last_row)
+		return;
+	last_h = h;
+	last_row = row;
+	fprintf(stderr, "[region] frame %08x row %d places %d of %d at %08x\n",
+		h, row, n, (int16_t)rd16(h + RF_COUNT), rd32(h + RF_PLACES));
+	fprintf(stderr, "[region] scale %.3f pan %.1f,%.1f x %.1f-%.1f\n",
+		(double)rdf(h + RF_SCALE), (double)rdf(h + RF_PAN_X),
+		(double)rdf(h + RF_PAN_Y), (double)rdf(h + RF_PAN_X0),
+		(double)rdf(h + RF_PAN_X1));
+	fprintf(stderr, "[region] y %.1f-%.1f\n", (double)rdf(h + RF_PAN_Y0),
+		(double)rdf(h + RF_PAN_Y1));
+	for (int i = 0; i < 4 && (p = region_place(h, i)); ++i)
+		fprintf(stderr, "[region]   place %d at %d,%d flags %04x\n", i,
+			(int16_t)rd16(p + PLACE_X), (int16_t)rd16(p + PLACE_Y),
+			rd16(p));
+}
+#endif
+
+int mods_region_row(void)
+{
+#if defined(REGION)
+	uint32_t h = region_frame();
+
+	return h ? (int)rd32(h + RF_ROW) : -1;
+#else
+	return -2;
+#endif
+}
+
+/* The Region Info list's input (0x10141c70): confirm on row 1-4. */
+int mods_region_open(int row)
+{
+#if defined(REGION)
+	uint32_t h = rd32(FFXI_MODS_REGION_FRAME);
+
+	if (row < 0 || row > 3 || !h || !xi_mapped(h, 0x178) ||
+	    rd32(h + RF_WINDOW) || !xi_game_char())
+		return 0;
+	guest_call(FFXI_MODS_REGION_ROW, 2,
+		   (uint32_t[]){ 5, (uint32_t)row + 1 });
+	return 1;
+#else
+	(void)row;
+	return 0;
+#endif
+}
+
+/* The map's own Escape: input slot 6, event 6. */
+int mods_region_close(void)
+{
+#if defined(REGION)
+	uint32_t h = region_frame(), vt = h ? rd32(h) : 0;
+
+	if (!vt || !xi_mapped(vt + 0x18, 4))
+		return 0;
+	guest_thiscall(rd32(vt + 0x18), h, 2, (uint32_t[]){ 6, 0 });
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+int mods_region_pins(struct mod_region_pin *out, int cap)
+{
+#if defined(REGION)
+	uint32_t h = region_frame(), v = FFXI_MODS_UI_VIEWPORT, p, s;
+	float scale, px, py, w, hh;
+	int n = 0, k, x, y, mx, my;
+
+	if (!h)
+		return 0;
+	scale = rdf(h + RF_SCALE);
+	w = (float)((int16_t)rd16(v + 4) - (int16_t)rd16(v));
+	hh = (float)((int16_t)rd16(v + 6) - (int16_t)rd16(v + 2));
+	if (!(scale > 0.01f) || w < 1 || hh < 1)
+		return 0;
+	px = rdf(h + RF_PAN_X) + (float)(int16_t)rd16(h + RF_LEFT);
+	py = rdf(h + RF_PAN_Y) + (float)(int16_t)rd16(h + RF_TOP);
+	/* the map point under the cursor, truncated as the game does */
+	mx = (int)((float)(int16_t)rd16(h + RF_CURSOR_X) / scale + px + 0.5f);
+	my = (int)((float)(int16_t)rd16(h + RF_CURSOR_Y) / scale + py + 0.5f);
+	while (n < cap && (p = region_place(h, n))) {
+		struct mod_region_pin *o = &out[n];
+
+		x = (int16_t)rd16(p + PLACE_X);
+		y = (int16_t)rd16(p + PLACE_Y);
+		o->x = (((float)x - px) * scale + 0.5f) / w;
+		o->y = (((float)y - py) * scale + 0.5f) / hh;
+		o->sel = x - mx < NEAR && mx - x < NEAR && y - my < NEAR &&
+			 my - y < NEAR;
+		s = rd32(p + PLACE_LABEL);
+		for (k = 0; s && k < (int)sizeof(o->name) - 1 &&
+			    xi_mapped(s + k, 1) && rd8(s + (uint32_t)k);
+		     ++k)
+			o->name[k] = (char)rd8(s + (uint32_t)k);
+		o->name[k] = 0;
+		++n;
+	}
+	region_log(h, n);
+	return n;
+#else
+	(void)out;
+	(void)cap;
+	return 0;
+#endif
+}
+
+/*
+ * Puts the cursor on place i: the map pans as far as its bounds let it,
+ * and the cursor moves the rest, as the cursor keys do.
+ */
+int mods_region_goto(int i)
+{
+#if defined(REGION)
+	uint32_t h = region_frame(), p = h ? region_place(h, i) : 0;
+	float scale, pan_x, pan_y, cx, cy;
+	int x, y;
+
+	if (!p)
+		return 0;
+	scale = rdf(h + RF_SCALE);
+	if (!(scale > 0.01f))
+		return 0;
+	x = (int16_t)rd16(p + PLACE_X) - (int16_t)rd16(h + RF_LEFT);
+	y = (int16_t)rd16(p + PLACE_Y) - (int16_t)rd16(h + RF_TOP);
+	pan_x = clampf_at((float)x -
+				  (float)(int16_t)rd16(h + RF_CURSOR_X) / scale,
+			  h + RF_PAN_X0, h + RF_PAN_X1);
+	pan_y = clampf_at((float)y -
+				  (float)(int16_t)rd16(h + RF_CURSOR_Y) / scale,
+			  h + RF_PAN_Y0, h + RF_PAN_Y1);
+	cx = clampf_at(((float)x - pan_x) * scale, h + RF_CUR_X0,
+		       h + RF_CUR_X1);
+	cy = clampf_at(((float)y - pan_y) * scale, h + RF_CUR_Y0,
+		       h + RF_CUR_Y1);
+	wrf(h + RF_PAN_X, pan_x);
+	wrf(h + RF_PAN_Y, pan_y);
+	wr16(h + RF_CURSOR_X, (uint16_t)(int16_t)(cx + 0.5f));
+	wr16(h + RF_CURSOR_Y, (uint16_t)(int16_t)(cy + 0.5f));
+	return 1;
+#else
+	(void)i;
+	return 0;
+#endif
+}
+
+int mods_region_pan(float dx, float dy)
+{
+#if defined(REGION)
+	uint32_t h = region_frame(), v = FFXI_MODS_UI_VIEWPORT;
+	float scale = h ? rdf(h + RF_SCALE) : 0;
+	float w = (float)((int16_t)rd16(v + 4) - (int16_t)rd16(v));
+	float hh = (float)((int16_t)rd16(v + 6) - (int16_t)rd16(v + 2));
+	float x, y, ox, oy;
+
+	if (!(scale > 0.01f) || w < 1 || hh < 1)
+		return 0;
+	ox = rdf(h + RF_PAN_X);
+	oy = rdf(h + RF_PAN_Y);
+	x = clampf_at(ox - dx * w / scale, h + RF_PAN_X0, h + RF_PAN_X1);
+	y = clampf_at(oy - dy * hh / scale, h + RF_PAN_Y0, h + RF_PAN_Y1);
+	wrf(h + RF_PAN_X, x);
+	wrf(h + RF_PAN_Y, y);
+	return x != ox || y != oy;
+#else
+	(void)dx;
+	(void)dy;
+	return 0;
+#endif
+}

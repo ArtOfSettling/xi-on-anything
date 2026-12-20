@@ -17,6 +17,8 @@
  *    started, and the sheet closes when the trade ends.
  *  - Linkshell opens our own screen (lspage.cpp): your linkshell items,
  *    the game's rows for each, and the Link List.
+ *  - Region Info opens the game's own map with touch keys over it
+ *    (regionpage.cpp), in place of the sheet.
  *  - Tiles show what changed: job and levels, bag space, party size, the
  *    zone, macro set, tells and new linkshell lines.
  *  - Search and Communication > Friend List open our own screens
@@ -47,6 +49,7 @@
 #include "lspage.hpp"
 #include "mods.h"
 #include "partypage.hpp"
+#include "regionpage.hpp"
 #include "../svc/res.h"
 #include "social.hpp"
 #include "statpage.hpp"
@@ -280,6 +283,7 @@ enum {
 	LEVEL_PARTY, /* Party, partypage.cpp */
 	LEVEL_TRADE, /* a trade, tradepage.cpp */
 	LEVEL_LS, /* Linkshell, lspage.cpp */
+	LEVEL_REGION, /* the game's map, regionpage.cpp */
 };
 
 /* points */
@@ -569,6 +573,8 @@ void leave_screen(void)
 		trade_close();
 	} else if (S.level == LEVEL_LS) {
 		ls_close();
+	} else if (S.level == LEVEL_REGION) {
+		region_close();
 	}
 }
 
@@ -687,6 +693,18 @@ void open_ls(void)
 	S.level = LEVEL_LS;
 	S.parent = -1;
 	ls_open();
+}
+
+/* Region Info: the game's map, with regionpage.cpp's keys over it. */
+void open_region(void)
+{
+	mods_recent_add(MOD_RECENT_TILE, T_REGION, TILES[T_REGION].name);
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_REGION;
+	S.parent = -1;
+	region_open();
 }
 
 /* A trade drawn by tradepage.cpp, in place of the game's trade window. */
@@ -1075,8 +1093,17 @@ void draw(float w, float h)
 
 	S.nspots = 0;
 	S.pt = mod_points(w);
+	/* the map's boxes sit where other mods draw */
+	mods_solo(&MOD_HUB, S.open && S.level == LEVEL_REGION);
 	if (!xi_game_char()) {
 		mods_set_hits(&MOD_HUB, NULL, 0);
+		return;
+	}
+	if (S.open && S.level == LEVEL_REGION) {
+		/* the map is the game's: only its keys, and no Menu key */
+		region_draw(dl, w, h, S.pt);
+		hits[0] = mod_rect{ 0, 0, w, h };
+		mods_set_hits(&MOD_HUB, hits, 1);
 		return;
 	}
 	if (S.open) {
@@ -1157,6 +1184,10 @@ void tap(const Spot *s)
 			open_ls();
 			break;
 		}
+		if (t == T_REGION && region_ready()) {
+			open_region();
+			break;
+		}
 		if (t == T_TRADE && trade_fake_start()) {
 			open_trade();
 			break;
@@ -1209,6 +1240,11 @@ void tap(const Spot *s)
 		if (r->kind == MOD_RECENT_TILE && r->arg == T_LINKSHELL &&
 		    ls_ready()) {
 			open_ls();
+			break;
+		}
+		if (r->kind == MOD_RECENT_TILE && r->arg == T_REGION &&
+		    region_ready()) {
+			open_region();
 			break;
 		}
 		if (r->kind == MOD_RECENT_TILE &&
@@ -1412,6 +1448,14 @@ void pointer(int id, int phase, float x, float y)
 {
 	int i = -1, t;
 
+	if (S.open && S.level == LEVEL_REGION) {
+		t = region_pointer(id, phase, x, y);
+		if (t == REGION_BACK)
+			go_back();
+		else if (t == REGION_CLOSE)
+			close_sheet();
+		return;
+	}
 	if (phase == MOD_DOWN) {
 		const Spot *s = spot_at(x, y);
 
@@ -1602,6 +1646,8 @@ void frame(void)
 			} else if (S.level == LEVEL_LS) {
 				if (!ls_escape())
 					go_back();
+			} else if (S.level == LEVEL_REGION) {
+				go_back();
 			} else if (S.level == LEVEL_TRADE) {
 				/* Escape on the game's window cancels the trade */
 				if (!trade_escape()) {
@@ -1670,6 +1716,8 @@ void frame(void)
 		else
 			go_back();
 	}
+	if (S.open && S.level == LEVEL_REGION && region_frame() != REGION_STAY)
+		go_back();
 	if (S.open && S.level == LEVEL_CONFIG) {
 		if (config_ready())
 			config_frame();

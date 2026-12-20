@@ -3045,7 +3045,10 @@
         "mods_ls_list": "0x106646dc",
         "mods_ls_ask_list": "0x101e7320",
         "mods_item_res": "0x1015d300",
-        "mods_item_res_holder": "0x106229c0"
+        "mods_item_res_holder": "0x106229c0",
+        "mods_region_row": "0x10141c70",
+        "mods_region_frame": "0x10664800",
+        "mods_ui_viewport": "0x10622a6c"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

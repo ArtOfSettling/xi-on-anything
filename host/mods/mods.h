@@ -462,6 +462,31 @@ int mods_ls_rank(const char *name, int rank);
 int mods_ls_kick(const char *name);
 
 /*
+ * Region Info's map (2026-12-03 "cnqframe"), the game's own screen.
+ * Rows: 0 Conquest, 1 Besieged, 2 Campaign, 3 Colonization.
+ * mods_region_row: the row shown, -1 when the map is closed, -2 when the
+ * build lacks it.
+ * mods_region_open runs the Region Info list's row. mods_region_close is
+ * the map's Escape. A pin is a place the game's cursor stops at: x and y
+ * are fractions of the screen, sel marks the one under the cursor.
+ * mods_region_goto puts the cursor on pin i. mods_region_pan moves the map
+ * by a fraction of the screen, inside the game's bounds, and returns 0 when
+ * it did not move. The rest return 0 when the build lacks them.
+ * Game thread.
+ */
+struct mod_region_pin {
+	float x, y;
+	int sel;
+	char name[48]; /* game text */
+};
+int mods_region_row(void);
+int mods_region_open(int row);
+int mods_region_close(void);
+int mods_region_pins(struct mod_region_pin *out, int cap);
+int mods_region_goto(int i);
+int mods_region_pan(float dx, float dy);
+
+/*
  * The chat mod's line menu asks the main menu mod to search for a name.
  * Returns 0 when the main menu mod is off. Game thread.
  */
@@ -503,6 +528,13 @@ int mods_escape(void);
  * nothing. Game thread.
  */
 void mods_modal(const struct mod *m, int up);
+/*
+ * A page that shows the game's own screen, such as the region map. While
+ * a mod holds it, the other mods do not draw and that mod takes every tap,
+ * so the game's boxes stay clear. A prompt still draws over it. Game
+ * thread.
+ */
+void mods_solo(const struct mod *m, int up);
 
 /* The main menu's Recent list, game thread. Newest first, at most 6. */
 enum ModRecent { MOD_RECENT_TILE, MOD_RECENT_EQSET, MOD_RECENT_TELL };
