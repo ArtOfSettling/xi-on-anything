@@ -37,7 +37,7 @@ enum {
 };
 
 /* The game's list, hidden under ours. */
-const char *const GAME_LIST = "emote";
+const char *const GAME_LIST = "emote", *const SORT_TAB = "abisortw";
 
 const char *const SORT = "Sort", *const PERFORM = "Perform",
 		  *const MOTION = "Motion only", *const WITH_TEXT = "With text";
@@ -73,6 +73,7 @@ struct St {
 	bool keep_game; /* closing leaves the game's list and its options */
 	bool up; /* our screen shows: the game's list is muted */
 	bool shown; /* the game's list has been open since ours opened */
+	int shuts; /* sort tabs shut since ours opened */
 	int wait; /* frames until the next look at the list */
 	char crumb[64], none[HELP];
 } S;
@@ -194,10 +195,17 @@ void draw_foot(ImDrawList *dl, ImVec2 a, ImVec2 b)
 	}
 }
 
+/* The game's list and its sort tab draw, but show nothing, under ours. */
 int game_list_test(const char *name, uint32_t win)
 {
-	(void)win;
-	return S.up && !strcmp(name, GAME_LIST) ? GAMEUI_MUTE : GAMEUI_PASS;
+	if (!S.up)
+		return GAMEUI_PASS;
+	if (!strcmp(name, SORT_TAB)) {
+		if (!S.keep_game)
+			eio_tab_drawn(win);
+		return GAMEUI_MUTE;
+	}
+	return !strcmp(name, GAME_LIST) ? GAMEUI_MUTE : GAMEUI_PASS;
 }
 
 void mute_game_list(void)
@@ -243,6 +251,7 @@ void emote_open(void)
 	S.nrows = 0;
 	S.keep_game = false;
 	S.shown = false;
+	S.shuts = 0;
 	mute_game_list();
 	menu_list_reset(&S.list);
 	eio_open();
@@ -269,8 +278,10 @@ int emote_frame(void)
 {
 	if (S.keep_game)
 		return EMOTE_STAY;
+	/* the tab shut as the list opens is closing, so only one back counts */
 	if (eio_shut_options())
-		fprintf(stderr, "[emote] shut the game's sort options\n");
+		fprintf(stderr, "[emote] shut the game's sort tab (%d)\n",
+			++S.shuts);
 	if (eio_shown())
 		S.shown = true;
 	else if (S.shown)

@@ -6,11 +6,18 @@
  * reaches the game, so a client on the event bus can take it there.
  * Escape closes the line with no event. While a line is taken, the host
  * skips its aliases and commands for typed lines (xi_cmd_typed_text).
+ *
+ * The game's line takes a first Escape to empty itself and a second to
+ * close. So once Escape is down while a line is taken, the line is
+ * closed for it when the key comes up, and the screen keeps its text.
+ * The key is read from the keyboard's own events, so a key from the
+ * control port counts the same as one from the keyboard.
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "../../runtime/portable/winapi/input.h"
 #include "lineedit.h"
 #include "mods.h"
 #include "../svc/chat.h"
@@ -28,7 +35,8 @@ enum {
 };
 
 static struct {
-	int on, max, wait, done;
+	int on, max, wait, done, escaped;
+	uint32_t keys; /* the keyboard events read so far */
 	char typed[CAP], taken[CAP];
 } L;
 
@@ -104,6 +112,7 @@ int le_begin(const char *text, int max)
 		return 0;
 	memset(&L, 0, sizeof(L));
 	L.on = 1;
+	L.keys = input_cursor_now(INPUT_KEYBOARD);
 	xi_cmd_typed_text(1);
 	L.max = max;
 	L.wait = OPEN_WAIT;
@@ -111,9 +120,23 @@ int le_begin(const char *text, int max)
 	return 1;
 }
 
+static int escape_down(void)
+{
+	InputEvent ev[16];
+	unsigned int got;
+	int lost, hit = 0;
+
+	while ((got = input_events(INPUT_KEYBOARD, &L.keys, ev, 16, &lost)))
+		for (unsigned int i = 0; i < got; ++i)
+			if (ev[i].ofs == DIK_ESCAPE && ev[i].data & 0x80)
+				hit = 1;
+	return hit;
+}
+
 int le_poll(char *out, size_t n)
 {
 	char line[CAP];
+	uint8_t keys[256];
 
 	if (!L.on)
 		return LE_IDLE;
@@ -121,6 +144,17 @@ int le_poll(char *out, size_t n)
 		cut(L.taken, L.max, out, n);
 		stop();
 		return LE_DONE;
+	}
+	if (escape_down())
+		L.escaped = 1;
+	if (L.escaped) {
+		input_keyboard(keys);
+		if (!(keys[DIK_ESCAPE] & 0x80)) {
+			fprintf(stderr, "[lineedit] Escape: line %s\n",
+				xi_chat_typing() ? "closed" : "was closed");
+			le_end();
+			return LE_CANCEL;
+		}
 	}
 	if (xi_chat_typing()) {
 		L.wait = CLOSE_WAIT;

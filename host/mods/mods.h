@@ -143,6 +143,8 @@ enum ModSubMenu {
 	MOD_SUB_MACROS, /* "mcrmenu", page 1 row 6 */
 	MOD_SUB_COMM, /* "commenu", page 1 row 9 */
 	MOD_SUB_CONFIG, /* "configwi", page 1 row 7 */
+	/* "myroom", page 0 row 12 in your Mog House (mods_map_mode) */
+	MOD_SUB_MOGHOUSE,
 	MOD_SUB_COUNT,
 };
 int mods_sub_menu_row(int menu, int row);
@@ -151,6 +153,7 @@ int mods_sub_menu_close(int menu);
 int mods_config_advanced(void);
 int mods_party_trusts_only(void); /* 1 alone, or with only trusts */
 int mods_mog_house(int *own); /* 1 in a Mog House; *own: it is yours */
+int mods_mog_house_open(void); /* your Mog House is open to the party */
 void mods_map_mode(int mog); /* row 12: the Mog House menu, else the map */
 int mods_emote_list(void);
 
@@ -174,6 +177,7 @@ int mods_wardrobe_open(int bag); /* 0 for a wardrobe 3-8 not usable now */
  */
 int mods_eqset_apply(int set);
 int mods_eqset_save(int set);
+int mods_eqset_style(int set); /* your look becomes the set's */
 int mods_eqset_list_open(void);
 
 /*

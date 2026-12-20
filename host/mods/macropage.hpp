@@ -18,6 +18,9 @@ enum MacroTap {
 /* The build can edit the macros. */
 bool macro_ready(void);
 void macro_open(void);
+/* Edit Equip. Set: the build can write sets, and shows them after open. */
+bool macro_sets_ready(void);
+void macro_show_sets(void);
 void macro_close(void);
 void macro_frame(void);
 /*

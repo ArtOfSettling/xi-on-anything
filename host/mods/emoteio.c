@@ -25,6 +25,13 @@
  * chair emotes (0x63-0x6e) whose bit in [0x10668324] is clear, and asks
  * for a target for the rest. 0x102272a0 formats "/%s %s" and calls
  * parse_input (line, 0).
+ *
+ * The list opens with its sort tab, "menu    abisortw" ([0x106682fc]).
+ * When the list's cursor moves (0x102276a0), a mouse over that tab sends
+ * the list its Option event (8), which moves the keys into the sort
+ * options. Under our sheet the game's mouse can sit anywhere, so the tab
+ * is shut as the list opens, and again if a live one draws later. It is
+ * opened again only for our Sort.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -36,7 +43,6 @@
 #include "gwin.h"
 #include "mods.h"
 #include "../svc/chat.h"
-#include "../svc/gameui.h"
 #include "../svc/game.h"
 #include "../svc/xi.h"
 
@@ -94,6 +100,8 @@ static uint32_t entries(uint32_t o, uint32_t *n)
 
 /* The emotes' DAT entries, as the last eio_count found them. */
 static uint32_t g_rows[MAX_ROWS];
+/* A sort tab drew that is not closing: shut it on the next frame. */
+static int g_tab_live;
 static int g_nrows;
 
 static void copy(uint32_t from, char *out, size_t n)
@@ -179,6 +187,8 @@ int eio_open(void)
 	if (rd32(o + O_WINDOW))
 		eio_close();
 	mods_emote_list();
+	shut("menu    abisortw");
+	g_tab_live = 0;
 	return 1;
 #else
 	return 0;
@@ -308,25 +318,25 @@ int eio_shown(void)
 #endif
 }
 
+void eio_tab_drawn(uint32_t win)
+{
+#if defined(EMOTE)
+	enum { WIN_CLOSING = 0x6e }; /* set by the close (0x1015fe50) */
+
+	if (win && !rd8(win + WIN_CLOSING))
+		g_tab_live = 1;
+#else
+	(void)win;
+#endif
+}
+
 int eio_shut_options(void)
 {
 #if defined(EMOTE)
-	/* it shows as up for a moment after it shuts: wait that out */
-	enum { SHUT_WAIT = 30 };
-	static int watched, wait;
-
-	if (!watched) {
-		gameui_watch("abisortw");
-		watched = 1;
-	}
-	if (wait > 0) {
-		--wait;
+	if (!g_tab_live)
 		return 0;
-	}
-	if (!gameui_window_up("abisortw"))
-		return 0;
+	g_tab_live = 0;
 	shut("menu    abisortw");
-	wait = SHUT_WAIT;
 	return 1;
 #else
 	return 0;
@@ -338,7 +348,11 @@ int eio_options(void)
 #if defined(EMOTE)
 	uint32_t o = list();
 
-	return o && rd32(o + O_WINDOW) ? input(o, EV_OPTION) : 0;
+	if (!o || !rd32(o + O_WINDOW))
+		return 0;
+	/* the options need the sort tab, shut while ours showed */
+	mods_emote_list();
+	return input(o, EV_OPTION);
 #else
 	return 0;
 #endif

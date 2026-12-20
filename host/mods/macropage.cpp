@@ -5,7 +5,8 @@
  * Pick a macro to see its lines. Copy, Paste and Delete work on the whole
  * macro; Edit lists its six lines, where Copy Line, Paste Line and Delete
  * Line work as the game's line options do. The set keys change the set as
- * the game's set keys do. Edit Equip. Set opens the game's own.
+ * the game's set keys do. Edit Equip. Set shows eqsetpage.cpp's screen,
+ * or opens the game's own where the build cannot write sets.
  *
  * In Edit, a tap on a line, or on the name bar, opens the game's input
  * line with that text (lineedit.c). Enter writes it as the game's editor
@@ -22,6 +23,7 @@
 
 #include "imgui.h"
 
+#include "eqsetpage.hpp"
 #include "lineedit.h"
 #include "macroio.h"
 #include "macropage.hpp"
@@ -69,8 +71,11 @@ const ImU32 LINE = IM_COL32(42, 42, 42, 255),
 	    GREY = IM_COL32(85, 85, 85, 255),
 	    WHITE = IM_COL32(255, 255, 255, 255);
 
+enum { MODE_MACRO, MODE_EQSET };
+
 struct St {
 	MenuList list;
+	int mode;
 	struct mcio_macro m[MCIO_MACROS];
 	char names[MCIO_MACROS][TEXT];
 	int book, set, sel, line;
@@ -196,7 +201,12 @@ float draw_head(ImDrawList *dl, ImVec2 a, ImVec2 b)
 				   ImVec2(x + (float)i * (w + P(GAP)), y),
 				   ImVec2(x + (float)i * (w + P(GAP)) + w,
 					  y + P(SEG_H)),
-				   MODES[i], i == 0, false);
+				   MODES[i], i == S.mode, false);
+	if (S.mode == MODE_EQSET) {
+		y += P(SEG_H) + P(8);
+		dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), LINE, P(1));
+		return y;
+	}
 	/* the set keys, as the game's Ctrl+Up and Down */
 	menu_list_body_key(&S.list, dl, B_SET * 10000 + SET_LESS, -1,
 			   ImVec2(rx, y), ImVec2(rx + sw, y + P(SEG_H)), "<",
@@ -420,6 +430,7 @@ bool macro_ready(void)
 
 void macro_open(void)
 {
+	S.mode = MODE_MACRO;
 	S.sel = -1;
 	S.line = -1;
 	S.editing = false;
@@ -434,15 +445,34 @@ void macro_open(void)
 	game_text(H_DELETE_LINE, S.help[3], sizeof(S.help[3]));
 }
 
+bool macro_sets_ready(void)
+{
+	return eqset_ready();
+}
+
+void macro_show_sets(void)
+{
+	stop_typing();
+	S.editing = false;
+	S.mode = MODE_EQSET;
+	menu_list_reset(&S.list);
+	eqset_open(&S.list);
+}
+
 void macro_close(void)
 {
 	stop_typing();
+	eqset_close();
 	menu_list_reset(&S.list);
 }
 
 /* A set key or the game's own palette can change the set at any time. */
 void macro_frame(void)
 {
+	if (S.mode == MODE_EQSET) {
+		eqset_frame();
+		return;
+	}
 	poll_typing();
 	if (--S.wait > 0)
 		return;
@@ -470,6 +500,10 @@ void macro_draw(ImDrawList *dl, ImVec2 a, ImVec2 b, float pt)
 	a = S.list.body_a;
 	b = S.list.body_b;
 	y = draw_head(dl, a, b);
+	if (S.mode == MODE_EQSET) {
+		eqset_draw(dl, ImVec2(a.x, y), b);
+		return;
+	}
 	draw_help(dl, ImVec2(a.x, y), b.x - a.x);
 	y += P(HELP_H);
 	dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), LINE, P(1));
@@ -486,6 +520,8 @@ int macro_pointer(int id, int phase, float x, float y)
 
 	switch (t) {
 	case MENU_TAP_BACK:
+		if (S.mode == MODE_EQSET && eqset_back())
+			return MACRO_STAY;
 		if (S.editing) {
 			stop_typing();
 			S.editing = false;
@@ -499,9 +535,26 @@ int macro_pointer(int id, int phase, float x, float y)
 	default:
 		return MACRO_STAY;
 	}
+	if (i / 10000 >= EQSET_SPOT) {
+		eqset_tap(i);
+		return MACRO_STAY;
+	}
 	switch (i / 10000) {
 	case B_SEG:
-		if (i % 10000 == 1 && mcio_equip_sets())
+		if (i % 10000 == S.mode)
+			break;
+		if (i % 10000 == MODE_MACRO) {
+			eqset_close();
+			S.mode = MODE_MACRO;
+			menu_list_reset(&S.list);
+			read_all();
+			break;
+		}
+		if (eqset_ready()) {
+			macro_show_sets();
+			break;
+		}
+		if (mcio_equip_sets())
 			return MACRO_CLOSE;
 		break;
 	case B_SET:

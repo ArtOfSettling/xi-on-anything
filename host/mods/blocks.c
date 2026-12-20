@@ -564,6 +564,12 @@ static int sub_menu(int menu, uint32_t *holder, uint32_t *input)
 		*input = FFXI_MODS_CONFIG_MENU_INPUT;
 		return 1;
 #endif
+#if defined(FFXI_MODS_MOG_MENU_HOLDER) && defined(FFXI_MODS_MOG_MENU_INPUT)
+	case MOD_SUB_MOGHOUSE:
+		*holder = FFXI_MODS_MOG_MENU_HOLDER;
+		*input = FFXI_MODS_MOG_MENU_INPUT;
+		return 1;
+#endif
 	default:
 		(void)holder;
 		(void)input;
@@ -583,6 +589,7 @@ static const struct {
 	[MOD_SUB_MACROS] = { 1, 6, "menu    mcrmenu " },
 	[MOD_SUB_COMM] = { 1, 9, "menu    commenu " },
 	[MOD_SUB_CONFIG] = { 1, 7, "menu    configwi" },
+	[MOD_SUB_MOGHOUSE] = { 0, 12, "menu    myroom  " },
 };
 
 int mods_sub_menu_driven(int menu)
@@ -677,8 +684,12 @@ int mods_sub_menu_row(int menu, int row)
 	uint32_t holder = 0, input = 0, h;
 	uint32_t args[2] = { 5, (uint32_t)row }; /* event 5: confirm */
 
-	if (menu < 0 || menu >= MOD_SUB_COUNT ||
-	    !mods_main_menu_row(SUB_MENUS[menu].page, SUB_MENUS[menu].row))
+	if (menu < 0 || menu >= MOD_SUB_COUNT)
+		return 0;
+	/* row 12 is the map unless this is set, and in a Mog House */
+	if (menu == MOD_SUB_MOGHOUSE)
+		mods_map_mode(1);
+	if (!mods_main_menu_row(SUB_MENUS[menu].page, SUB_MENUS[menu].row))
 		return 0;
 	if (row < 1 || !sub_menu(menu, &holder, &input))
 		return 1;
@@ -726,6 +737,18 @@ int mods_mog_house(int *own)
 	*own = (guest_call(FFXI_MODS_MOG_ZONE, 0, NULL) & 0xff) &&
 	       (guest_call(FFXI_MODS_OWN_MOG_HOUSE, 0, NULL) & 0xff);
 	return 1;
+#else
+	return 0;
+#endif
+}
+
+int mods_mog_house_open(void)
+{
+#if defined(FFXI_MODS_MOG_IS_OPEN) && defined(FFXI_MODS_HOUSE_CHAR)
+	uint32_t c = rd32(FFXI_MODS_HOUSE_CHAR);
+
+	/* what the Mog House menu's Open Mog House row asks */
+	return c && (guest_call(FFXI_MODS_MOG_IS_OPEN, 1, &c) & 0xff);
 #else
 	return 0;
 #endif
@@ -1059,6 +1082,21 @@ int mods_eqset_apply(int set)
 		return 0;
 	/* echo 1, as the game's set menu passes (2026-12-03 0x101a9850) */
 	return guest_call(FFXI_MODS_EQSET_APPLY, 2, args) & 0xff;
+#else
+	(void)set;
+	return 0;
+#endif
+}
+
+/* The set's look as your own: Equip. Set row 8 (2026-12-03 0x101a9a1c). */
+int mods_eqset_style(int set)
+{
+#if defined(FFXI_MODS_EQSET_STYLE) && defined(FFXI_MODS_MENU_IS_OPEN)
+	uint32_t args[2] = { (uint32_t)set, 1 };
+
+	if (set < 0 || set >= 200 || mods_eqset_list_open())
+		return 0;
+	return guest_call(FFXI_MODS_EQSET_STYLE, 2, args) & 0xff;
 #else
 	(void)set;
 	return 0;

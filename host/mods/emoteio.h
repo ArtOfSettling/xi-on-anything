@@ -49,7 +49,13 @@ int eio_perform(int i, int motion);
 int eio_options(void);
 /* The game's list is open. */
 int eio_shown(void);
-/* Closes the game's sort options if they show; 1 if they did. */
+/*
+ * The game's sort tab drew: win is its window. A close fades the window
+ * out over some frames, still drawing; only a tab that is not closing
+ * counts.
+ */
+void eio_tab_drawn(uint32_t win);
+/* Closes the sort tab if a live one drew; 1 if it did. */
 int eio_shut_options(void);
 
 #ifdef __cplusplus

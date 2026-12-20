@@ -24,10 +24,13 @@
  *    and the picked one's description.
  *  - Synthesis opens our own screen (synthpage.cpp) that runs the game's
  *    synthesis. Map opens the game's area map with touch keys over it
- *    (mappage.cpp), as Region Info does; in a Mog House the row stays the
- *    game's Mog House menu.
- *  - Bazaar, Macros > Edit Macro and Communication > Emote List open our
- *    own screens (bazaarpage.cpp, macropage.cpp, emotepage.cpp).
+ *    (mappage.cpp), as Region Info does. In your Mog House it opens the
+ *    Mog House list: Open Mog House is a switch, and the other rows open
+ *    our screens (housepage.cpp, postpage.cpp, jobpage.cpp,
+ *    layoutpage.cpp, remodelpage.cpp).
+ *  - Bazaar, Macros > Edit Macro and Edit Equip. Set, and Communication >
+ *    Emote List open our own screens (bazaarpage.cpp, macropage.cpp with
+ *    eqsetpage.cpp, emotepage.cpp).
  *  - View House, Help Desk and the Time key open our own screens
  *    (housepage.cpp, helppage.cpp, timepage.cpp). Help Desk's Config row
  *    opens our Config list.
@@ -46,6 +49,7 @@
  * game thread. draw() uses only that.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
@@ -65,10 +69,14 @@
 #include "lspage.hpp"
 #include "helppage.hpp"
 #include "housepage.hpp"
+#include "jobpage.hpp"
+#include "layoutpage.hpp"
 #include "macropage.hpp"
 #include "timepage.hpp"
 #include "mods.h"
 #include "partypage.hpp"
+#include "postpage.hpp"
+#include "remodelpage.hpp"
 #include "regionpage.hpp"
 #include "../svc/res.h"
 #include "social.hpp"
@@ -226,12 +234,12 @@ const Entry MISSION_ROWS[] = {
 	{ "Add-ons", "", 6 },
 };
 
-enum { MACRO_EDIT = 1 };
+enum { MACRO_EDIT = 1, MACRO_EQSET = 2 };
 
 const Entry MACRO_ROWS[] = {
 	{ "Edit Macro", "Edit the user-defined macros in your macro palettes.",
 	  MACRO_EDIT },
-	{ "Edit Equip. Set", "Edit equipment sets.", 2 },
+	{ "Edit Equip. Set", "Edit equipment sets.", MACRO_EQSET },
 };
 
 enum { COMM_FRIENDS = 1, COMM_EMOTES = 2 };
@@ -274,6 +282,30 @@ const Entry CONFIG_ROWS[] = {
 	  ROW_ADVANCED },
 };
 
+enum {
+	MOG_STORAGE = 1,
+	MOG_POST = 2,
+	MOG_JOBS = 3,
+	MOG_GARDEN = 4,
+	MOG_LAYOUT = 5,
+	MOG_OPEN = 6,
+	MOG_REMODEL = 7,
+};
+
+/* The rows' titles (table 55652) and help lines of the "myroom" layout. */
+const Entry MOG_ROWS[] = {
+	{ "Storage",
+	  "Check all items in your Mog Safe and other storage systems.",
+	  MOG_STORAGE },
+	{ "Delivery Box", "Use the delivery system.", MOG_POST },
+	{ "Change Jobs", "Change jobs.", MOG_JOBS },
+	{ "Gardening", "Grow plants in flowerpots.", MOG_GARDEN },
+	{ "Layout", "Rearrange the furniture in your Mog House.", MOG_LAYOUT },
+	{ "Open Mog House",
+	  "Open your Mog House to party and alliance members.", MOG_OPEN },
+	{ "Remodel", "Change house style.", MOG_REMODEL },
+};
+
 struct SubDef {
 	int tile;
 	const Entry *rows;
@@ -289,7 +321,11 @@ const SubDef SUBS[MOD_SUB_COUNT] = {
 	{ T_MACROS, MACRO_ROWS, (int)SDL_arraysize(MACRO_ROWS) },
 	{ T_COMM, COMM_ROWS, (int)SDL_arraysize(COMM_ROWS) },
 	{ T_CONFIG, CONFIG_ROWS, (int)SDL_arraysize(CONFIG_ROWS) },
+	{ T_MAP, MOG_ROWS, (int)SDL_arraysize(MOG_ROWS) },
 };
+
+/* The lists in the side column: not the Mog House, a Map tile's list. */
+enum { NSIDE = MOD_SUB_MOGHOUSE };
 
 enum {
 	RECENT = 6,
@@ -316,6 +352,10 @@ enum {
 	LEVEL_HOUSE, /* View House, housepage.cpp */
 	LEVEL_TIME, /* Current Time, timepage.cpp */
 	LEVEL_HELP, /* Help Desk, helppage.cpp */
+	LEVEL_JOB, /* Mog House > Change Jobs, jobpage.cpp */
+	LEVEL_POST, /* Mog House > Delivery Box, postpage.cpp */
+	LEVEL_REMODEL, /* Mog House > Remodel, remodelpage.cpp */
+	LEVEL_LAYOUT, /* Mog House > Layout or Gardening, layoutpage.cpp */
 };
 
 /* points */
@@ -365,6 +405,8 @@ struct St {
 	/* read in frame() */
 	TileNow tiles[NTILES] = {};
 	bool mog = false, trust_mod = false, advanced = false;
+	bool mog_list = false; /* Map opens the Mog House list */
+	bool mog_open = false; /* your Mog House is open to the party */
 	RecentNow recent[RECENT] = {};
 	int nrecent = 0;
 	/* the held pointer; list: it went to the list */
@@ -405,9 +447,27 @@ int lang(void)
 	return xi_game_language() == 0 ? 1 : 0;
 }
 
+/*
+ * XI_MODS_FAKE_MOGHOUSE=1: Map opens the Mog House list anywhere, and its
+ * rows without a screen of ours only log, for the replay, which has no
+ * Mog House.
+ */
+bool mog_fake(void)
+{
+	static int v = -1;
+
+	if (v < 0) {
+		const char *e = getenv("XI_MODS_FAKE_MOGHOUSE");
+
+		v = e && e[0] && strcmp(e, "0") != 0;
+	}
+	return v != 0;
+}
+
 const char *tile_name(int t)
 {
-	return t == T_MAP && S.mog ? "Mog House" : TILES[t].name;
+	return t == T_MAP && (S.mog || S.mog_list) ? "Mog House" :
+						     TILES[t].name;
 }
 
 /* --- what the tiles show ------------------------------------------------- */
@@ -523,6 +583,9 @@ void refresh(void)
 	set_sub(T_CONFIG, "%d pages", sub_rows(MOD_SUB_CONFIG));
 	S.mog = mods_mog_house(&own) != 0;
 	S.tiles[T_MAP].grey = S.mog && !own;
+	S.mog_list = mog_fake() ||
+		     (S.mog && own && mods_sub_menu_driven(MOD_SUB_MOGHOUSE));
+	S.mog_open = mods_mog_house_open() != 0;
 	set_sub(T_LINKSHELL, "%d new", S.linkshell);
 	S.tiles[T_LINKSHELL].badge = S.linkshell;
 	S.tiles[T_LINKSHELL].hot = S.linkshell > 0;
@@ -625,6 +688,14 @@ void leave_screen(void)
 		time_close();
 	} else if (S.level == LEVEL_HELP) {
 		helpdesk_close();
+	} else if (S.level == LEVEL_JOB) {
+		job_close();
+	} else if (S.level == LEVEL_POST) {
+		post_close();
+	} else if (S.level == LEVEL_REMODEL) {
+		remodel_close();
+	} else if (S.level == LEVEL_LAYOUT) {
+		layout_close();
 	}
 }
 
@@ -654,7 +725,12 @@ void open_party(void);
 void go_back(void)
 {
 	int to = social() >= 0 || S.level == LEVEL_MACRO ||
-				 S.level == LEVEL_EMOTE ?
+				 S.level == LEVEL_EMOTE ||
+				 S.level == LEVEL_HOUSE ||
+				 S.level == LEVEL_JOB ||
+				 S.level == LEVEL_POST ||
+				 S.level == LEVEL_REMODEL ||
+				 S.level == LEVEL_LAYOUT ?
 			 S.parent :
 			 -1;
 
@@ -804,6 +880,13 @@ bool open_synth(void)
 /* Map: the game's area map, with mappage.cpp's keys over it. */
 bool open_map(void)
 {
+	if (S.mog_list) {
+		mods_recent_add(MOD_RECENT_TILE, T_MAP, tile_name(T_MAP));
+		if (!S.open)
+			open_sheet();
+		open_list(MOD_SUB_MOGHOUSE);
+		return true;
+	}
 	if (!map_ready())
 		return false;
 	mods_recent_add(MOD_RECENT_TILE, T_MAP, tile_name(T_MAP));
@@ -887,6 +970,60 @@ bool open_row_screen(int sub, int i)
 		S.level = LEVEL_MACRO;
 		S.parent = sub;
 		macro_open();
+		return true;
+	}
+	if (sub == MOD_SUB_MACROS && row == MACRO_EQSET && macro_sets_ready()) {
+		add_row_recent(sub, i);
+		leave_screen();
+		S.level = LEVEL_MACRO;
+		S.parent = sub;
+		macro_open();
+		macro_show_sets();
+		return true;
+	}
+	if (sub == MOD_SUB_MOGHOUSE && row == MOG_STORAGE && open_house()) {
+		S.parent = sub;
+		return true;
+	}
+	if (sub == MOD_SUB_MOGHOUSE && row == MOG_JOBS && job_ready()) {
+		add_row_recent(sub, i);
+		leave_screen();
+		S.level = LEVEL_JOB;
+		S.parent = sub;
+		job_open();
+		return true;
+	}
+	if (sub == MOD_SUB_MOGHOUSE && row == MOG_LAYOUT && layout_ready()) {
+		add_row_recent(sub, i);
+		leave_screen();
+		S.level = LEVEL_LAYOUT;
+		S.parent = sub;
+		layout_open();
+		return true;
+	}
+	if (sub == MOD_SUB_MOGHOUSE && row == MOG_GARDEN && garden_ready()) {
+		/* Gardening shares Layout's screen, with no pad */
+		add_row_recent(sub, i);
+		leave_screen();
+		S.level = LEVEL_LAYOUT;
+		S.parent = sub;
+		garden_open();
+		return true;
+	}
+	if (sub == MOD_SUB_MOGHOUSE && row == MOG_REMODEL && remodel_ready()) {
+		add_row_recent(sub, i);
+		leave_screen();
+		S.level = LEVEL_REMODEL;
+		S.parent = sub;
+		remodel_open();
+		return true;
+	}
+	if (sub == MOD_SUB_MOGHOUSE && row == MOG_POST && post_ready()) {
+		add_row_recent(sub, i);
+		leave_screen();
+		S.level = LEVEL_POST;
+		S.parent = sub;
+		post_open();
 		return true;
 	}
 	if (sub == MOD_SUB_COMM && row == COMM_EMOTES && emote_ready()) {
@@ -1030,6 +1167,18 @@ void run_row(int sub, int i)
 {
 	const Entry *e = &SUBS[sub].rows[i];
 
+	/*
+	 * A Mog House row runs only in your own house. The main menu would
+	 * stand in with its own rows, which the sheet's taps then hit.
+	 */
+	if (sub == MOD_SUB_MOGHOUSE) {
+		if (!mog_fake() && mods_sub_menu_row(sub, e->row))
+			add_row_recent(sub, i);
+		else
+			fprintf(stderr, "[moghouse] row %d (%s) not run\n",
+				e->row, e->label);
+		return;
+	}
 	add_row_recent(sub, i);
 	if (sub == MOD_SUB_MAGIC && e->row == MAGIC_TRUST && S.trust_mod)
 		open_trusts();
@@ -1197,12 +1346,12 @@ void draw_grid(ImDrawList *dl, ImVec2 a, ImVec2 b)
 void draw_list(ImDrawList *dl, ImVec2 a, ImVec2 b)
 {
 	static MenuRow rows[MAX_ROWS];
-	static const char *side[MOD_SUB_COUNT];
+	static const char *side[NSIDE];
 	const SubDef *d = &SUBS[S.level];
 	char crumb[48];
 	MenuListView v;
 
-	for (int s = 0; s < MOD_SUB_COUNT; ++s)
+	for (int s = 0; s < NSIDE; ++s)
 		side[s] = TILES[SUBS[s].tile].name;
 	for (int i = 0; i < sub_rows(S.level) && i < MAX_ROWS; ++i) {
 		const Entry *e = &d->rows[i];
@@ -1214,14 +1363,18 @@ void draw_list(ImDrawList *dl, ImVec2 a, ImVec2 b)
 			false,	  0,	   NULL,
 			0
 		};
+		if (S.level == MOD_SUB_MOGHOUSE && e->row == MOG_OPEN) {
+			rows[i].end = MENU_END_SWITCH;
+			rows[i].value = S.mog_open;
+		}
 	}
-	snprintf(crumb, sizeof(crumb), "Menu / %s", TILES[d->tile].name);
+	snprintf(crumb, sizeof(crumb), "Menu / %s", tile_name(d->tile));
 	v.crumb = crumb;
-	v.title = TILES[d->tile].name;
+	v.title = tile_name(d->tile);
 	v.side_title = "Menu";
 	v.side = side;
-	v.nside = MOD_SUB_COUNT;
-	v.side_lit = S.level;
+	v.nside = NSIDE;
+	v.side_lit = S.level < NSIDE ? S.level : -1;
 	v.rows = rows;
 	v.nrows = SDL_min(sub_rows(S.level), (int)MAX_ROWS);
 	menu_list_draw(&S.menu, dl, a, b, S.pt, &v);
@@ -1293,6 +1446,12 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		time_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_HELP)
 		helpdesk_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_JOB)
+		job_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_POST)
+		post_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_REMODEL)
+		remodel_draw(dl, a, b, S.pt);
 	else if (S.level >= 0)
 		draw_list(dl, a, b);
 	else
@@ -1310,9 +1469,16 @@ void draw(float w, float h)
 	S.pt = mod_points(w);
 	/* the map's boxes sit where other mods draw */
 	mods_solo(&MOD_HUB,
-		  S.open && (S.level == LEVEL_REGION || S.level == LEVEL_MAP));
+		  S.open && (S.level == LEVEL_REGION || S.level == LEVEL_MAP ||
+			     S.level == LEVEL_LAYOUT));
 	if (!xi_game_char()) {
 		mods_set_hits(&MOD_HUB, NULL, 0);
+		return;
+	}
+	if (S.open && S.level == LEVEL_LAYOUT) {
+		/* the game's windows stay tappable: only the pad is ours */
+		layout_draw(dl, w, h, S.pt, &hits[0]);
+		mods_set_hits(&MOD_HUB, hits, 1);
 		return;
 	}
 	if (S.open && S.level == LEVEL_REGION) {
@@ -1542,6 +1708,8 @@ void tap(const Spot *s)
 	}
 }
 
+bool mog_row(int i);
+
 void list_tap(int kind, int i)
 {
 	switch (kind) {
@@ -1552,7 +1720,7 @@ void list_tap(int kind, int i)
 		close_sheet();
 		break;
 	case MENU_TAP_SIDE:
-		if (i < 0 || i >= MOD_SUB_COUNT || i == S.level)
+		if (i < 0 || i >= NSIDE || i == S.level)
 			break;
 		if (i == MOD_SUB_CONFIG && config_ready()) {
 			open_config(CONFIG_GAMEPLAY);
@@ -1578,6 +1746,8 @@ void list_tap(int kind, int i)
 
 		if (sub < 0 || sub >= MOD_SUB_COUNT || i < 0 ||
 		    i >= sub_rows(sub))
+			break;
+		if (sub == MOD_SUB_MOGHOUSE && mog_row(i))
 			break;
 		if (sub == MOD_SUB_COMM &&
 		    SUBS[sub].rows[i].row == COMM_FRIENDS &&
@@ -1605,6 +1775,33 @@ void list_tap(int kind, int i)
 	default:
 		break;
 	}
+}
+
+/* A Mog House row that stays in the list: true when it was taken. */
+bool mog_row(int i)
+{
+	int row = SUBS[MOD_SUB_MOGHOUSE].rows[i].row;
+
+	/* rows with a screen of ours open it, in fake mode too */
+	if ((row == MOG_STORAGE && house_ready()) ||
+	    (row == MOG_JOBS && job_ready()) ||
+	    (row == MOG_POST && post_ready()) ||
+	    (row == MOG_REMODEL && remodel_ready()) ||
+	    (row == MOG_LAYOUT && layout_ready()) ||
+	    (row == MOG_GARDEN && garden_ready()))
+		return false;
+	if (mog_fake()) {
+		fprintf(stderr, "[moghouse] row %d (%s)\n", row,
+			MOG_ROWS[i].label);
+		return true;
+	}
+	if (row != MOG_OPEN)
+		return false;
+	/* the row toggles in place; its menu is not wanted over the sheet */
+	add_row_recent(MOD_SUB_MOGHOUSE, i);
+	if (mods_sub_menu_row(MOD_SUB_MOGHOUSE, row) == 2)
+		mods_sub_menu_close(MOD_SUB_MOGHOUSE);
+	return true;
 }
 
 void items_tap(int t)
@@ -1705,6 +1902,14 @@ void pointer(int id, int phase, float x, float y)
 {
 	int i = -1, t;
 
+	if (S.open && S.level == LEVEL_LAYOUT) {
+		t = layout_pointer(id, phase, x, y);
+		if (t == LAYOUT_BACK)
+			go_back();
+		else if (t == LAYOUT_CLOSE)
+			close_sheet();
+		return;
+	}
 	if (S.open && S.level == LEVEL_REGION) {
 		t = region_pointer(id, phase, x, y);
 		if (t == REGION_BACK)
@@ -1762,6 +1967,12 @@ void pointer(int id, int phase, float x, float y)
 			time_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_HELP)
 			helpdesk_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_JOB)
+			job_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_POST)
+			post_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_REMODEL)
+			remodel_pointer(id, phase, x, y);
 		else if (S.list)
 			menu_list_pointer(&S.menu, id, phase, x, y, &i);
 		return;
@@ -1850,6 +2061,45 @@ void pointer(int id, int phase, float x, float y)
 			go_back();
 		else if (t == SYNTH_CLOSE)
 			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_JOB) {
+		t = job_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == JOB_BACK)
+			go_back();
+		else if (t == JOB_CLOSE)
+			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_REMODEL) {
+		t = remodel_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == REMODEL_BACK)
+			go_back();
+		else if (t == REMODEL_CLOSE)
+			close_sheet();
+		return;
+	}
+	if (S.list && S.level == LEVEL_POST) {
+		t = post_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == POST_BACK) {
+			go_back();
+		} else if (t == POST_CLOSE) {
+			close_sheet();
+		} else if (t == POST_GAME) {
+			close_sheet();
+		}
 		return;
 	}
 	if (S.list && S.level == LEVEL_HOUSE) {
@@ -2029,8 +2279,12 @@ void frame(void)
 			} else if (S.level == LEVEL_MAP) {
 				if (map_back() != MAP_STAY)
 					go_back();
-			} else if (S.level == LEVEL_REGION) {
+			} else if (S.level == LEVEL_REGION ||
+				   S.level == LEVEL_LAYOUT) {
 				go_back();
+			} else if (S.level == LEVEL_POST) {
+				if (!post_escape())
+					go_back();
 			} else if (S.level == LEVEL_TRADE) {
 				/* Escape on the game's window cancels the trade */
 				if (!trade_escape()) {
@@ -2101,6 +2355,8 @@ void frame(void)
 	}
 	if (S.open && S.level == LEVEL_REGION && region_frame() != REGION_STAY)
 		go_back();
+	if (S.open && S.level == LEVEL_LAYOUT && layout_frame() != LAYOUT_STAY)
+		go_back();
 	if (S.open && S.level == LEVEL_JOURNAL)
 		journal_frame();
 	if (S.open && S.level == LEVEL_MAP && map_frame() != MAP_STAY)
@@ -2111,6 +2367,12 @@ void frame(void)
 		bazaar_frame();
 	if (S.open && S.level == LEVEL_HOUSE)
 		house_frame();
+	if (S.open && S.level == LEVEL_JOB)
+		job_frame();
+	if (S.open && S.level == LEVEL_POST)
+		post_frame();
+	if (S.open && S.level == LEVEL_REMODEL)
+		remodel_frame();
 	if (S.open && S.level == LEVEL_TIME)
 		time_frame();
 	if (S.open && S.level == LEVEL_MACRO)
