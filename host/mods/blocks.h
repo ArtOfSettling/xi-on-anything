@@ -29,6 +29,12 @@ extern const GuestFn rt_orig_equip_open;
 extern GuestFn rt_wrap_main_menu_open;
 extern const GuestFn rt_orig_main_menu_open;
 #endif
+#if defined(FFXI_WRAP_KEY_ACTION)
+extern GuestFn rt_wrap_key_action;
+extern const GuestFn rt_orig_key_action;
+/* Layout's touch keys, as the game's key actions (layoutio.c). */
+void layoutio_key_action(Guest *g);
+#endif
 #if defined(FFXI_WRAP_AUC_BID_RESULT) && defined(FFXI_WRAP_AUC_BID_SEND)
 extern GuestFn rt_wrap_auc_bid_result;
 extern const GuestFn rt_orig_auc_bid_result;

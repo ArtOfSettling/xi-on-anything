@@ -41,6 +41,11 @@ int postio_fake(void);
 int postio_game_window(void);
 /* No game post window, in your Mog House, and nothing in flight. */
 int postio_idle(void);
+/*
+ * The game's checks before a post window opens, with its messages: 1 when
+ * it may open.
+ */
+int postio_gate(void);
 int postio_open(void);
 void postio_close(void);
 void postio_frame(void);

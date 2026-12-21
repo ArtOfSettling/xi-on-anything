@@ -52,6 +52,7 @@ enum {
 	/* the frame (see blocks.c's Region Info) */
 	F_SIZE = 0x6c0,
 	F_FLAGS = 0x14, /* 0x40 while it closes */
+	F_CLOSE = 0x10d, /* set: close on the next tick */
 	F_CURSOR_X = 0x1c, /* screen, s16 */
 	F_CURSOR_Y = 0x1e,
 	F_PAN_X = 0x24, /* float */
@@ -297,10 +298,19 @@ int mio_open(int w)
 #endif
 }
 
+/*
+ * As map0's Escape asks (0x101fbb20): the frame closes the map and all
+ * its windows on its next tick (0x101fc010), whichever window has focus.
+ */
 int mio_close(void)
 {
 #if defined(MAP)
-	return mio_open(MIO_MENU) && input(holder(MIO_MENU), EV_ESCAPE, 0);
+	uint32_t f = frame();
+
+	if (!f)
+		return 0;
+	wr8(f + F_CLOSE, 1);
+	return 1;
 #else
 	return 0;
 #endif

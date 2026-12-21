@@ -19,6 +19,10 @@
  * its ask 0x10212540): its question is at [+0x1c] and its answer
  * callback at +0x14, cleared once answered. The sort prompt
  * (0x1033d148) keeps its question at [+0x20].
+ *
+ * The event item picker asks "evitem01" with its own class (0x1033d4f8).
+ * Its question is the text at +0x74. It takes no row: event 5 answers
+ * by its cursor at +0x30, 0 for Yes, and event 6 is No.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -54,6 +58,7 @@ enum {
 	ASK_CALLBACK = 0x14,
 	ASK_TEXT = 0x1c,
 	SORT_TEXT = 0x20,
+	EVITEM_TEXT = 0x74,
 	NAME = 16,
 	/* the fake prompt's question: Remodel's "Make changes?" */
 	CAT_ASK = 0xc,
@@ -73,6 +78,7 @@ static const struct {
 	{ "menu    merityn ", YN_ASK }, { "menu    sortyn  ", YN_ASK },
 	{ "menu    ok      ", YN_OK },	{ "menu    dead    ", YN_DEAD },
 	{ "menu    shopbuy ", YN_ASK }, { "menu    shopsell", YN_ASK },
+	{ "menu    evitem01", YN_ASK },
 };
 
 static struct {
@@ -80,6 +86,23 @@ static struct {
 	unsigned int menu;
 	uint64_t back; /* when a fake prompt that was answered comes back */
 } fake;
+
+/* A fake's one question (yn_fake_ask), until it is answered. */
+static struct {
+	int on, cat, id;
+	unsigned int menu;
+	void (*done)(int yes);
+} once;
+
+void yn_fake_ask(int cat, int id, void (*done)(int yes))
+{
+	once.on = 1;
+	once.cat = cat;
+	once.id = id;
+	once.done = done;
+	once.menu = ++fake.menu;
+	fprintf(stderr, "[yesno] fake question 0x%x/0x%x\n", cat, id);
+}
 
 static int fake_on(void)
 {
@@ -164,6 +187,10 @@ static void question(uint32_t h, char *out, size_t n)
 	if (vt == FFXI_MODS_SORT_ASK_VTABLE)
 		guest_text(rd32(h + SORT_TEXT), out, n);
 #endif
+#if defined(FFXI_MODS_EVITEM_ASK_VTABLE)
+	if (vt == FFXI_MODS_EVITEM_ASK_VTABLE)
+		guest_text(h + EVITEM_TEXT, out, n);
+#endif
 }
 
 /* An ask that was answered waits for its window to close: not a prompt. */
@@ -193,6 +220,15 @@ int yn_prompt_name(const char *name)
 int yn_read(struct yn *out)
 {
 	memset(out, 0, sizeof(*out));
+	if (once.on) {
+		out->kind = YN_ASK;
+		out->cursor = YN_ROW_YES;
+		out->menu = once.menu;
+		snprintf(out->name, sizeof(out->name), "fake");
+		mods_game_string(once.cat, once.id, out->text,
+				 sizeof(out->text));
+		return out->kind;
+	}
 	if (fake_on())
 		return fake_read(out);
 #if defined(FFXI_MODS_MENU_MGR)
@@ -232,6 +268,16 @@ int yn_read(struct yn *out)
 
 static void send(const struct yn *y, int event, int row)
 {
+	if (once.on && y->menu == once.menu) {
+		int yes = event == EV_CONFIRM && row == YN_ROW_YES;
+
+		fprintf(stderr, "[yesno] fake question answered %s\n",
+			yes ? "yes" : "no");
+		once.on = 0;
+		if (once.done)
+			once.done(yes);
+		return;
+	}
 	if (fake_on()) {
 		fprintf(stderr, "[yesno] fake %s: %s row %d\n",
 			y->kind == YN_OK   ? "ok" :
@@ -252,6 +298,17 @@ static void send(const struct yn *y, int event, int row)
 		h = rd32(y->menu + WIN_HANDLER);
 		fprintf(stderr, "[yesno] %s %s row %d\n", y->name,
 			event == EV_CANCEL ? "cancel" : "answer", row);
+#if defined(FFXI_MODS_EVITEM_ASK_VTABLE) && defined(FFXI_MODS_LIST_SELECT)
+		if (rd32(h) == FFXI_MODS_EVITEM_ASK_VTABLE) {
+			uint32_t yes = 0;
+
+			if (event == EV_CONFIRM && row == YN_ROW_YES)
+				guest_thiscall(FFXI_MODS_LIST_SELECT, h, 1,
+					       &yes);
+			else
+				args[0] = EV_CANCEL;
+		}
+#endif
 		guest_thiscall(rd32(rd32(h) + VT_INPUT), h, 2, args);
 	}
 #else

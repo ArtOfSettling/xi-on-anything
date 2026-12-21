@@ -19,6 +19,11 @@ int gamewin_menu_open(const char *name, uint32_t *held);
 void gamewin_menu_pick(uint32_t at, int row);
 /* Cancels that menu, as the game's cancel key does. */
 void gamewin_menu_cancel(uint32_t at);
+/*
+ * Closes a window by name, for menus whose input ignores a cancel and
+ * leave it to the game's cancel key.
+ */
+void gamewin_menu_close(const char *name);
 
 /* Rows of the game's safe picker, as its own row ids. */
 enum gamewin_safe {
@@ -51,6 +56,8 @@ void gamewin_list_cancel(uint32_t list);
 int gamewin_count(int *n, int *max);
 /* Confirms n there, or cancels it when n is 0. */
 void gamewin_count_pick(int n);
+/* The callback the count window answers to, which names who opened it. */
+uint32_t gamewin_count_owner(void);
 
 /* 1 while the game's gil window is open, with its amount and most. */
 int gamewin_gil(int *n, int *max);

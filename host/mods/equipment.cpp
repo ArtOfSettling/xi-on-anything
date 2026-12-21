@@ -32,11 +32,13 @@
 
 #include "imgui.h"
 
+#include "bluio.h"
 #include "eqsets.h"
 #include "../svc/game.h"
 #include "host.h"
 #include "macros.h"
 #include "mods.h"
+#include "pupio.h"
 #include "../svc/res.h"
 #include "ui.hpp"
 #include "../svc/xi.h"
@@ -50,6 +52,7 @@ enum : uint32_t {
 	PL_MP_MAX = 0x4,
 	PL_MAIN_JOB = 0x8,
 	PL_MAIN_LEVEL = 0x9,
+	PL_SUB_JOB = 0xa,
 	PL_STATS = 0x10, /* i16[7], STR DEX VIT AGI INT MND CHR */
 	PL_STATS_MOD = 0x1e, /* i16[7], the "+n" */
 	PL_ATTACK = 0x2c,
@@ -62,6 +65,19 @@ enum : uint32_t {
 	INV_EQUIPMENT = 0x101ec, /* 8 bytes per slot: +4 index, +5 bag */
 	IT_ID = 0x0,
 	IT_FLAGS = 0x8,
+};
+
+/*
+ * The jobs whose extra screen pupequip and blusortw open, and the game
+ * text the foot key takes for it.
+ */
+enum {
+	JOB_BLU = 0x10,
+	JOB_PUP = 0x12,
+	CAT_MENU = 0xc,
+	CAT_TITLES = 0xd,
+	T_AUTOMATON = 0x115,
+	T_BLUE_MAGIC = 0x8d,
 };
 
 enum {
@@ -195,6 +211,7 @@ enum Kind {
 	K_INFO,
 	K_SET,
 	K_SAVE,
+	K_JOB,
 };
 
 enum Area { A_NONE, A_LIST, A_DETAIL, A_SETS };
@@ -221,7 +238,10 @@ struct St {
 	Worn worn[NSLOTS];
 	double pending[NSLOTS]; /* until when a change is on its way */
 	Stats st;
-	int level = 0, race = 0, job = 0, su_level = 0;
+	int level = 0, race = 0, job = 0, sub_job = 0, su_level = 0;
+	/* the foot key: JOB_BLU, JOB_PUP or 0, and its label */
+	int job_key = 0;
+	char job_label[48];
 	bool loaded = false;
 	uint32_t block = 0;
 	Cand cand[MAX_CANDS];
@@ -498,6 +518,7 @@ void read_player(void)
 
 	S.loaded = pl && xi_game_rd8(pl + PL_LOADED) & 1;
 	S.job = pl ? xi_game_rd8(pl + PL_MAIN_JOB) : 0;
+	S.sub_job = pl ? xi_game_rd8(pl + PL_SUB_JOB) : 0;
 	S.su_level = pl ? xi_game_rd8(pl + PL_SU_LEVEL) : 0;
 	S.race = e ? xi_game_rd8(e + ENT_RACE) : 0;
 	/* the level the server set, after level sync and caps */
@@ -637,12 +658,43 @@ void read_sets(void)
 	}
 }
 
+/*
+ * The game opens either screen for the main or the support job.
+ * XI_MODS_FAKE_EQUIP_JOB=pup or blu shows that key for any job.
+ */
+void read_job_key(void)
+{
+	const char *fake = getenv("XI_MODS_FAKE_EQUIP_JOB");
+	int k = 0;
+	char raw[64];
+
+	if (fake && fake[0])
+		k = SDL_strcasecmp(fake, "pup") == 0 ? JOB_PUP :
+		    SDL_strcasecmp(fake, "blu") == 0 ? JOB_BLU :
+						       0;
+	else if (S.job == JOB_PUP || S.job == JOB_BLU)
+		k = S.job;
+	else if (S.sub_job == JOB_PUP || S.sub_job == JOB_BLU)
+		k = S.sub_job;
+	if (k == S.job_key)
+		return;
+	S.job_key = k;
+	S.job_label[0] = 0;
+	if (k && mods_game_string(k == JOB_PUP ? CAT_MENU : CAT_TITLES,
+				  k == JOB_PUP ? T_AUTOMATON : T_BLUE_MAGIC,
+				  raw, (int)sizeof(raw)))
+		res_utf8(raw, (size_t)-1, S.job_label, sizeof(S.job_label), 0);
+	if (!S.job_label[0])
+		S.job_key = 0;
+}
+
 void snapshot(void)
 {
 	uint32_t changed = read_worn();
 
 	read_stats();
 	read_player();
+	read_job_key();
 	S.have = true;
 	for (int s = 0; s < NSLOTS; ++s)
 		if (changed >> s & 1 || S.now >= S.pending[s])
@@ -1086,7 +1138,7 @@ float sheet_x(void)
 
 void draw_sheet(ImDrawList *dl, float w, float h)
 {
-	float x0 = sheet_x(), m = P(MARGIN), y, lw, rx, mx;
+	float x0 = sheet_x(), m = P(MARGIN), y, lw, rx, mx, foot;
 	ImVec2 sa(x0, 0), sb(w, h);
 	char buf[48];
 
@@ -1110,8 +1162,14 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 
 	lw = 4 * P(CELL_W) + 3 * P(GAP);
 	draw_slots(dl, ImVec2(x0 + m, y));
+	foot = h - m;
+	if (S.job_key) {
+		foot -= P(36);
+		key(dl, K_JOB, 0, ImVec2(x0 + m, foot + P(6)),
+		    ImVec2(x0 + m + lw, h - m), S.job_label, false, false, 12);
+	}
 	draw_stats(dl, ImVec2(x0 + m, y + 4 * P(CELL_H + GAP) + P(4)),
-		   ImVec2(x0 + m + lw, h - m));
+		   ImVec2(x0 + m + lw, foot));
 
 	rx = w - m - P(SETS_W);
 	mx = x0 + m + lw + P(10);
@@ -1285,6 +1343,11 @@ void tap(const Spot *s)
 		break;
 	case K_SET:
 		pick_set(s->i);
+		break;
+	case K_JOB:
+		/* the game's own checks and refusal message apply */
+		if (S.job_key == JOB_PUP ? pup_open() : blu_open())
+			S.open = false;
 		break;
 	case K_SAVE:
 		if (S.confirm)

@@ -2,11 +2,10 @@
  * Layout: a key pad over the game's Layout mode. See layoutpage.hpp.
  *
  * The game moves the cursor and the furniture from its key actions, so
- * each key here holds the keyboard key bound to one (layoutio.c) for as
- * long as the finger is down. The arrows move, OK picks a piece or sets
- * it down, Rotate turns it, Cancel puts it back or leaves Layout, and
- * View changes the camera. The game's own windows (the pick menu and the
- * furniture list) take the same keys, so the pad drives them too.
+ * each key here is one of those actions (layoutio.c) for as long as the
+ * finger is down. The arrows move, OK picks a piece or sets it down,
+ * Rotate turns it, Cancel puts it back or leaves Layout, and View changes
+ * the camera.
  *
  * The pad sits at the bottom left: the game's help line runs along the
  * top. Other mods hide while it shows. Its labels are ours, as the
@@ -19,11 +18,12 @@
  *  - the safe picker, by the game's names and help;
  *  - the furniture, pot and seed lists, by item name, from the game's
  *    first row shown.
- * The game's windows still draw under them, and the pad's keys still
- * move through them.
+ * The game's windows still draw under them.
  *
- * Gardening has no pad: only the rows, a Cancel key that cancels the
- * window open as the game's cancel key does, and Close.
+ * Gardening has no pad: only the rows, a Cancel key that goes back a
+ * step as the game's cancel key does, and Close. It opens no game window
+ * (gardenio.c), so its steps are rows here too: the game's question
+ * with its Yes and No, and lists that scroll with a drag.
  */
 #include <stdio.h>
 #include <string.h>
@@ -52,11 +52,16 @@ enum Kind {
 	K_SAFE,
 	K_MENU,
 	K_ITEM,
+	K_ANSWER,
 };
 
 enum {
 	CAT_HELP = 0xe,
 	CAT_TITLES = 0xd,
+	CAT_LABELS = 9,
+	CAT_QUESTIONS = 0xc,
+	L_YES = 108,
+	L_NO = 109,
 	T_MOG_HOUSE = 9,
 	T_LAYOUT = 4,
 	T_GARDENING = 89,
@@ -118,11 +123,15 @@ struct St {
 	int nspots;
 	int held = -1; /* the pointer down on a key */
 	Spot press;
+	float drag_y;
+	bool dragged; /* the press scrolled a list, so it is no tap */
 	bool garden; /* Gardening's windows, with no pad */
 	bool seen; /* the mode has been on since it opened */
 	int wait;
 	char crumb[96];
 	char safe[NSAFES][40], safe_help[NSAFES][160];
+	char yes[40], no[40], ask[256];
+	int ask_id;
 	Row rows[MAX_ROWS];
 	int nrows;
 } S;
@@ -205,6 +214,26 @@ void item_rows(const struct gamewin_item *it, int n)
 	}
 }
 
+/* The game's question, on Yes, and No. */
+void answer_rows(int ask)
+{
+	Row *r;
+
+	if (ask != S.ask_id) {
+		S.ask_id = ask;
+		game_text(CAT_QUESTIONS, ask, S.ask, sizeof(S.ask));
+		fprintf(stderr, "[garden] text 0x%x/%d: %s\n", CAT_QUESTIONS,
+			ask, S.ask);
+	}
+	r = &S.rows[S.nrows++];
+	*r = Row{ K_ANSWER, 1, "", "", false };
+	snprintf(r->text, sizeof(r->text), "%s", S.yes);
+	snprintf(r->sub, sizeof(r->sub), "%s", S.ask);
+	r = &S.rows[S.nrows++];
+	*r = Row{ K_ANSWER, 0, "", "", false };
+	snprintf(r->text, sizeof(r->text), "%s", S.no);
+}
+
 /* The rows of whichever window of the mode is open. */
 void read_rows(void)
 {
@@ -223,6 +252,10 @@ void read_rows(void)
 			snprintf(r->sub, sizeof(r->sub), "%s", S.safe_help[i]);
 			r->off = SAFES[i].row == LAYOUTIO_SAFE_2 && !safe2;
 		}
+		return;
+	}
+	if (S.garden && gardenio_ask()) {
+		answer_rows(gardenio_ask());
 		return;
 	}
 	if (S.garden) {
@@ -253,6 +286,9 @@ void begin(int title)
 		game_text(CAT_HELP, SAFES[i].help, S.safe_help[i],
 			  sizeof(S.safe_help[i]));
 	}
+	game_text(CAT_LABELS, L_YES, S.yes, sizeof(S.yes));
+	game_text(CAT_LABELS, L_NO, S.no, sizeof(S.no));
+	S.ask_id = 0;
 	snprintf(S.crumb, sizeof(S.crumb), "%s / %s", mog, what);
 	S.seen = false;
 	S.wait = 90; /* the row takes a few frames to open its window */
@@ -335,6 +371,8 @@ void layout_close(void)
 
 int layout_frame(void)
 {
+	if (!S.garden)
+		layoutio_frame();
 	if (S.garden ? gardenio_on() : layoutio_on()) {
 		S.seen = true;
 		return LAYOUT_STAY;
@@ -427,13 +465,26 @@ int layout_pointer(int id, int phase, float x, float y)
 			return LAYOUT_STAY;
 		S.held = id;
 		S.press = *s;
+		S.drag_y = y;
+		S.dragged = false;
 		if (s->kind == K_KEY)
 			layoutio_hold(s->i, 1);
 		return LAYOUT_STAY;
 	}
+	if (id == S.held && phase == MOD_MOVE && S.garden &&
+	    S.press.kind == K_ITEM) {
+		int rows = (int)((y - S.drag_y) / P(ROW_H));
+
+		if (rows) {
+			gardenio_scroll(-rows);
+			S.drag_y += (float)rows * P(ROW_H);
+			S.dragged = true;
+		}
+	}
 	if (id != S.held || phase == MOD_MOVE)
 		return LAYOUT_STAY;
 	Spot p = S.press;
+	bool dragged = S.dragged;
 	const Spot *over = spot_at(x, y);
 
 	let_go();
@@ -443,11 +494,13 @@ int layout_pointer(int id, int phase, float x, float y)
 	if (phase != MOD_CANCEL && p.kind == K_BACK && over &&
 	    over->kind == K_BACK)
 		return LAYOUT_BACK;
-	if (phase == MOD_CANCEL || !over || over->kind != p.kind ||
+	if (phase == MOD_CANCEL || dragged || !over || over->kind != p.kind ||
 	    over->i != p.i)
 		return LAYOUT_STAY;
 	if (S.garden) {
-		if (p.kind == K_CANCEL)
+		if (p.kind == K_ANSWER)
+			gardenio_answer(p.i);
+		else if (p.kind == K_CANCEL)
 			gardenio_cancel();
 		else if (p.kind == K_SAFE)
 			gardenio_pick_safe(p.i);

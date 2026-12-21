@@ -68,11 +68,15 @@ int mods_blocks(int block);
 
 /*
  * The mods, one file each: actions.cpp, chatlog.cpp, party.cpp,
- * target.cpp, trusts.cpp, equipment.cpp, yesno.cpp (the game's prompts),
- * chococard.cpp (chocobo race panels), hub.cpp (the main menu).
+ * target.cpp, trusts.cpp, equipment.cpp, blucard.cpp (Blue Mage set
+ * spells), pupcard.cpp (automaton parts), yesno.cpp (the game's prompts),
+ * rows.cpp (the game's small row menus), listcard.cpp (the game's
+ * lists with no menu, the log out countdown), chococard.cpp (chocobo race
+ * panels), hub.cpp (the main menu).
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
-	MOD_TRUSTS, MOD_EQUIP, MOD_YESNO, MOD_RACES, MOD_HUB;
+	MOD_TRUSTS, MOD_EQUIP, MOD_BLU, MOD_PUP, MOD_YESNO, MOD_ROWS, MOD_LISTS,
+	MOD_RACES, MOD_HUB;
 
 /* Host side: modern.c, gui.cpp, touch.c, svc/keys.c. */
 void mods_init(void);
@@ -417,6 +421,8 @@ int mods_trade_cancel(void);
 void mods_trade_hide(int on);
 /* Hides a shop's windows while a mod draws the shop. */
 void mods_shop_hide(int on);
+/* Hides the merit, job point and check windows while a mod draws them. */
+void mods_char_hide(int on);
 /* Hides the auction house's windows while a mod draws them. */
 void mods_auction_hide(int on);
 

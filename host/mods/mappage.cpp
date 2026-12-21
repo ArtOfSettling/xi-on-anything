@@ -389,6 +389,11 @@ bool step_back(void)
 
 } // namespace
 
+bool map_shown(void)
+{
+	return mio_ready() && mio_shown();
+}
+
 bool map_ready(void)
 {
 	int own;

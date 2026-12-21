@@ -510,6 +510,7 @@ static const char *const KEEP[] = {
 	"menu    prtyjoin", /* a party invite */
 	"menu    trade   ",
 	"menu    handover", /* a trade to an NPC */
+	"menu    query   ", /* an event's choice of options */
 };
 
 static int is_open(uint32_t w)

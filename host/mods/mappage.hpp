@@ -18,6 +18,8 @@ enum MapTap {
 
 /* The build has the map. */
 bool map_ready(void);
+/* The game's map is up, opened here or by the game. */
+bool map_shown(void);
 /* Opens the game's map of the area you are in. */
 void map_open(void);
 /* Closes the map as Escape on its menu does. */

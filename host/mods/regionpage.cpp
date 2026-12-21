@@ -159,6 +159,9 @@ bool region_ready(void)
 
 void region_open(void)
 {
+	/* the game opened the map itself: keep the one it shows */
+	if (mods_region_row() >= 0)
+		S.row = mods_region_row();
 	S.held = -1;
 	S.dragging = false;
 	show(S.row);

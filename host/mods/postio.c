@@ -27,6 +27,7 @@
 #include "gwin.h"
 #include "mods.h"
 #include "postio.h"
+#include "sendio.h"
 #include "../svc/gameui.h"
 #include "../svc/game.h"
 #include "../svc/xi.h"
@@ -99,7 +100,7 @@ static struct {
 	int fake, fake_mog;
 	enum step step;
 	int slot, then, wait;
-	struct postio_slot sample[POSTIO_SLOTS];
+	struct postio_slot sample[POSTIO_SLOTS], sent[POSTIO_SLOTS];
 } g;
 
 static int env_on(const char *name)
@@ -130,6 +131,16 @@ static void fake_fill(void)
 		s->item = S[i].item;
 		s->count = S[i].count;
 		snprintf(s->from, sizeof(s->from), "%s", S[i].from);
+	}
+	/* the send box: what was sent and waits to be taken */
+	memset(g.sent, 0, sizeof(g.sent));
+	for (size_t i = 2; i < sizeof(S) / sizeof(*S); ++i) {
+		struct postio_slot *s = &g.sent[i - 2];
+
+		s->used = s->can = 1;
+		s->item = S[i].item;
+		s->count = S[i].count;
+		snprintf(s->from, sizeof(s->from), "%s", "Testname");
 	}
 }
 
@@ -184,7 +195,8 @@ static int in_house(void)
 
 int postio_idle(void)
 {
-	return g.step == IDLE && !postio_game_window() && in_house();
+	return g.step == IDLE && !sendio_on() && !postio_game_window() &&
+	       in_house();
 }
 
 #if defined(POST)
@@ -387,6 +399,15 @@ void postio_frame(void)
 #endif
 }
 
+int postio_gate(void)
+{
+#if defined(POST)
+	return open_gate();
+#else
+	return 0;
+#endif
+}
+
 int postio_open(void)
 {
 	if (!postio_ready() || !postio_idle())
@@ -445,8 +466,8 @@ int postio_read(int box, struct postio_slot out[POSTIO_SLOTS])
 	if (!postio_ready())
 		return 0;
 	if (postio_fake()) {
-		if (box == POSTIO_RECV)
-			memcpy(out, g.sample, sizeof(g.sample));
+		memcpy(out, box == POSTIO_RECV ? g.sample : g.sent,
+		       sizeof(g.sample));
 		return 1;
 	}
 #if defined(POST)

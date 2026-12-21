@@ -29,6 +29,7 @@
 
 #include "../svc/chat.h"
 #include "../svc/game.h"
+#include "journalio.h"
 #include "menulist.hpp"
 #include "mods.h"
 #include "../svc/packets.h"
@@ -212,6 +213,8 @@ struct Now {
 	struct mod_monstrosity mon;
 	int merits, merits_max, limit, limit_mode;
 	JobPoints jp[JOBS + 1];
+	bool unity; /* accolades are in */
+	uint32_t accolades;
 };
 
 struct Currencies {
@@ -238,6 +241,7 @@ struct St {
 	char crumb[96];
 	/* the client's words, read once: EXP and the profile's Title */
 	char exp_word[16], title_word[32], prestige_word[32];
+	char accolades_word[32];
 } S;
 
 int lang(void)
@@ -365,6 +369,10 @@ void read_words(void)
 		if (k && S.title_word[k - 1] == ':')
 			S.title_word[k - 1] = 0;
 	}
+	/* 0xc's 121, "Unity Accolades" */
+	if (!S.accolades_word[0] &&
+	    mods_game_string(0xc, 121, raw, (int)sizeof(raw)))
+		game_text(raw, S.accolades_word, sizeof(S.accolades_word));
 }
 
 void read_now(void)
@@ -409,6 +417,7 @@ void read_now(void)
 	for (int i = 0; i < 16; ++i)
 		n.craft[i] = xi_game_rd16(p + PL_CRAFT + 2 * i);
 	read_profile(&n, p);
+	n.unity = jio_accolades(&n.accolades) != 0;
 	bits = xi_game_rd16(p + PL_MERITS);
 	n.merits = bits & 0x7f;
 	n.limit_mode = bits >> 15 & 1;
@@ -828,6 +837,14 @@ void page(ImDrawList *dl, Flow *f, const char *const *names, int nn)
 		static const char *const ROWS[] = { "Unity Info",
 						    "Ranking Info",
 						    "Unity Lists" };
+		char v[32];
+
+		/* ut_point's figure, its most a constant of the game's */
+		if (S.now.unity && S.accolades_word[0]) {
+			snprintf(v, sizeof(v), "%u/99999", S.now.accolades);
+			line(dl, f, S.accolades_word, v, WHITE, -1);
+			f->y += P(PAD);
+		}
 
 		page_game(dl, f, ROWS, (int)SDL_arraysize(ROWS));
 		break;

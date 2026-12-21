@@ -111,6 +111,20 @@ void gamewin_menu_cancel(uint32_t at)
 	menu_input(at, EV_CANCEL, 0);
 }
 
+void gamewin_menu_close(const char *name)
+{
+#if defined(FFXI_MODS_MENU_CLOSE) && defined(FFXI_MODS_MENU_MGR)
+	uint32_t n = gheap_strdup(name);
+
+	if (!n)
+		return;
+	guest_thiscall(FFXI_MODS_MENU_CLOSE, FFXI_MODS_MENU_MGR, 1, &n);
+	gheap_free(n);
+#else
+	(void)name;
+#endif
+}
+
 int gamewin_safes(int *safe2)
 {
 #if defined(SAFES)
@@ -270,6 +284,17 @@ void gamewin_count_pick(int n)
 	guest_thiscall(FFXI_MODS_COUNT_WIN_INPUT, p, 2, args);
 #else
 	(void)n;
+#endif
+}
+
+uint32_t gamewin_count_owner(void)
+{
+#if defined(COUNTS)
+	uint32_t p = count_win();
+
+	return p ? rd32(p + COUNT_CALLBACK) : 0;
+#else
+	return 0;
 #endif
 }
 

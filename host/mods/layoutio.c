@@ -15,6 +15,14 @@
  * in the low byte, flags in the high one. 0x80 is a key with no Shift,
  * Ctrl or Alt, and the low 4 bits ask for those.
  *
+ * The touch keys answer that query (key_action, 0x10124ff0) themselves,
+ * so the game runs its own moves, checks and sounds with no keyboard key
+ * held. Its modes: 0 pressed with repeat, 1 pressed this frame, 2 and 3
+ * the same, 4 held, 5 let go. The query first refuses while the chat
+ * line is open (unless mode 4), and for an action whose group
+ * (0x1036df98) is off in 0x1036f3d8; the answers here make the same
+ * checks. XI_MODS_GAME_LAYOUT=1 holds the bound keyboard key instead.
+ *
  * OK on an empty spot opens "rmlo1"; its Place row (0x101f5e20) opens the
  * safe picker with the callback 0x101f60d0, which opens that safe's
  * furniture list: the item list with the Layout source [0x10664948].
@@ -26,6 +34,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <SDL3/SDL.h>
+
+#include "blocks.h"
 #include "build.h"
 #include "gamewin.h"
 #include "gthread.h"
@@ -36,6 +47,12 @@
 
 #if defined(FFXI_MODS_LAYOUT_OBJ) && defined(FFXI_MODS_KEY_ACTIONS)
 #define LAYOUT 1
+#endif
+#if defined(LAYOUT) && defined(FFXI_WRAP_KEY_ACTION) &&                        \
+	defined(FFXI_MODS_CHAT_INPUT) && defined(FFXI_MODS_KEY_GROUPS) &&      \
+	defined(FFXI_MODS_KEY_GROUP_ON) && defined(FFXI_MODS_KEY_BLOCK_OBJ) && \
+	defined(FFXI_MODS_KEY_BLOCK_TEST)
+#define TOUCH 1
 #endif
 #if defined(FFXI_MODS_LAYOUT_RMLO1) && defined(FFXI_MODS_LAYOUT_RMLO2) && \
 	defined(FFXI_MODS_LAYOUT_RMLO4)
@@ -51,6 +68,20 @@ enum {
 	ROW_LAYOUT = 5, /* the "myroom" row */
 	ACT_LEAVE = 0xf,
 	ACT_PUT_BACK = 0x90,
+	SET_LAYOUT = 0x42,
+	/* the query's modes */
+	Q_REPEAT = 0,
+	Q_PRESSED = 1,
+	Q_TAKE_REPEAT = 2,
+	Q_TAKE_PRESSED = 3,
+	Q_HELD = 4,
+	/* groups the query checks one more way */
+	GROUP_BLOCKABLE = 0x41,
+	/* ms: a tap the game has not asked about by then is dropped */
+	TAP_KEEP = 250,
+	/* ms: our own key repeat for a held arrow */
+	REPEAT_AFTER = 400,
+	REPEAT_EVERY = 110,
 };
 
 enum { FAKE_NONE, FAKE_SPOT, FAKE_SAFES, FAKE_ITEMS };
@@ -70,9 +101,19 @@ static const char *const NAMES[LAYOUTIO_KEYS] = {
 	"up", "down", "left", "right", "rotate", "ok", "cancel", "view",
 };
 
+/* A touch key, as the game's key query sees it. */
+struct touch {
+	int act; /* the action it answers, fixed while down */
+	int held;
+	int pressed, first; /* not yet answered for modes 1 and 0 */
+	uint64_t down_ms, next_ms;
+};
+
 static struct {
 	int fake, fake_on, fake_stage;
+	int keys_read, game_keys; /* XI_MODS_GAME_LAYOUT */
 	uint8_t held[LAYOUTIO_KEYS]; /* the DIK code held, 0 for none */
+	struct touch t[LAYOUTIO_KEYS];
 } g;
 
 int layoutio_fake(void)
@@ -86,6 +127,23 @@ int layoutio_fake(void)
 		g.fake = v && v[0] && strcmp(v, "0") != 0;
 	}
 	return g.fake;
+}
+
+/* The touch keys answer the game's key query, else hold keyboard keys. */
+static int touch(void)
+{
+#if defined(TOUCH)
+	const char *v;
+
+	if (!g.keys_read) {
+		g.keys_read = 1;
+		v = getenv("XI_MODS_GAME_LAYOUT");
+		g.game_keys = v && v[0] && strcmp(v, "0") != 0;
+	}
+	return !g.game_keys;
+#else
+	return 0;
+#endif
 }
 
 int layoutio_ready(void)
@@ -166,8 +224,93 @@ int layoutio_bound(int key)
 {
 	if (key < 0 || key >= LAYOUTIO_KEYS)
 		return 0;
-	return layoutio_fake() || dik_of(action(key)) != 0;
+	return layoutio_fake() || touch() || dik_of(action(key)) != 0;
 }
+
+static void touch_hold(int key, int down)
+{
+	struct touch *t = &g.t[key];
+	uint64_t now = SDL_GetTicks();
+
+	if (!down) {
+		t->held = 0;
+		return;
+	}
+	if (t->held)
+		return;
+	*t = (struct touch){ action(key), 1, 1, 1, now, now + REPEAT_AFTER };
+	fprintf(stderr, "[layout] touch %s (action %#x)\n", NAMES[key], t->act);
+}
+
+#if defined(TOUCH)
+/* The game's own refusals before it looks at the keys. */
+static int query_open(int act, int mode)
+{
+	uint16_t group;
+	uint32_t o;
+
+	if (rd8(FFXI_MODS_CHAT_INPUT) == 1 && mode != Q_HELD)
+		return 0;
+	group = rd16(FFXI_MODS_KEY_GROUPS + (uint32_t)act * 2);
+	if (!(group & rd32(FFXI_MODS_KEY_GROUP_ON)))
+		return 0;
+	o = rd32(FFXI_MODS_KEY_BLOCK_OBJ);
+	if (group & GROUP_BLOCKABLE && o &&
+	    guest_thiscall(FFXI_MODS_KEY_BLOCK_TEST, o, 0, NULL) & 0xff)
+		return 0;
+	return 1;
+}
+
+/* 1 when a touch key answers the query for act in this mode. */
+static int touch_answer(int act, int mode)
+{
+	uint64_t now = SDL_GetTicks();
+
+	for (int k = 0; k < LAYOUTIO_KEYS; ++k) {
+		struct touch *t = &g.t[k];
+		int fresh = now - t->down_ms < TAP_KEEP;
+
+		if (t->act != act || !(t->held || t->pressed || t->first))
+			continue;
+		if (mode == Q_HELD && t->held)
+			return 1;
+		if ((mode == Q_PRESSED || mode == Q_TAKE_PRESSED) &&
+		    t->pressed) {
+			t->pressed = 0;
+			return fresh;
+		}
+		if (mode == Q_REPEAT || mode == Q_TAKE_REPEAT) {
+			if (t->first) {
+				t->first = 0;
+				if (fresh)
+					return 1;
+			}
+			if (t->held && now >= t->next_ms) {
+				t->next_ms = now + REPEAT_EVERY;
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+#endif
+
+#if defined(FFXI_WRAP_KEY_ACTION)
+void layoutio_key_action(Guest *gu)
+{
+#if defined(TOUCH)
+	int set = (int)rt_arg(gu, 0), act = (int)rt_arg(gu, 1),
+	    mode = (int)rt_arg(gu, 2);
+
+	if (set == SET_LAYOUT && touch() && layoutio_on() &&
+	    query_open(act, mode) && touch_answer(act, mode)) {
+		rt_return(gu, 1, 0);
+		return;
+	}
+#endif
+	RT_NEXT(key_action, layoutio_key_action, gu);
+}
+#endif
 
 void layoutio_hold(int key, int down)
 {
@@ -176,6 +319,7 @@ void layoutio_hold(int key, int down)
 	if (key < 0 || key >= LAYOUTIO_KEYS)
 		return;
 	if (layoutio_fake()) {
+		touch_hold(key, down);
 		if (down)
 			fprintf(stderr, "[layout] fake %s (action %#x)\n",
 				NAMES[key], action(key));
@@ -187,6 +331,10 @@ void layoutio_hold(int key, int down)
 		}
 		if (down && key == LAYOUTIO_OK && !g.fake_stage)
 			g.fake_stage = FAKE_SPOT;
+		return;
+	}
+	if (touch()) {
+		touch_hold(key, down);
 		return;
 	}
 	if (!down) {
@@ -202,10 +350,29 @@ void layoutio_hold(int key, int down)
 	input_inject_key(dik, 1);
 }
 
+void layoutio_frame(void)
+{
+	uint64_t now = SDL_GetTicks();
+
+	if (!layoutio_fake())
+		return;
+	/* the repeats the game would ask for, on the same clock */
+	for (int k = 0; k < LAYOUTIO_KEYS; ++k) {
+		struct touch *t = &g.t[k];
+
+		if (!t->held || now < t->next_ms)
+			continue;
+		t->next_ms = now + REPEAT_EVERY;
+		fprintf(stderr, "[layout] fake repeat %s (action %#x)\n",
+			NAMES[k], t->act);
+	}
+}
+
 void layoutio_release(void)
 {
 	for (int k = 0; k < LAYOUTIO_KEYS; ++k)
 		layoutio_hold(k, 0);
+	memset(g.t, 0, sizeof(g.t));
 }
 
 int layoutio_safes(int *safe2)

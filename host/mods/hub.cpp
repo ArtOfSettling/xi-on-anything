@@ -58,8 +58,10 @@
 
 #include "actlist.hpp"
 #include "aucbid.h"
+#include "winlog.h"
 #include "auctionpage.hpp"
 #include "bazaarpage.hpp"
+#include "charpage.hpp"
 #include "emotepage.hpp"
 #include "items.hpp"
 #include "journal.hpp"
@@ -79,6 +81,7 @@
 #include "mods.h"
 #include "partypage.hpp"
 #include "postpage.hpp"
+#include "sendio.h"
 #include "remodelpage.hpp"
 #include "regionpage.hpp"
 #include "../svc/res.h"
@@ -360,6 +363,7 @@ enum {
 	LEVEL_REMODEL, /* Mog House > Remodel, remodelpage.cpp */
 	LEVEL_LAYOUT, /* Mog House > Layout or Gardening, layoutpage.cpp */
 	LEVEL_SHOP, /* an NPC or guild shop, shoppage.cpp */
+	LEVEL_CHAR, /* merits, job points, a checked player: charpage.cpp */
 	LEVEL_AUCTION, /* the auction house, auctionpage.cpp */
 };
 
@@ -423,6 +427,8 @@ struct St {
 	int nspots = 0;
 	float pt = 1;
 	MenuList menu;
+	/* frames the game's own map waits before it opens the screen again */
+	int region_hold = 0;
 } S;
 
 /* The social.cpp screen shown, or -1. */
@@ -673,18 +679,23 @@ void leave_screen(void)
 		trade_close();
 	} else if (S.level == LEVEL_SHOP) {
 		shoppage_close();
+	} else if (S.level == LEVEL_CHAR) {
+		charpage_close();
 	} else if (S.level == LEVEL_AUCTION) {
 		auctionpage_close();
 	} else if (S.level == LEVEL_LS) {
 		ls_close();
 	} else if (S.level == LEVEL_REGION) {
 		region_close();
+		/* the map takes a few frames to close */
+		S.region_hold = 60;
 	} else if (S.level == LEVEL_JOURNAL) {
 		journal_close();
 	} else if (S.level == LEVEL_SYNTH) {
 		synth_close();
 	} else if (S.level == LEVEL_MAP) {
 		map_close();
+		S.region_hold = 60;
 	} else if (S.level == LEVEL_BAZAAR) {
 		bazaar_close();
 	} else if (S.level == LEVEL_MACRO) {
@@ -843,6 +854,32 @@ void open_region(void)
 	S.level = LEVEL_REGION;
 	S.parent = -1;
 	region_open();
+}
+
+/* The map the game opened itself, under Region Info's screen. */
+void open_region_screen(void)
+{
+	open_sheet();
+	leave_screen();
+	S.level = LEVEL_REGION;
+	S.parent = -1;
+	region_open();
+}
+
+/* XI_MODS_GAME_REGION=1 leaves a map the game opened as it is. */
+bool game_region(void)
+{
+	const char *v = getenv("XI_MODS_GAME_REGION");
+
+	return v && v[0] && strcmp(v, "0") != 0;
+}
+
+/* XI_MODS_GAME_MAP=1 leaves an area map the game opened as it is. */
+bool game_map(void)
+{
+	const char *v = getenv("XI_MODS_GAME_MAP");
+
+	return v && v[0] && strcmp(v, "0") != 0;
 }
 
 /* The journal page a tile opens, or -1. */
@@ -1066,6 +1103,17 @@ void open_shop(void)
 	S.level = LEVEL_SHOP;
 	S.parent = -1;
 	shoppage_open();
+}
+
+/* Merits, job points or a checked player, in place of the game's windows */
+void open_char(void)
+{
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_CHAR;
+	S.parent = -1;
+	charpage_open();
 }
 
 /* The auction house, in place of the game's auction windows */
@@ -1461,6 +1509,8 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		trade_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_SHOP)
 		shoppage_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_CHAR)
+		charpage_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_AUCTION)
 		auctionpage_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_LS)
@@ -1986,6 +2036,8 @@ void pointer(int id, int phase, float x, float y)
 			trade_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_SHOP)
 			shoppage_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_CHAR)
+			charpage_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_AUCTION)
 			auctionpage_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_LS)
@@ -2235,6 +2287,16 @@ void pointer(int id, int phase, float x, float y)
 			close_sheet();
 		return;
 	}
+	if (S.list && S.level == LEVEL_CHAR) {
+		t = charpage_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == CHARPAGE_CLOSE)
+			close_sheet();
+		return;
+	}
 	if (S.list && S.level == LEVEL_AUCTION) {
 		t = auctionpage_pointer(id, phase, x, y);
 		if (phase == MOD_MOVE)
@@ -2298,10 +2360,12 @@ void on(int on)
 void frame(void)
 {
 	char name[17], line[32];
-	bool auction_up;
+	bool char_up, auction_up;
 
 	macro_watch();
+	sendio_frame();
 	aucbid_frame();
+	winlog_frame();
 	if (mods_take_open(MOD_BLOCK_MAIN_MENU)) {
 		/* the menu key again closes it, as it closes the game's menu */
 		if (S.open)
@@ -2357,6 +2421,7 @@ void frame(void)
 					return;
 				}
 			} else if (S.level == LEVEL_SHOP ||
+				   S.level == LEVEL_CHAR ||
 				   S.level == LEVEL_AUCTION) {
 				/* their frames read it from the keyboard ring */
 			} else if (social() < 0 || !social_escape()) {
@@ -2388,6 +2453,25 @@ void frame(void)
 		open_shop();
 	if (S.open && S.level == LEVEL_SHOP && !shoppage_active())
 		close_sheet();
+	/* the merit, job point and check windows open their screen too */
+	char_up = charpage_ready() && charpage_active();
+	if (S.level != LEVEL_TRADE && S.level != LEVEL_SHOP &&
+	    S.level != LEVEL_CHAR && char_up)
+		open_char();
+	if (S.open && S.level == LEVEL_CHAR && !char_up)
+		close_sheet();
+	/*
+	 * Region Info's map opened by a command or a macro: its screen
+	 * gives it the touch keys, a close among them.
+	 */
+	if (S.region_hold > 0)
+		--S.region_hold;
+	else if (!S.open && region_ready() && mods_region_row() >= 0 &&
+		 !game_region())
+		open_region_screen();
+	/* the area map /map or a macro opened: the map screen */
+	else if (!S.open && map_ready() && map_shown() && !game_map())
+		open_map();
 	/* and the auction house's */
 	auction_up = auctionpage_ready() && auctionpage_active();
 	if (S.level != LEVEL_TRADE && S.level != LEVEL_AUCTION && auction_up)
@@ -2395,7 +2479,8 @@ void frame(void)
 	if (S.open && S.level == LEVEL_AUCTION && !auction_up)
 		close_sheet();
 	if (S.open && S.level != LEVEL_TRADE && S.level != LEVEL_SHOP &&
-	    S.level != LEVEL_AUCTION && !mods_main_menu_ok())
+	    S.level != LEVEL_CHAR && S.level != LEVEL_AUCTION &&
+	    !mods_main_menu_ok())
 		close_sheet();
 	if (S.open)
 		refresh();
@@ -2428,6 +2513,9 @@ void frame(void)
 	if (S.open && S.level == LEVEL_TRADE)
 		trade_frame();
 	if (S.open && S.level == LEVEL_SHOP && shoppage_frame() == SHOP_CLOSE)
+		close_sheet();
+	if (S.open && S.level == LEVEL_CHAR &&
+	    charpage_frame() == CHARPAGE_CLOSE)
 		close_sheet();
 	if (S.open && S.level == LEVEL_AUCTION &&
 	    auctionpage_frame() == AUCTION_CLOSE)

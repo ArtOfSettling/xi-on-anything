@@ -542,6 +542,20 @@ int jio_totals(struct jio_totals *t)
 #endif
 }
 
+int jio_accolades(uint32_t *n)
+{
+#if defined(FFXI_MODS_UNITY_FLAGS) && defined(FFXI_MODS_UNITY_POINTS)
+	*n = 0;
+	if (!(rd8(FFXI_MODS_UNITY_FLAGS) & 1))
+		return 0;
+	*n = rd32(FFXI_MODS_UNITY_POINTS) >> 10 & 0x1ffff;
+	return 1;
+#else
+	*n = 0;
+	return 0;
+#endif
+}
+
 /* --- key items ----------------------------------------------------------- */
 
 /*

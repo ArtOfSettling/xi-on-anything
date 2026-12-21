@@ -1,12 +1,17 @@
 /*
- * The Delivery Box's send side, through the game's own send window
- * (sendio.c). Game thread.
+ * The Delivery Box's send side (sendio.c). Game thread.
  *
- * The game's window still opens and runs every server step. sendio reads
- * where it is and hands it the inputs its keys would: a slot, Send or
- * Cancel, the recipient's name, an item from its list, a count, or an
- * answer about a slot already sent. The name window can also enter the
+ * It takes the inputs the game's send window's keys would: a slot, Send
+ * or Cancel, the recipient's name, an item from its list, a count, or an
+ * answer about a slot already sent. The name step can also enter the
  * game's cancel delivery mode, where a sent slot asks to be called back.
+ *
+ * sendio runs the window's steps itself and calls the game's delivery
+ * packet functions, in the window's order, with its checks and
+ * messages. No game window opens. sendio_frame moves the steps along
+ * every frame, also after the screen closes, so leaving still takes the
+ * unsent items back. XI_MODS_GAME_SEND=1 opens the game's window instead
+ * and hands it the inputs.
  *
  * XI_MODS_FAKE_POST=1 walks the same steps with sample items, logs each
  * input and sends nothing.
@@ -55,6 +60,10 @@ struct sendio {
 };
 
 int sendio_ready(void);
+/* Every frame, screen or not. */
+void sendio_frame(void);
+/* Our own steps run: the receive side waits. */
+int sendio_on(void);
 /* Opens the game's send window, as its /sendpost does. */
 int sendio_open(void);
 void sendio_read(struct sendio *out);

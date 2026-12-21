@@ -48,6 +48,10 @@
  * place once the game's own checks pass. When they fail, the game's call
  * shows its message.
  *
+ *   key_action    bool __cdecl (int set, int action, int mode, int slot)
+ * Asks whether a key action is down. Layout's touch keys answer for set
+ * 0x42 (layoutio.c), so they need no keyboard binding.
+ *
  *   auc_bid_result void __cdecl (packet), auction packet 0x4c sub 0x0e
  *   auc_bid_send  bool __cdecl (int slot, int item, int price, int stack)
  * An Auction House bid and its answer. The answer shows at once, not
@@ -218,7 +222,8 @@ static void wrap_macro_update(Guest *g)
 /* entries of hide_test()'s list, then the ones hidden by other rules */
 enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8, WIN_INVITE = 9 };
 
-static int g_search_hide, g_trade_hide, g_ls_hide, g_shop_hide, g_auction_hide;
+static int g_search_hide, g_trade_hide, g_ls_hide, g_shop_hide, g_char_hide,
+	g_auction_hide;
 
 /* The windows a block hides, by name; -1 when none. */
 static int hidden_window(const char *name)
@@ -277,6 +282,14 @@ static int hidden_window(const char *name)
 	     !strcmp(name, "armsort") || !strcmp(name, "money") ||
 	     !strcmp(name, "inventor") || !strcmp(name, "titlewin") ||
 	     !strcmp(name, "helpwind")))
+		return WIN_RESULTS;
+	/* merit points, job points and a checked player (charwin.c) */
+	if (g_char_hide &&
+	    (!strncmp(name, "merit", 5) || !strcmp(name, "levmerit") ||
+	     !strcmp(name, "levmeri2") || !strcmp(name, "jbpcat") ||
+	     !strcmp(name, "inspect") || !strcmp(name, "iteminfo") ||
+	     !strcmp(name, "titlewin") || !strcmp(name, "helpwind")) &&
+	    strcmp(name, "merityn"))
 		return WIN_RESULTS;
 #if defined(INVITE)
 	/* the party mod asks in its own card; this window still takes keys */
@@ -842,6 +855,9 @@ void mods_hooks_init(void)
 #endif
 #if defined(FFXI_WRAP_CHAT_ADD)
 	RT_WRAP(chat_add, RT_ORDER_LATE, wrap_chat_add);
+#endif
+#if defined(FFXI_WRAP_KEY_ACTION)
+	RT_WRAP(key_action, RT_ORDER_NORMAL, layoutio_key_action);
 #endif
 #if defined(FFXI_WRAP_AUC_BID_RESULT) && defined(FFXI_WRAP_AUC_BID_SEND) && \
 	defined(FFXI_MODS_AUC_BID_SHOW) && defined(FFXI_MODS_AUC_BID_HELD)
@@ -2666,6 +2682,11 @@ void mods_trade_hide(int on)
 void mods_shop_hide(int on)
 {
 	g_shop_hide = on;
+}
+
+void mods_char_hide(int on)
+{
+	g_char_hide = on;
 }
 
 void mods_auction_hide(int on)

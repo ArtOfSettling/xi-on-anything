@@ -39,6 +39,11 @@ void yn_answer(const struct yn *y, int row);
 /* Cancels it, as the game's cancel key does. */
 void yn_cancel(const struct yn *y);
 /*
+ * For the other mods' fakes: shows one yes/no with the game's text cat/id
+ * in place of the game's own window, and calls done with the answer.
+ */
+void yn_fake_ask(int cat, int id, void (*done)(int yes));
+/*
  * 1 once for each Escape press since the last call, read from the
  * keyboard as the game reads it, so keys sent below SDL count too.
  */

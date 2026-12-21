@@ -3,8 +3,9 @@
  * (layoutio.c). Game thread.
  *
  * Layout reads its moves from the game's key actions, not from its
- * windows, so a touch key here holds down the keyboard key bound to the
- * action, as the player's own bindings say.
+ * windows. A touch key answers the game's query for its action, so the
+ * game moves, turns and places as for a key, with no binding needed.
+ * XI_MODS_GAME_LAYOUT=1 holds the bound keyboard key instead.
  *
  * XI_MODS_FAKE_LAYOUT=1 logs each key instead and acts as if Layout were
  * on, as a placed piece changes the room on the server. Its OK key shows
@@ -39,12 +40,14 @@ int layoutio_start(void);
 int layoutio_on(void);
 /* A piece is picked up and moves, not the cursor. */
 int layoutio_placing(void);
-/* The key has a binding the game will take. */
+/* The game will take the key: always, unless it needs a binding. */
 int layoutio_bound(int key);
-/* Holds or lets go of the key bound to key's action. */
+/* Holds or lets go of key's action. */
 void layoutio_hold(int key, int down);
 /* Lets go of every key held. */
 void layoutio_release(void);
+/* Runs the fake's key repeat. Call once a frame. */
+void layoutio_frame(void);
 
 /* Rows of the game's furniture picker, as its own row ids. */
 enum layoutio_safe {

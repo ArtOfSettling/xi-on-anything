@@ -63,6 +63,11 @@ struct jio_totals {
 };
 int jio_totals(struct jio_totals *t);
 /*
+ * Unity accolades, as ut_point draws them (0x1014da00). 0 until the
+ * server has sent the data.
+ */
+int jio_accolades(uint32_t *n);
+/*
  * Key items, in the game's list order. Entries named "-..." end a
  * category and name it (jio_ki_entry returns 1 for them). The entries
  * before the first are the first category.
