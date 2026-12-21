@@ -69,10 +69,10 @@ int mods_blocks(int block);
 /*
  * The mods, one file each: actions.cpp, chatlog.cpp, party.cpp,
  * target.cpp, trusts.cpp, equipment.cpp, yesno.cpp (the game's prompts),
- * hub.cpp (the main menu).
+ * chococard.cpp (chocobo race panels), hub.cpp (the main menu).
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
-	MOD_TRUSTS, MOD_EQUIP, MOD_YESNO, MOD_HUB;
+	MOD_TRUSTS, MOD_EQUIP, MOD_YESNO, MOD_RACES, MOD_HUB;
 
 /* Host side: modern.c, gui.cpp, touch.c, svc/keys.c. */
 void mods_init(void);
@@ -417,6 +417,8 @@ int mods_trade_cancel(void);
 void mods_trade_hide(int on);
 /* Hides a shop's windows while a mod draws the shop. */
 void mods_shop_hide(int on);
+/* Hides the auction house's windows while a mod draws them. */
+void mods_auction_hide(int on);
 
 /*
  * Linkshells, as the game's Linkshell menu reads and runs them (2026-12-03

@@ -3165,7 +3165,15 @@
         "mods_shop_sell": "0x106656d4",
         "mods_guild_main": "0x10664864",
         "mods_guild_buy": "0x10664868",
-        "mods_guild_sell": "0x1066486c"
+        "mods_guild_sell": "0x1066486c",
+        "mods_auc_wins": "0x106645b8",
+        "mods_auc_sell_source": "0x106645f8",
+        "mods_auc_fetch": "0x10386acc",
+        "mods_auc_root": "0x104e0f48",
+        "mods_choco_board": "0x106655f4",
+        "mods_choco_board_close": "0x1020abe0",
+        "mods_choco_card": "0x106655f8",
+        "mods_choco_card_close": "0x1020afc0"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

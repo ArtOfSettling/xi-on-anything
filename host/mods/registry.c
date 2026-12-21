@@ -10,8 +10,8 @@
 
 /* The main menu is last: its sheet takes taps over every other mod's keys. */
 static const struct mod *const MODS[] = {
-	&MOD_ACTIONS, &MOD_CHAT,  &MOD_PARTY, &MOD_TARGET,
-	&MOD_TRUSTS,  &MOD_EQUIP, &MOD_YESNO, &MOD_HUB,
+	&MOD_ACTIONS, &MOD_CHAT,  &MOD_PARTY, &MOD_TARGET, &MOD_TRUSTS,
+	&MOD_EQUIP,   &MOD_YESNO, &MOD_RACES, &MOD_HUB,
 };
 enum {
 	NMODS = SDL_arraysize(MODS),

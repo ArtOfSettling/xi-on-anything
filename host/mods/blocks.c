@@ -213,7 +213,8 @@ static void wrap_macro_update(Guest *g)
 /* entries of hide_test()'s list, then the ones hidden by other rules */
 enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8, WIN_INVITE = 9 };
 
-static int g_search_hide, g_trade_hide, g_ls_hide, g_shop_hide;
+static int g_search_hide, g_trade_hide, g_ls_hide, g_shop_hide,
+	g_auction_hide;
 
 /* The windows a block hides, by name; -1 when none. */
 static int hidden_window(const char *name)
@@ -261,6 +262,16 @@ static int hidden_window(const char *name)
 	    (!strcmp(name, "shopmain") || !strcmp(name, "guildsho") ||
 	     !strcmp(name, "shop") || !strcmp(name, "money") ||
 	     !strcmp(name, "itemctrl") || !strcmp(name, "titlewin") ||
+	     !strcmp(name, "helpwind")))
+		return WIN_RESULTS;
+	/*
+	 * The auction house's windows, the gil window and the item list to
+	 * sell from, while the Auction screen draws them (auctionio.c).
+	 */
+	if (g_auction_hide &&
+	    (!strncmp(name, "auc", 3) || !strcmp(name, "wepsort") ||
+	     !strcmp(name, "armsort") || !strcmp(name, "money") ||
+	     !strcmp(name, "inventor") || !strcmp(name, "titlewin") ||
 	     !strcmp(name, "helpwind")))
 		return WIN_RESULTS;
 #if defined(INVITE)
@@ -2646,6 +2657,11 @@ void mods_trade_hide(int on)
 void mods_shop_hide(int on)
 {
 	g_shop_hide = on;
+}
+
+void mods_auction_hide(int on)
+{
+	g_auction_hide = on;
 }
 
 /* --- linkshells ---------------------------------------------------------- */

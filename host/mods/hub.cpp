@@ -57,6 +57,7 @@
 #include "imgui.h"
 
 #include "actlist.hpp"
+#include "auctionpage.hpp"
 #include "bazaarpage.hpp"
 #include "emotepage.hpp"
 #include "items.hpp"
@@ -358,6 +359,7 @@ enum {
 	LEVEL_REMODEL, /* Mog House > Remodel, remodelpage.cpp */
 	LEVEL_LAYOUT, /* Mog House > Layout or Gardening, layoutpage.cpp */
 	LEVEL_SHOP, /* an NPC or guild shop, shoppage.cpp */
+	LEVEL_AUCTION, /* the auction house, auctionpage.cpp */
 };
 
 /* points */
@@ -670,6 +672,8 @@ void leave_screen(void)
 		trade_close();
 	} else if (S.level == LEVEL_SHOP) {
 		shoppage_close();
+	} else if (S.level == LEVEL_AUCTION) {
+		auctionpage_close();
 	} else if (S.level == LEVEL_LS) {
 		ls_close();
 	} else if (S.level == LEVEL_REGION) {
@@ -1063,6 +1067,17 @@ void open_shop(void)
 	shoppage_open();
 }
 
+/* The auction house, in place of the game's auction windows */
+void open_auction(void)
+{
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_AUCTION;
+	S.parent = -1;
+	auctionpage_open();
+}
+
 /* A row our screen shows: not Trust, not Ranged Atk. (the game's rows). */
 bool act_row(int sub, int i)
 {
@@ -1445,6 +1460,8 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		trade_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_SHOP)
 		shoppage_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_AUCTION)
+		auctionpage_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_LS)
 		ls_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_JOURNAL)
@@ -1968,6 +1985,8 @@ void pointer(int id, int phase, float x, float y)
 			trade_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_SHOP)
 			shoppage_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_AUCTION)
+			auctionpage_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_LS)
 			ls_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_JOURNAL)
@@ -2215,6 +2234,16 @@ void pointer(int id, int phase, float x, float y)
 			close_sheet();
 		return;
 	}
+	if (S.list && S.level == LEVEL_AUCTION) {
+		t = auctionpage_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == AUCTION_CLOSE)
+			close_sheet();
+		return;
+	}
 	if (S.list && S.level == LEVEL_CONFIG) {
 		t = config_pointer(id, phase, x, y);
 		if (phase == MOD_MOVE)
@@ -2268,6 +2297,7 @@ void on(int on)
 void frame(void)
 {
 	char name[17], line[32];
+	bool auction_up;
 
 	macro_watch();
 	if (mods_take_open(MOD_BLOCK_MAIN_MENU)) {
@@ -2324,8 +2354,9 @@ void frame(void)
 					close_sheet();
 					return;
 				}
-			} else if (S.level == LEVEL_SHOP) {
-				/* its frame reads it from the keyboard ring */
+			} else if (S.level == LEVEL_SHOP ||
+				   S.level == LEVEL_AUCTION) {
+				/* their frames read it from the keyboard ring */
 			} else if (social() < 0 || !social_escape()) {
 				go_back();
 			}
@@ -2355,8 +2386,14 @@ void frame(void)
 		open_shop();
 	if (S.open && S.level == LEVEL_SHOP && !shoppage_active())
 		close_sheet();
+	/* and the auction house's */
+	auction_up = auctionpage_ready() && auctionpage_active();
+	if (S.level != LEVEL_TRADE && S.level != LEVEL_AUCTION && auction_up)
+		open_auction();
+	if (S.open && S.level == LEVEL_AUCTION && !auction_up)
+		close_sheet();
 	if (S.open && S.level != LEVEL_TRADE && S.level != LEVEL_SHOP &&
-	    !mods_main_menu_ok())
+	    S.level != LEVEL_AUCTION && !mods_main_menu_ok())
 		close_sheet();
 	if (S.open)
 		refresh();
@@ -2389,6 +2426,9 @@ void frame(void)
 	if (S.open && S.level == LEVEL_TRADE)
 		trade_frame();
 	if (S.open && S.level == LEVEL_SHOP && shoppage_frame() == SHOP_CLOSE)
+		close_sheet();
+	if (S.open && S.level == LEVEL_AUCTION &&
+	    auctionpage_frame() == AUCTION_CLOSE)
 		close_sheet();
 	if (S.open && S.level == LEVEL_LS) {
 		if (ls_ready())
