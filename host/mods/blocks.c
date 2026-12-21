@@ -213,7 +213,7 @@ static void wrap_macro_update(Guest *g)
 /* entries of hide_test()'s list, then the ones hidden by other rules */
 enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8, WIN_INVITE = 9 };
 
-static int g_search_hide, g_trade_hide, g_ls_hide;
+static int g_search_hide, g_trade_hide, g_ls_hide, g_shop_hide;
 
 /* The windows a block hides, by name; -1 when none. */
 static int hidden_window(const char *name)
@@ -252,6 +252,16 @@ static int hidden_window(const char *name)
 	/* the trade (0x10153370 opens all three) */
 	if (g_trade_hide && (!strcmp(name, "trade") || !strcmp(name, "gift") ||
 			     !strcmp(name, "money")))
+		return WIN_RESULTS;
+	/*
+	 * A shop's windows (0x102123b0 and 0x10211d60 open them), and the
+	 * count window the Shop screen draws in its place.
+	 */
+	if (g_shop_hide &&
+	    (!strcmp(name, "shopmain") || !strcmp(name, "guildsho") ||
+	     !strcmp(name, "shop") || !strcmp(name, "money") ||
+	     !strcmp(name, "itemctrl") || !strcmp(name, "titlewin") ||
+	     !strcmp(name, "helpwind")))
 		return WIN_RESULTS;
 #if defined(INVITE)
 	/* the party mod asks in its own card; this window still takes keys */
@@ -2631,6 +2641,11 @@ int mods_trade_cancel(void)
 void mods_trade_hide(int on)
 {
 	g_trade_hide = on;
+}
+
+void mods_shop_hide(int on)
+{
+	g_shop_hide = on;
 }
 
 /* --- linkshells ---------------------------------------------------------- */

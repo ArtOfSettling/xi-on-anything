@@ -3158,7 +3158,14 @@
         "mods_line_close": "0x101c7f60",
         "mods_line_target": "0x101c7f30",
         "mods_ask_vtable": "0x1033cd78",
-        "mods_sort_ask_vtable": "0x1033d148"
+        "mods_sort_ask_vtable": "0x1033d148",
+        "mods_shop_win": "0x106656c0",
+        "mods_shop_main": "0x106656c4",
+        "mods_shop_buy": "0x106656d0",
+        "mods_shop_sell": "0x106656d4",
+        "mods_guild_main": "0x10664864",
+        "mods_guild_buy": "0x10664868",
+        "mods_guild_sell": "0x1066486c"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",

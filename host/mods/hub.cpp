@@ -63,6 +63,7 @@
 #include "journal.hpp"
 #include "mappage.hpp"
 #include "settings.hpp"
+#include "shoppage.hpp"
 #include "../svc/game.h"
 #include "host.h"
 #include "menulist.hpp"
@@ -356,6 +357,7 @@ enum {
 	LEVEL_POST, /* Mog House > Delivery Box, postpage.cpp */
 	LEVEL_REMODEL, /* Mog House > Remodel, remodelpage.cpp */
 	LEVEL_LAYOUT, /* Mog House > Layout or Gardening, layoutpage.cpp */
+	LEVEL_SHOP, /* an NPC or guild shop, shoppage.cpp */
 };
 
 /* points */
@@ -666,6 +668,8 @@ void leave_screen(void)
 		party_close();
 	} else if (S.level == LEVEL_TRADE) {
 		trade_close();
+	} else if (S.level == LEVEL_SHOP) {
+		shoppage_close();
 	} else if (S.level == LEVEL_LS) {
 		ls_close();
 	} else if (S.level == LEVEL_REGION) {
@@ -1048,6 +1052,17 @@ void open_trade(void)
 	trade_open();
 }
 
+/* A shop drawn by shoppage.cpp, in place of the game's shop windows. */
+void open_shop(void)
+{
+	if (!S.open)
+		open_sheet();
+	leave_screen();
+	S.level = LEVEL_SHOP;
+	S.parent = -1;
+	shoppage_open();
+}
+
 /* A row our screen shows: not Trust, not Ranged Atk. (the game's rows). */
 bool act_row(int sub, int i)
 {
@@ -1428,6 +1443,8 @@ void draw_sheet(ImDrawList *dl, float w, float h)
 		party_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_TRADE)
 		trade_draw(dl, a, b, S.pt);
+	else if (S.level == LEVEL_SHOP)
+		shoppage_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_LS)
 		ls_draw(dl, a, b, S.pt);
 	else if (S.level == LEVEL_JOURNAL)
@@ -1949,6 +1966,8 @@ void pointer(int id, int phase, float x, float y)
 			party_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_TRADE)
 			trade_pointer(id, phase, x, y);
+		else if (S.list && S.level == LEVEL_SHOP)
+			shoppage_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_LS)
 			ls_pointer(id, phase, x, y);
 		else if (S.list && S.level == LEVEL_JOURNAL)
@@ -2186,6 +2205,16 @@ void pointer(int id, int phase, float x, float y)
 			close_sheet();
 		return;
 	}
+	if (S.list && S.level == LEVEL_SHOP) {
+		t = shoppage_pointer(id, phase, x, y);
+		if (phase == MOD_MOVE)
+			return;
+		S.held = -1;
+		S.list = false;
+		if (t == SHOP_CLOSE)
+			close_sheet();
+		return;
+	}
 	if (S.list && S.level == LEVEL_CONFIG) {
 		t = config_pointer(id, phase, x, y);
 		if (phase == MOD_MOVE)
@@ -2295,6 +2324,8 @@ void frame(void)
 					close_sheet();
 					return;
 				}
+			} else if (S.level == LEVEL_SHOP) {
+				/* its frame reads it from the keyboard ring */
 			} else if (social() < 0 || !social_escape()) {
 				go_back();
 			}
@@ -2318,7 +2349,14 @@ void frame(void)
 		open_trade();
 	if (S.open && S.level == LEVEL_TRADE && !trade_active())
 		close_sheet();
-	if (S.open && S.level != LEVEL_TRADE && !mods_main_menu_ok())
+	/* a shop opens its screen, as a trade does */
+	if (S.level != LEVEL_TRADE && S.level != LEVEL_SHOP &&
+	    shoppage_ready() && shoppage_active())
+		open_shop();
+	if (S.open && S.level == LEVEL_SHOP && !shoppage_active())
+		close_sheet();
+	if (S.open && S.level != LEVEL_TRADE && S.level != LEVEL_SHOP &&
+	    !mods_main_menu_ok())
 		close_sheet();
 	if (S.open)
 		refresh();
@@ -2350,6 +2388,8 @@ void frame(void)
 	}
 	if (S.open && S.level == LEVEL_TRADE)
 		trade_frame();
+	if (S.open && S.level == LEVEL_SHOP && shoppage_frame() == SHOP_CLOSE)
+		close_sheet();
 	if (S.open && S.level == LEVEL_LS) {
 		if (ls_ready())
 			ls_frame();

@@ -415,6 +415,8 @@ int mods_trade_ok(void);
 int mods_trade_cancel(void);
 /* Hides the game's trade windows while a mod draws the trade. */
 void mods_trade_hide(int on);
+/* Hides a shop's windows while a mod draws the shop. */
+void mods_shop_hide(int on);
 
 /*
  * Linkshells, as the game's Linkshell menu reads and runs them (2026-12-03

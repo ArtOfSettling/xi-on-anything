@@ -72,6 +72,7 @@ static const struct {
 	{ "menu    comyn   ", YN_ASK }, { "menu    confyn  ", YN_ASK },
 	{ "menu    merityn ", YN_ASK }, { "menu    sortyn  ", YN_ASK },
 	{ "menu    ok      ", YN_OK },	{ "menu    dead    ", YN_DEAD },
+	{ "menu    shopbuy ", YN_ASK }, { "menu    shopsell", YN_ASK },
 };
 
 static struct {
