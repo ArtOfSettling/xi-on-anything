@@ -68,10 +68,11 @@ int mods_blocks(int block);
 
 /*
  * The mods, one file each: actions.cpp, chatlog.cpp, party.cpp,
- * target.cpp, trusts.cpp, equipment.cpp, hub.cpp (the main menu).
+ * target.cpp, trusts.cpp, equipment.cpp, yesno.cpp (the game's prompts),
+ * hub.cpp (the main menu).
  */
 extern const struct mod MOD_ACTIONS, MOD_CHAT, MOD_PARTY, MOD_TARGET,
-	MOD_TRUSTS, MOD_EQUIP, MOD_HUB;
+	MOD_TRUSTS, MOD_EQUIP, MOD_YESNO, MOD_HUB;
 
 /* Host side: modern.c, gui.cpp, touch.c, svc/keys.c. */
 void mods_init(void);
@@ -535,6 +536,8 @@ int mods_escape(void);
  * nothing. Game thread.
  */
 void mods_modal(const struct mod *m, int up);
+/* 1 once after Escape came while m held the prompt. Game thread. */
+int mods_take_escape(const struct mod *m);
 /*
  * A page that shows the game's own screen, such as the region map. While
  * a mod holds it, the other mods do not draw and that mod takes every tap,

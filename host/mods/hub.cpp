@@ -2285,6 +2285,9 @@ void frame(void)
 			} else if (S.level == LEVEL_POST) {
 				if (!post_escape())
 					go_back();
+			} else if (S.level == LEVEL_HELP) {
+				if (!helpdesk_escape())
+					go_back();
 			} else if (S.level == LEVEL_TRADE) {
 				/* Escape on the game's window cancels the trade */
 				if (!trade_escape()) {
@@ -2371,6 +2374,9 @@ void frame(void)
 		job_frame();
 	if (S.open && S.level == LEVEL_POST)
 		post_frame();
+	if (S.open && S.level == LEVEL_HELP &&
+	    helpdesk_frame() == HELPDESK_BACK)
+		go_back();
 	if (S.open && S.level == LEVEL_REMODEL)
 		remodel_frame();
 	if (S.open && S.level == LEVEL_TIME)

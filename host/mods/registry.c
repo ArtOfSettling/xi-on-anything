@@ -9,9 +9,10 @@
 #include "../svc/life.h"
 
 /* The main menu is last: its sheet takes taps over every other mod's keys. */
-static const struct mod *const MODS[] = { &MOD_ACTIONS, &MOD_CHAT,   &MOD_PARTY,
-					  &MOD_TARGET,	&MOD_TRUSTS, &MOD_EQUIP,
-					  &MOD_HUB };
+static const struct mod *const MODS[] = {
+	&MOD_ACTIONS, &MOD_CHAT,  &MOD_PARTY, &MOD_TARGET,
+	&MOD_TRUSTS,  &MOD_EQUIP, &MOD_YESNO, &MOD_HUB,
+};
 enum {
 	NMODS = SDL_arraysize(MODS),
 	MAX_HITS = 64,
@@ -220,11 +221,15 @@ void mods_sheet_release(const struct mod *m)
 		mods_sheet_claim(NULL);
 }
 
+static SDL_AtomicInt g_modal_escape;
+
 int mods_escape(void)
 {
-	/* a prompt waits for its own keys: Escape does nothing under it */
-	if (SDL_GetAtomicInt(&g_modal))
+	/* a prompt waits for its own keys: Escape goes to it alone */
+	if (SDL_GetAtomicInt(&g_modal)) {
+		SDL_SetAtomicInt(&g_modal_escape, 1);
 		return 1;
+	}
 	if (!SDL_GetAtomicInt(&g_sheet_up))
 		return 0;
 	SDL_SetAtomicInt(&g_escape, 1);
@@ -306,6 +311,15 @@ static int index_of(const struct mod *m)
 		if (MODS[i] == m)
 			return i;
 	return -1;
+}
+
+int mods_take_escape(const struct mod *m)
+{
+	int i = index_of(m);
+
+	if (i < 0 || SDL_GetAtomicInt(&g_modal) != i + 1)
+		return 0;
+	return SDL_SetAtomicInt(&g_modal_escape, 0);
 }
 
 void mods_modal(const struct mod *m, int up)

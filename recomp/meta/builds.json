@@ -3151,7 +3151,14 @@
         "mods_count_win": "0x105793b8",
         "mods_count_win_input": "0x1013bbb0",
         "mods_gil_win": "0x10579404",
-        "mods_gil_win_input": "0x101420b0"
+        "mods_gil_win_input": "0x101420b0",
+        "mods_helpdesk": "0x106656e8",
+        "mods_helpdesk_input": "0x10217eb0",
+        "mods_helpdesk_line": "0x10663f58",
+        "mods_line_close": "0x101c7f60",
+        "mods_line_target": "0x101c7f30",
+        "mods_ask_vtable": "0x1033cd78",
+        "mods_sort_ask_vtable": "0x1033d148"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
