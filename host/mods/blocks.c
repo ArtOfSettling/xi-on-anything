@@ -213,8 +213,7 @@ static void wrap_macro_update(Guest *g)
 /* entries of hide_test()'s list, then the ones hidden by other rules */
 enum { WIN_PARTY = 4, WIN_TARGET = 7, WIN_RESULTS = 8, WIN_INVITE = 9 };
 
-static int g_search_hide, g_trade_hide, g_ls_hide, g_shop_hide,
-	g_auction_hide;
+static int g_search_hide, g_trade_hide, g_ls_hide, g_shop_hide, g_auction_hide;
 
 /* The windows a block hides, by name; -1 when none. */
 static int hidden_window(const char *name)
