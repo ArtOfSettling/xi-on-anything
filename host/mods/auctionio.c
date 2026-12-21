@@ -38,6 +38,7 @@
 #include <SDL3/SDL.h>
 
 #include "../../runtime/portable/winapi/input.h"
+#include "aucbid.h"
 #include "auctionio.h"
 #include "build.h"
 #include "gamewin.h"
@@ -301,7 +302,7 @@ static const unsigned int FAKE_BAG[] = { 4112, 4509, 17318, 13014 };
 static struct {
 	int read, on;
 	unsigned int up;
-	int mine, gil, gil_most;
+	int mine, gil, gil_most, bid;
 	uint64_t back;
 } fake;
 
@@ -337,6 +338,7 @@ static void fake_pick(int win, int row)
 		fake.up |= 1u << AUC_HISTORY;
 	} else if (win == AUC_ITEM && row == 2) {
 		fake.gil = 1;
+		fake.bid = 1;
 		fake.gil_most = FAKE_GIL;
 	} else {
 		fprintf(stderr, "[auction] fake: %s row %d\n", NAMES[win], row);
@@ -584,7 +586,13 @@ static void cancel(int win)
 static void gil_pick(int n)
 {
 	if (fake_on()) {
+		const struct fake_item *it = &FAKE_LIST[0];
+
 		fprintf(stderr, "[auction] fake gil %d\n", n);
+		if (picked >= 0 && picked < (int)ARRAY_SIZE(FAKE_LIST))
+			it = &FAKE_LIST[picked];
+		if (fake.bid && n > 0)
+			aucbid_fake_bid(it->id, it->stack, (unsigned int)n);
 		fake.gil = 0;
 		return;
 	}
@@ -816,6 +824,7 @@ void auc_sell_pick(int index)
 	fprintf(stderr, "[auction] sell list row %d\n", index);
 	if (fake_on()) {
 		fake.gil = 1;
+		fake.bid = 0;
 		fake.gil_most = SELL_MOST;
 		return;
 	}

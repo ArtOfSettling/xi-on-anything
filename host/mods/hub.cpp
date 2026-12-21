@@ -57,6 +57,7 @@
 #include "imgui.h"
 
 #include "actlist.hpp"
+#include "aucbid.h"
 #include "auctionpage.hpp"
 #include "bazaarpage.hpp"
 #include "emotepage.hpp"
@@ -2300,6 +2301,7 @@ void frame(void)
 	bool auction_up;
 
 	macro_watch();
+	aucbid_frame();
 	if (mods_take_open(MOD_BLOCK_MAIN_MENU)) {
 		/* the menu key again closes it, as it closes the game's menu */
 		if (S.open)

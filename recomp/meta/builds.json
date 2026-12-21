@@ -3173,7 +3173,9 @@
         "mods_choco_board": "0x106655f4",
         "mods_choco_board_close": "0x1020abe0",
         "mods_choco_card": "0x106655f8",
-        "mods_choco_card_close": "0x1020afc0"
+        "mods_choco_card_close": "0x1020afc0",
+        "mods_auc_bid_show": "0x101d9180",
+        "mods_auc_bid_held": "0x10664604"
       },
       "hooks": {
         "nameplate_scale": "0x100864c6",
@@ -3283,7 +3285,9 @@
         "magic_open": "0x1022c930",
         "tgt_icons_draw": "0x10229b50",
         "equip_open": "0x10134620",
-        "main_menu_open": "0x10160500"
+        "main_menu_open": "0x10160500",
+        "auc_bid_result": "0x101d90a0",
+        "auc_bid_send": "0x100dfcd0"
       },
       "modern": {
         "mgr": "0x106229f0",

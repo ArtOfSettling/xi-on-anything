@@ -29,5 +29,14 @@ extern const GuestFn rt_orig_equip_open;
 extern GuestFn rt_wrap_main_menu_open;
 extern const GuestFn rt_orig_main_menu_open;
 #endif
+#if defined(FFXI_WRAP_AUC_BID_RESULT) && defined(FFXI_WRAP_AUC_BID_SEND)
+extern GuestFn rt_wrap_auc_bid_result;
+extern const GuestFn rt_orig_auc_bid_result;
+extern GuestFn rt_wrap_auc_bid_send;
+extern const GuestFn rt_orig_auc_bid_send;
+/* Auction House bids answer without the game's hold (aucbid.c). */
+void aucbid_result(Guest *g);
+void aucbid_send(Guest *g);
+#endif
 
 #endif

@@ -48,6 +48,11 @@
  * place once the game's own checks pass. When they fail, the game's call
  * shows its message.
  *
+ *   auc_bid_result void __cdecl (packet), auction packet 0x4c sub 0x0e
+ *   auc_bid_send  bool __cdecl (int slot, int item, int price, int stack)
+ * An Auction House bid and its answer. The answer shows at once, not
+ * after the game's hold. A fake bid is never sent (aucbid.c).
+ *
  *   main_menu_open bool (void), plain ret; loads its own ecx
  * The main menu key: event 7 with no menu focused, from the menu manager
  * and the command menus. It refuses during a target pick, while typing,
@@ -837,6 +842,11 @@ void mods_hooks_init(void)
 #endif
 #if defined(FFXI_WRAP_CHAT_ADD)
 	RT_WRAP(chat_add, RT_ORDER_LATE, wrap_chat_add);
+#endif
+#if defined(FFXI_WRAP_AUC_BID_RESULT) && defined(FFXI_WRAP_AUC_BID_SEND) && \
+	defined(FFXI_MODS_AUC_BID_SHOW) && defined(FFXI_MODS_AUC_BID_HELD)
+	RT_WRAP(auc_bid_result, RT_ORDER_NORMAL, aucbid_result);
+	RT_WRAP(auc_bid_send, RT_ORDER_NORMAL, aucbid_send);
 #endif
 }
 
