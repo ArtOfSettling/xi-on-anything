@@ -64,6 +64,7 @@ import glob
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -463,10 +464,34 @@ def addons(make=True):
     return cflags, libs + (['-lc++'] if sys.platform == 'darwin' else ['-lstdc++', '-ldl'])
 
 
+INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
+
+
 def names_build(s):
-    """Whether a source of ours includes build.h (a game build's addresses): compiled per build."""
-    with open(os.path.join(ROOT, s), errors='replace') as f:
-        return '"build.h"' in f.read()
+    """Whether a source of ours includes build.h, itself or through a header.
+
+    build.h has a game build's addresses, so these are compiled per build.
+    generated/mods must be written first (build.mods.write).
+    """
+    folders = [os.path.join(ROOT, d) for d in
+               ('runtime', 'runtime/portable', 'generated', 'host/addons')]
+    todo, seen = [os.path.join(ROOT, s)], set()
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        with open(path, encoding='utf-8', errors='replace') as f:
+            names = INCLUDE.findall(f.read())
+        if 'build.h' in names:
+            return True
+        for name in names:
+            for d in [os.path.dirname(path)] + folders:
+                header = os.path.normpath(os.path.join(d, name))
+                if os.path.isfile(header):
+                    todo.append(header)
+                    break
+    return False
 
 
 def kit(out):
@@ -486,9 +511,8 @@ def kit(out):
     tls_cflags, tls_libs = tls()
     addon_cflags, addon_libs = addons()
     every = PORTABLE + HOST_SOURCES + ADDON_SOURCES + SAMPLER_SOURCES
-    device = [
-        s for s in every if not s.startswith('generated/') and names_build(s)
-    ]
+    build.mods.write()
+    device = [s for s in every if names_build(s)]
     objs = compile_stale(
         [s for s in every if s not in device], 'build/kit-obj',
         sdl_cflags + tls_cflags + addon_cflags + GFX_CFLAGS)
