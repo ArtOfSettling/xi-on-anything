@@ -360,7 +360,7 @@ def game_kit(t, objs, game, device, device_objs, base, ours, archives, link_flag
                 i += 2 if f == '-I' else 1
                 full = os.path.realpath(os.path.join(ROOT, d))
                 if full == generated:
-                    out += ['-I@KIT@/gen', '-I@KIT@/tree/generated']
+                    out += ['-I@KIT@/tree/generated', '-I@KIT@/gen']
                 elif full.startswith(generated + os.sep):
                     out.append('-I@KIT@/src/' + os.path.relpath(full, generated))
                 elif (full + os.sep).startswith(root + os.sep):
